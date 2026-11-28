@@ -1363,3 +1363,15 @@
   .loc-group > .map-under { margin:12px 0 0; padding-left:0; border-left:0; }
   .loc-group > .map-under .map-sub { margin-left:26px; padding-left:0; border-left:0; }
   main:not(.js-tabs) .cover-field { display:none; }   /* (the cover's choices save as they are pressed: without scripts there is nothing to press) */
+
+  /* Files held back as possible renamed private photos, above the Changes log */
+  .ch-held { margin:0 0 14px; }
+  .ch-held-card { border-left:3px solid #ed4245; background:#1b1213; }
+  .ch-held-card .ch-h { display:flex; gap:12px; align-items:flex-start; }
+  .ch-held-body { display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap; padding:10px 0 2px; }
+  .ch-held-thumb { width:150px; max-width:100%; border-radius:8px; flex:none; }
+  .ch-held-say { flex:1 1 320px; min-width:0; color:#c9c9d1; font-size:0.9rem; }
+  .ch-held-say p { margin:0 0 10px; } .ch-held-say b { color:#fff; overflow-wrap:anywhere; }
+  .ch-held-which { display:block; margin:0 0 10px; } .ch-held-which select { margin-left:6px; }
+  .ch-held-btns { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  @media (max-width:520px) { .ch-held-thumb { width:104px; } .ch-held-btns { flex-direction:column; align-items:stretch; } }

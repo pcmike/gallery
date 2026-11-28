@@ -674,7 +674,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
       if (is_admin_browser()) {
           $ownerPriv = []; $ownerOwn = []; $ownerInh = []; $ownerUnl = []; $ownerDl = [];
           foreach ($files as $f) { $ps = owner_privacy_state($dir, $f, $itemsData); $ownerPriv[$f] = $ps['priv']; $ownerOwn[$f] = $ps['own']; $ownerInh[$f] = $ps['inh']; if (file_is_unlisted($dir, $f)) $ownerUnl[$f] = photo_address_code($dir, $f, $itemsData) ?: true; $ownerDl[$f] = ENABLE_PUBLIC_DOWNLOAD && public_download_folder_covers($f); }   // (the address itself when it is known, so Copy needs no round trip; and whether this photo's folder lets a stranger download originals: the menu offers the original's link when that is so and the photo is public, which it learns from `priv`, kept up to date when the lock on a tile is pressed)
-          echo js_json(['priv' => (object) $ownerPriv, 'own' => (object) $ownerOwn, 'inh' => (object) $ownerInh, 'unl' => (object) $ownerUnl, 'dl' => (object) $ownerDl, 'closed' => gallery_is_closed(), 'cover' => (object) owner_cover_flags($dir, $files)]);
+          echo js_json(['held' => (object) owner_held_state($dir, $files, $itemsData), 'priv' => (object) $ownerPriv, 'own' => (object) $ownerOwn, 'inh' => (object) $ownerInh, 'unl' => (object) $ownerUnl, 'dl' => (object) $ownerDl, 'closed' => gallery_is_closed(), 'cover' => (object) owner_cover_flags($dir, $files)]);
       } else echo 'null';
   ?>;
   // Per file, for someone who is not the owner: whether the viewer's download button and copy-link button apply to it. A plain

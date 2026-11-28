@@ -3633,6 +3633,18 @@
       x.hidden = !open; b.setAttribute('aria-expanded', open ? 'true' : 'false'); b.innerHTML = open ? '<i class="tri up" aria-hidden="true"></i> Hide' : '<i class="tri" aria-hidden="true"></i> Show';
       if (open) loadLazy(b.closest('.ch-e'));
     });
+    // A file held back as a possible renamed private photo: the two choices (the same ones the dialog in its folder has). The page is drawn again afterwards.
+    root.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.ch-held-act') : null; if (!b) return;
+      var card = b.closest('.ch-held-card'), state = card.querySelector('.rowstate'), file = card.getAttribute('data-file'), folder = card.getAttribute('data-folder');
+      var sel = card.querySelector('.ch-held-from'), body = new URLSearchParams();
+      state.textContent = 'Saving\u2026';
+      body.set('csrf_token', root.getAttribute('data-csrf')); body.set('action', 'held_resolve'); body.set('file', file.slice(file.lastIndexOf('/') + 1)); body.set('choice', b.getAttribute('data-choice')); if (sel) body.set('from', sel.value);
+      fetch('?admin' + (folder ? '&folder=' + encodeURIComponent(folder) : ''), { method: 'POST', credentials: 'same-origin', body: body.toString(), headers: { 'X-Requested-With': 'gallery-fetch', 'Content-Type': 'application/x-www-form-urlencoded' } })
+        .then(function (r) { if ((r.headers.get('content-type') || '').indexOf('json') < 0) throw new Error('signed out'); return r.json(); })
+        .then(function (j) { if (!j.ok) throw new Error(j.text || 'not saved'); location.reload(); })
+        .catch(function (e) { state.textContent = e && e.message === 'signed out' ? 'Your admin session ended: sign in again.' : 'Not saved: ' + (e && e.message ? e.message : 'try again'); });
+    });
     // Trim the log…
     var trim = root.querySelector('.ch-trim'), sel = root.querySelector('.ch-trim-sel'), tn = root.querySelector('.ch-trim-n');
     function preview() { tn.textContent = 'Counting…'; post({ action: 'changes_trim', days: sel.value }).then(function (j) { tn.textContent = j && j.ok ? (j.n === 0 ? 'Nothing to remove.' : j.n + (j.n === 1 ? ' entry' : ' entries') + ' would go.') : 'Could not count.'; }).catch(function () { tn.textContent = 'Could not count.'; }); }

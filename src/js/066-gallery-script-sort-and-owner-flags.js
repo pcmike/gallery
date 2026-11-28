@@ -119,6 +119,91 @@
       lp.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-' + (on ? 'lock' : 'unlock') + '"></use></svg>';
     }
   }
+  // Files held back because they may be a private photo that was renamed (owner only; the files are private, so no visitor has them): a red ring and "Held back" on the tile, a strip above the
+  // grid, and a dialog that settles each one (the same photo: it keeps the old settings and stays private; or a new photo: it becomes an ordinary one). Nothing changes until a button is pressed.
+  function heldPaint() {
+    if (!ownerState || !ownerState.held) return;
+    const names = Object.keys(ownerState.held); if (!names.length) return;
+    const cards = {}; document.querySelectorAll('.card[data-file]').forEach(function (c) { cards[c.getAttribute('data-file')] = c; });
+    const mine = names.filter(function (f) { return cards[f]; });
+    mine.forEach(function (f) {
+      const c = cards[f]; if (c.classList.contains('is-held')) return;
+      c.classList.add('is-held');
+      const pill = document.createElement('button'); pill.type = 'button'; pill.className = 'held-pill'; pill.textContent = 'Held back'; pill.setAttribute('aria-label', 'Held back: decide what this file is');
+      pill.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); openHeld(f); });
+      c.appendChild(pill);
+    });
+    if (!mine.length || document.getElementById('held-strip')) return;
+    const first = cards[mine[0]], grid = first.parentNode, strip = document.createElement('div');
+    strip.id = 'held-strip'; strip.className = 'held-strip'; strip.setAttribute('role', 'status');
+    const txt = document.createElement('div'); txt.className = 'held-text';
+    const b = function (t) { const e = document.createElement('b'); e.textContent = t; return e; };
+    if (mine.length === 1) {
+      const h = ownerState.held[mine[0]], from = h.from.map(function (x) { return x.name; });
+      txt.appendChild(b('1 photo is held back. ')); txt.appendChild(document.createTextNode('It looks like the private photo '));
+      txt.appendChild(b(from.join(', '))); txt.appendChild(document.createTextNode(' renamed to ')); txt.appendChild(b(mine[0].slice(mine[0].lastIndexOf('/') + 1)));
+      txt.appendChild(document.createTextNode('. Visitors cannot see it until you decide.'));
+    } else {
+      txt.appendChild(b(mine.length + ' photos are held back. ')); txt.appendChild(document.createTextNode('They may be private photos that were renamed. Visitors cannot see them until you decide.'));
+    }
+    const go = document.createElement('button'); go.type = 'button'; go.className = 'held-go'; go.textContent = 'Review…'; go.addEventListener('click', function () { openHeld(mine[0]); });
+    strip.appendChild(txt); strip.appendChild(go);
+    grid.parentNode.insertBefore(strip, grid);
+    if (/[?&]held=1\b/.test(location.search)) cards[mine[0]].scrollIntoView({ block: 'center' });   // (arrived from the Health check or the Changes tab: the photo itself, not just the strip)
+  }
+  function openHeld(file) {
+    const held = ownerState && ownerState.held ? ownerState.held : {}, order = Object.keys(held).filter(function (f) { return held[f]; });
+    let at = Math.max(0, order.indexOf(file));
+    const prev = document.activeElement, ov = document.createElement('div'); ov.className = 'held-overlay';
+    const box = document.createElement('div'); box.className = 'held-dialog'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', 'held-title');
+    ov.appendChild(box); document.body.appendChild(ov);
+    function close() { ov.remove(); document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) try { prev.focus(); } catch (e) {} }
+    function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
+    document.addEventListener('keydown', onKey, true);
+    ov.addEventListener('mousedown', function (e) { if (e.target === ov) close(); });
+    function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+    function post(f, choice, from, status) {
+      const slash = f.lastIndexOf('/'), folder = slash < 0 ? '' : f.slice(0, slash), bare = f.slice(slash + 1), base = '?admin' + (folder ? '&folder=' + encodeURIComponent(folder) : '');
+      status.textContent = 'Saving…';
+      return fetch('?admin&csrf=1', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) { if ((r.headers.get('content-type') || '').indexOf('json') < 0) throw new Error('signed out'); return r.json(); })
+        .then(function (j) {
+          const body = new URLSearchParams(); body.set('csrf_token', j.token); body.set('action', 'held_resolve'); body.set('file', bare); body.set('choice', choice); if (from) body.set('from', from);
+          return fetch(base, { method: 'POST', credentials: 'same-origin', body: body.toString(), headers: { 'X-Requested-With': 'gallery-fetch', 'Content-Type': 'application/x-www-form-urlencoded' } });
+        })
+        .then(function (r) { if ((r.headers.get('content-type') || '').indexOf('json') < 0) throw new Error('signed out'); return r.json(); })
+        .then(function (j) { if (!j.ok) throw new Error(j.text || 'not saved'); location.reload(); })
+        .catch(function (err) { status.textContent = err && err.message === 'signed out' ? 'Your admin session ended: sign in again.' : 'Not saved: ' + (err && err.message ? err.message : 'try again'); });
+    }
+    function draw() {
+      const f = order[at], h = held[f], bare = f.slice(f.lastIndexOf('/') + 1), img = [].find.call(document.querySelectorAll('.card[data-file]'), function (c) { return c.getAttribute('data-file') === f; });
+      box.textContent = '';
+      box.appendChild(el('h2', 'held-title', 'Is this the private photo you renamed?')).id = 'held-title';
+      const row = el('div', 'held-row');
+      const im = img ? img.querySelector('img') : null; if (im) { const t = el('img', 'held-thumb'); t.src = im.currentSrc || im.src; t.alt = ''; row.appendChild(t); }
+      const say = el('div', 'held-say');
+      const p1 = el('p'); p1.appendChild(el('b', '', bare)); p1.appendChild(document.createTextNode(' appeared in this folder with a new date.')); say.appendChild(p1);
+      const p2 = el('p'); h.from.forEach(function (x, i) { if (i) p2.appendChild(document.createTextNode(', ')); p2.appendChild(el('b', '', x.name)); });
+      p2.appendChild(document.createTextNode(' (private' + (h.from.length === 1 && h.from[0].caption ? ', caption “' + h.from[0].caption + '”' : '') + ') disappeared at about the same time. The new file is ' + h.size + ', the same size.')); say.appendChild(p2);
+      row.appendChild(say); box.appendChild(row);
+      let sel = null;
+      if (h.from.length > 1) { const l = el('label', 'held-which', 'Which old photo was it? '); sel = document.createElement('select'); h.from.forEach(function (x) { const o = document.createElement('option'); o.value = x.name; o.textContent = x.name; sel.appendChild(o); }); l.appendChild(sel); box.appendChild(l); }
+      box.appendChild(el('p', 'held-note', 'Until you decide, visitors cannot see ' + bare + '.'));
+      const status = el('p', 'held-status'); status.setAttribute('role', 'status');
+      const same = el('button', 'held-same'); same.type = 'button'; same.appendChild(el('b', '', 'Yes, same photo — keep it private')); same.appendChild(el('span', '', 'Its private mark and caption move to ' + bare + '.'));
+      const neu = el('button', 'held-new'); neu.type = 'button'; neu.appendChild(el('b', '', 'No, a new photo — make it public')); neu.appendChild(el('span', '', 'The old photo’s settings are dropped (they stay readable in the Changes tab).'));
+      const later = el('button', 'held-later', 'Decide later'); later.type = 'button';
+      same.addEventListener('click', function () { post(f, 'same', sel ? sel.value : '', status); });
+      neu.addEventListener('click', function () { post(f, 'new', sel ? sel.value : '', status); });
+      later.addEventListener('click', close);
+      const btns = el('div', 'held-btns'); btns.appendChild(same); btns.appendChild(neu); btns.appendChild(later);
+      if (order.length > 1) { const nx = el('button', 'held-next', 'Next (' + (at + 1) + ' of ' + order.length + ')'); nx.type = 'button'; nx.addEventListener('click', function () { at = (at + 1) % order.length; draw(); }); btns.appendChild(nx); }
+      box.appendChild(status); box.appendChild(btns);
+      same.focus();
+    }
+    draw();
+  }
+  heldPaint();
   document.addEventListener('click', function (e) {
     const btn = e.target.closest ? e.target.closest('.priv-toggle, .cover-toggle, [data-owner]') : null;
     if (!btn || !ownerState) return;

@@ -33,6 +33,7 @@ function render_admin_changes_panel($csrfToken) {
       <span class="ch-trim-n muted" role="status" aria-live="polite"></span>
       <button type="button" class="secondary ch-trim-go">Trim</button> <button type="button" class="linklike ch-trim-cancel">Cancel</button>
     </div>
+<?php render_admin_held_cards($csrfToken); ?>
     <input type="search" class="ch-search" placeholder="Search file or folder names" aria-label="Search file or folder names" autocomplete="off">
     <?php if (!$rows): ?>
     <p class="muted ch-empty-log">Nothing has changed on disk since the gallery started watching. When photos are added, removed or renamed (a sync, an upload), they are listed here.</p>
@@ -40,6 +41,34 @@ function render_admin_changes_panel($csrfToken) {
     <div class="ch-list" data-seen="<?= $seen ?>"><?= changes_entries_html($rows, $seen) ?></div>
     <p class="muted ch-none" hidden>Nothing matches.</p>
   </section>
+<?php
+}
+
+/** Files held back as possible renamed private photos, above the log (whatever the pill and the search say): each with its picture, what it looks like, and the choices (the same as the dialog in its folder). */
+function render_admin_held_cards($csrfToken) {
+    $held = held_back_files(); if (!$held) return;
+    $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
+?>
+    <div class="ch-held" data-csrf="<?= $esc($csrfToken) ?>">
+<?php foreach ($held as $file => $h): $folder = dirname($file) === '.' ? '' : dirname($file); $bare = basename($file); $names = array_column($h['from'], 'name'); ?>
+      <div class="ch-e ch-held-card" data-file="<?= $esc($file) ?>" data-folder="<?= $esc($folder) ?>">
+        <div class="ch-h"><span class="ch-k rem">HELD BACK</span><div class="ch-b"><b><?= $esc($bare) ?></b> in <a href="?<?= $folder !== '' ? 'folder=' . $esc(rawurlencode($folder)) . '&amp;' : '' ?>held=1"><?= $esc($folder === '' ? 'the front page' : $folder) ?></a> is hidden from visitors until you decide</div></div>
+        <div class="ch-held-body">
+          <img class="ch-held-thumb" src="<?= $esc(img_url($file, 'thumb')) ?>" alt="">
+          <div class="ch-held-say">
+            <p><b><?= $esc($bare) ?></b> looks like the private photo <b><?= $esc(implode(', ', $names)) ?></b><?= count($h['from']) === 1 && $h['from'][0]['caption'] !== '' ? ' (caption &ldquo;' . $esc($h['from'][0]['caption']) . '&rdquo;)' : '' ?>, which went missing at about the same moment. Same size (<?= $esc($h['size']) ?>); the file has a new date.</p>
+            <?php if (count($names) > 1): ?><label class="ch-held-which">Which old photo was it? <select class="ch-held-from"><?php foreach ($names as $n): ?><option value="<?= $esc($n) ?>"><?= $esc($n) ?></option><?php endforeach; ?></select></label><?php endif; ?>
+            <div class="ch-held-btns">
+              <button type="button" class="ch-held-act primary" data-choice="same">Same photo &mdash; keep it private</button>
+              <button type="button" class="ch-held-act secondary" data-choice="new">New photo &mdash; make it public</button>
+              <a class="linklike" href="?<?= $folder !== '' ? 'folder=' . $esc(rawurlencode($folder)) . '&amp;' : '' ?>held=1">Show it in the folder</a>
+              <span class="rowstate" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+<?php endforeach; ?>
+    </div>
 <?php
 }
 
@@ -79,7 +108,7 @@ function changes_data_find($term) {
 
 /** How many entries there are of each kind the pill offers (Added, Removed, Renamed, Folders): [key => [name, count]]. */
 function changes_group_counts($rows) {
-    $groupOf = ['add' => 'add', 'rem' => 'rem', 'ren' => 'ren', 'new' => 'folder', 'gone' => 'folder', 'data' => 'data'];
+    $groupOf = ['add' => 'add', 'rem' => 'rem', 'ren' => 'ren', 'carry' => 'ren', 'new' => 'folder', 'gone' => 'folder', 'data' => 'data'];
     $groups = ['add' => ['Added', 0], 'rem' => ['Removed', 0], 'ren' => ['Renamed', 0], 'folder' => ['Folders', 0], 'data' => ['Typed data removed', 0]];
     foreach ($rows as $r) if (isset($groupOf[$r['kind']])) $groups[$groupOf[$r['kind']]][1]++;
     return $groups;
@@ -88,7 +117,7 @@ function changes_group_counts($rows) {
 /** The entries themselves, newest first (the tab draws them when the page is made; the script asks for them again when the tab is opened or the window comes back). Entries newer than $seen are marked. */
 function changes_entries_html($rows, $seen) {
     $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
-    $groupOf = ['add' => 'add', 'rem' => 'rem', 'ren' => 'ren', 'new' => 'folder', 'gone' => 'folder', 'data' => 'data'];
+    $groupOf = ['add' => 'add', 'rem' => 'rem', 'ren' => 'ren', 'carry' => 'ren', 'new' => 'folder', 'gone' => 'folder', 'data' => 'data'];
     $media = function ($n) { return number_format($n) . ' media'; };
     ob_start();
 ?>
@@ -97,13 +126,14 @@ function changes_entries_html($rows, $seen) {
         $names = json_decode((string) $r['names'], true); $names = is_array($names) ? $names : [];
         $gone = json_decode((string) $r['gone'], true); $gone = is_array($gone) ? $gone : [];
         $more = (int) $r['more'];
-        $label = [ 'add' => ['ADDED', 'add'], 'rem' => ['REMOVED', 'rem'], 'ren' => ['RENAMED', 'ren'], 'new' => ['FOLDER', 'fol'], 'gone' => ['FOLDER', 'fol'], 'data' => ['TYPED DATA', 'rem'] ][$kind] ?? ['', ''];
+        $label = [ 'add' => ['ADDED', 'add'], 'rem' => ['REMOVED', 'rem'], 'ren' => ['RENAMED', 'ren'], 'carry' => ['RENAMED', 'ren'], 'new' => ['FOLDER', 'fol'], 'gone' => ['FOLDER', 'fol'], 'data' => ['TYPED DATA', 'rem'] ][$kind] ?? ['', ''];
         $where = $folder === '' ? 'the front page' : $folder;
         $open = '?' . ($folder !== '' ? 'folder=' . rawurlencode($folder) : '') . (in_array($kind, ['add', 'ren', 'new'], true) ? ($folder !== '' ? '&' : '') . 'since=' . max(0, (int) $r['t0'] - 2) : '');
         $link = $kind === 'gone' ? '<b>' . $esc($where) . '</b>' : '<a href="' . $esc($open) . '">' . $esc($where) . '</a>';
         if ($kind === 'add') $text = $media($n) . ' added to ' . $link;
         elseif ($kind === 'rem') $text = $media($n) . ' removed from ' . $link;
         elseif ($kind === 'ren') $text = $media($n) . ' in ' . $link . ' renamed or replaced';
+        elseif ($kind === 'carry') $text = $n === 1 ? '1 photo in ' . $link . ' renamed: its private mark, caption and other settings came with it' : number_format($n) . ' photos in ' . $link . ' renamed: their private marks, captions and other settings came with them';
         elseif ($kind === 'data') $text = 'What was typed for ' . number_format($n) . ' photo' . ($n === 1 ? '' : 's') . ' in ' . $link . ' was removed (the photo' . ($n === 1 ? ' is' : 's are') . ' gone: deleted, or renamed by hand)';
         elseif ($kind === 'new') $text = 'New folder ' . $link . ' (' . $media($n) . ')';
         else $text = 'Folder ' . $link . ' has no media now (' . $media($n) . ' before)';

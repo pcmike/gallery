@@ -889,6 +889,17 @@ function health_checks($dir, $files) {
 
     health_sharing_rows($add);   // (the share links and collections files, links ending soon, a closed gallery: 035b)
 
+    // --- files held back because they may be a private photo that was renamed (see items_rename_compute): hidden from visitors until the owner decides
+    $heldFiles = held_back_files();
+    if ($heldFiles) {
+        $hn = count($heldFiles); $firstHeld = array_key_first($heldFiles); $hFrom = $heldFiles[$firstHeld]['from'][0]['name'] ?? '';
+        $hFolder = dirname($firstHeld) === '.' ? 'the top folder' : dirname($firstHeld);
+        $add('Your photos', 'warn', $hn === 1 ? '1 photo is held back' : $hn . ' photos are held back',
+            $hn === 1 ? 'A private photo, ' . $hFrom . ', went missing from ' . $hFolder . ' and a new file, ' . basename($firstHeld) . ', appeared. Visitors cannot see it until you decide.'
+                      : 'Private photos went missing and new files of the same size appeared (the first is ' . basename($firstHeld) . ' in ' . $hFolder . '). Visitors cannot see them until you decide.',
+            null, changes_tab_wanted() ? '<a class="health-more" href="#changes" onclick="return adminGoTo(\'changes\');">&rarr; Changes</a>' : '<a class="health-more" href="?folder=' . rawurlencode(dirname($firstHeld) === '.' ? '' : dirname($firstHeld)) . '&amp;held=1">&rarr; Open the folder</a>');
+    }
+
     // --- where the gallery's folders live
     $named = is_array(EXTRA_FOLDERS) ? EXTRA_FOLDERS : [];
     $roots = is_array(EXTRA_ROOTS) ? EXTRA_ROOTS : [];

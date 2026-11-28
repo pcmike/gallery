@@ -219,6 +219,19 @@ function changes_record_removed_data($folderRel, array $gone) {
     return $ok === true ? true : false;
 }
 
+/** Written in the Changes tab: photos renamed on disk whose settings (private mark, caption...) moved to the new name. $pairs is old name => new name. Best effort: nothing depends on it. */
+function changes_record_carried($folderRel, array $pairs) {
+    if (!$pairs || !changes_tab_wanted()) return false;
+    $lines = []; foreach ($pairs as $old => $new) $lines[] = $old . ' → ' . $new;
+    $lines = array_slice($lines, 0, changes_names_per_entry());
+    $j = json_encode($lines, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); if (!is_string($j)) return false;
+    $now = time();
+    return visitlog_tx(function ($db) use ($folderRel, $j, $lines, $now) {
+        $db->prepare('INSERT INTO changes (t, t0, t1, kind, folder, n, names, more, gone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute([$now, $now, $now, 'carry', (string) $folderRel, count($lines), $j, 0, '[]']);
+        return true;
+    }) === true;
+}
+
 /** The folders that have a note of typed data waiting for the folder's own save (the meta keys, 'datahold:' and the md5 of the folder's name): [] when there is none or no log. A page
  *  view asks this once, so a folder whose photos came back can forget its note (see gc_items_data). */
 function changes_holds() {
@@ -264,6 +277,8 @@ function changes_mark_seen() {
  *  then nothing. In the shape admin_nav_badges() draws. */
 function changes_badges() {
     if (!changes_tab_wanted()) return [];
+    $held = count(held_back_files());   // (red while a file is held back: that one needs a decision, not just a look)
+    if ($held > 0) return [['text' => (string) $held, 'kind' => 'bad', 'title' => $held . ' file' . ($held === 1 ? ' is' : 's are') . ' held back until you decide']];
     $un = changes_unseen_count();
     if ($un > 0) return [['text' => (string) $un, 'kind' => 'warn', 'title' => number_format($un) . ' change' . ($un === 1 ? '' : 's') . ' on disk you have not looked at']];
     [$at, $n] = changes_read(function ($db) { return [(int) visitlog_meta_get($db, 'chg_opened'), (int) visitlog_meta_get($db, 'chg_open_n')]; }, [0, 0]);

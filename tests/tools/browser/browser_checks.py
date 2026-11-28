@@ -3197,7 +3197,7 @@ try:
         b.js("document.querySelector('.media-leftover-box').open = true; document.querySelector('.media-leftover-ok').click()"); b.drain(0.4)
         ok(not b.js("document.querySelector('.media-leftover-go').disabled"), "[moved in] ticking the box lets it through")
         b.js("document.querySelector('.media-leftover-go').click()")
-        ok(waitco("document.querySelector('.media-leftover-out').textContent.indexOf('Removed 3 files') >= 0", 8) and not any(f.endswith((".jpg", ".mp4")) and len(f) == 36 for f in os.listdir(COPLACE + "/paris/.gallery-cache")), "[moved in] Remove takes the leftover thumbnails away and says how many")
+        ok(waitco("document.querySelector('.media-leftover-out').textContent.indexOf('Removed 3 files') >= 0", 8) and not any(f.endswith((".jpg", ".mp4")) and len(f) == 36 for f in os.listdir(COPLACE + "/paris/.gallery-cache")), "[moved in] Remove takes the leftover thumbnails away and says how many", b.js("document.querySelector('.media-leftover-out').textContent") + " | " + str(sorted(os.listdir(COPLACE + "/paris/.gallery-cache"))))
         ok(os.path.isfile(COPLACE + "/paris/a.jpg") and os.path.isfile(COPLACE + "/paris/b.jpg"), "[moved in] the photos are exactly where they were")
         # Cover photo: the cover in use as a card, the three choices, a picker for a photo and (for a folder that holds folders) a picker for the folder it follows
         b.goto(BCO + "/?admin&classic=1&folder=France&n=4c#settings", 1.8)
@@ -5850,6 +5850,64 @@ try:
         ok(b.js("(() => { const i = document.getElementById('lightbox-img'); return i.complete && i.naturalWidth > 0; })()"), "[not listed log] ...and the photo's own pictures are still served after the page's reports (they are not counted as wrong guesses)")
     finally:
         srvP.terminate(); srvP.wait()
+    print("== held back: a private photo renamed by a copy that got a new date ==")
+    SITE_H = WORK + "/siteheld"; os.makedirs(SITE_H + "/Paris")
+    shutil.copy(HERE + "/../../../index.php", SITE_H + "/index.php"); os.utime(SITE_H + "/index.php", (time.time() - 3600,) * 2)
+    for f_, (w_, h_) in {"a.jpg": (300, 200), "b.jpg": (320, 200), "c.jpg": (340, 200), "d.jpg": (360, 200)}.items():
+        subprocess.run(["php", "-r", "$i=imagecreatetruecolor(%d,%d); imagefill($i,0,0,imagecolorallocate($i,%d,120,90)); imagejpeg($i,$argv[1]);" % (w_, h_, 40 + w_ // 10), SITE_H + "/Paris/" + f_], check=True)
+    hhash = subprocess.run(["php", "-r", "echo password_hash($argv[1], PASSWORD_BCRYPT);", "held-admin-pw"], capture_output=True, text=True).stdout
+    HG = "<?php http_response_code(404); exit; ?>\n"
+    open(SITE_H + "/.gallery-config.php", "w").write(HG + json.dumps({"ADMIN_PASSWORD": hhash, "AUTO_GROUP_BY_FOLDER": True}) + "\n")
+    open(SITE_H + "/Paris/.gallery-items.php", "w").write(HG + json.dumps({"items": {"a.jpg": {"restriction": "private", "caption": "Louvre at night"}, "d.jpg": {"restriction": "private"}}, "groups": []}) + "\n")
+    time.sleep(1.2)
+    sh_ = socket.socket(); sh_.bind(("127.0.0.1", 0)); PH = sh_.getsockname()[1]; sh_.close(); BH = f"http://127.0.0.1:{PH}"
+    srvH2 = subprocess.Popen([os.environ.get("PHP_SERVER", "php"), "-S", f"127.0.0.1:{PH}", "-t", SITE_H], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(1.0)
+        b.viewport(1280, 900); b.call("Network.clearBrowserCookies"); b.goto(BH + "/?admin&shell=1", 1.2)
+        b.js("document.querySelector('input[name=lens]').focus()"); b.call("Input.insertText", {"text": "held-admin-pw"}); b.js("document.querySelector('form').requestSubmit()"); b.drain(2.5)
+        b.goto(BH + "/?folder=Paris", 1.8)   # (the first look: the photos with settings get their fingerprints written down)
+        ok(b.js("document.querySelectorAll('.card.is-held').length") == 0 and b.js("!document.getElementById('held-strip')"), "[held ui] nothing is held in an ordinary folder: no strip, no ring")
+        time.sleep(1.2)
+        shutil.copy(SITE_H + "/Paris/a.jpg", SITE_H + "/Paris/copy.jpg"); os.utime(SITE_H + "/Paris/copy.jpg", (time.time() + 500,) * 2); os.remove(SITE_H + "/Paris/a.jpg")
+        shutil.copy(SITE_H + "/Paris/d.jpg", SITE_H + "/Paris/d-copy.jpg"); os.utime(SITE_H + "/Paris/d-copy.jpg", (time.time() + 900,) * 2); os.remove(SITE_H + "/Paris/d.jpg")
+        b.goto(BH + "/?folder=Paris&held=1", 2.0)
+        hs = b.js("(() => { const s = document.getElementById('held-strip'); const c = [...document.querySelectorAll('.card.is-held')]; return {strip: s ? s.textContent : null, n: c.length, pill: c.map(x => !!x.querySelector('.held-pill')), shadow: c.length ? getComputedStyle(c[0]).boxShadow : '', stripTop: s ? s.getBoundingClientRect().bottom : null, firstCardTop: document.querySelector('.card').getBoundingClientRect().top}; })()")
+        ok(hs["strip"] is not None and "2 photos are held back" in hs["strip"] and hs["n"] == 2 and hs["pill"] == [True, True] and "237, 66, 69" in hs["shadow"] and hs["stripTop"] <= hs["firstCardTop"], "[held ui] the owner's folder shows a red strip above the photos saying how many are held, and each held photo has a red ring and a Held back pill", str(hs))
+        pl = b.js("(() => { const c = document.querySelector('.card.is-held'), p = c.querySelector('.held-pill'), cr = c.getBoundingClientRect(), pr = p.getBoundingClientRect(); const btns = [...c.querySelectorAll('button')].filter(x => x !== p && x.getBoundingClientRect().width > 0 && x.getBoundingClientRect().top > cr.top + cr.height / 2).map(x => x.getBoundingClientRect()); return {inside: pr.left >= cr.left && pr.right <= cr.right && pr.top >= cr.top && pr.bottom <= cr.bottom, clear: btns.every(r => pr.bottom <= r.top + 1 || pr.right <= r.left || pr.left >= r.right)}; })()")
+        ok(pl["inside"] and pl["clear"], "[held ui] the Held back pill sits inside its tile and covers none of the tile's own buttons", str(pl))
+        b.js("document.querySelector('.held-go').click()"); b.drain(0.4)
+        dg = b.js("(() => { const d = document.querySelector('.held-dialog'); return d ? {text: d.textContent, btns: [...d.querySelectorAll('button')].map(x => x.className), focus: document.activeElement.className, mid: Math.abs((d.getBoundingClientRect().left + d.getBoundingClientRect().right) / 2 - innerWidth / 2) < 2} : null; })()")
+        ok(dg and "Is this the private photo you renamed?" in dg["text"] and ("held-same" in dg["btns"] and "held-new" in dg["btns"] and "held-later" in dg["btns"]) and "held-same" in dg["focus"] and dg["mid"], "[held ui] Review opens a dialog in the middle of the screen with the three choices, the first one focused", str(dg))
+        ok("Louvre at night" in dg["text"] or "copy.jpg" in dg["text"] or "d-copy.jpg" in dg["text"], "[held ui] ...and it names the new file and what the old photo was called", dg["text"][:200] if dg else "")
+        b.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}); b.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}); b.drain(0.3)
+        ok(b.js("!document.querySelector('.held-dialog')") and b.js("document.querySelectorAll('.card.is-held').length") == 2, "[held ui] Escape closes it and changes nothing")
+        b.viewport(390, 844, True); b.goto(BH + "/?folder=Paris", 2.0); b.js("document.querySelector('.held-pill').click()"); b.drain(0.4)
+        pd = b.js("(() => { const d = document.querySelector('.held-dialog'); if (!d) return null; const r = d.getBoundingClientRect(); return {bottom: Math.round(r.bottom), h: innerHeight, left: Math.round(r.left), right: Math.round(r.right), w: innerWidth, wide: document.documentElement.scrollWidth > innerWidth}; })()")
+        ok(pd and abs(pd["bottom"] - pd["h"]) <= 2 and pd["left"] == 0 and pd["right"] == pd["w"] and not pd["wide"], "[held ui] on a phone the dialog is a sheet at the bottom of the screen, full width, and nothing scrolls sideways", str(pd))
+        b.viewport(1280, 900); b.goto(BH + "/?folder=Paris", 2.0)
+        b.js("document.querySelector('.held-pill').click()"); b.drain(0.4)
+        sel_ = b.js("(() => { const n = document.querySelector('.held-next'); return n ? n.textContent : null; })()")
+        ok(sel_ is not None and "1 of 2" in sel_, "[held ui] with more than one file held, the dialog has Next (1 of 2)", str(sel_))
+        b.js("document.querySelector('.held-next').click()"); b.drain(0.3)
+        ok("2 of 2" in b.js("document.querySelector('.held-next').textContent"), "[held ui] ...and Next shows the other one")
+        b.js("document.querySelector('.held-later').click()"); b.drain(0.3)
+        ok(b.js("!document.querySelector('.held-dialog')") and b.js("document.querySelectorAll('.card.is-held').length") == 2, "[held ui] Decide later closes it, still held")
+        b.js("document.querySelector('.card.is-held .held-pill').click()"); b.drain(0.4)
+        first_ = b.js("[...document.querySelectorAll('.held-say b')].map(x => x.textContent).join(',')")
+        b.js("document.querySelector('.held-same').click()"); b.drain(2.5)
+        itemsH = {k: (v if isinstance(v, dict) else {}) for k, v in json.loads(open(SITE_H + "/Paris/.gallery-items.php").read().split("?>\n", 1)[1])["items"].items()}
+        ok(b.js("document.querySelectorAll('.card.is-held').length") == 1 and sum(1 for k, v in itemsH.items() if v.get("held")) == 1, "[held ui] pressing Yes, same photo settles that one (the page reloads with one left)", str(first_) + " " + json.dumps(itemsH)[:300])
+        ok(any(v.get("restriction") == "private" and v.get("caption") == "Louvre at night" and not v.get("held") for v in itemsH.values()), "[held ui] ...and the file kept the old photo's private mark and caption", json.dumps(itemsH)[:300])
+        b.js("document.querySelector('.card.is-held .held-pill').click()"); b.drain(0.4)
+        b.js("document.querySelector('.held-new').click()"); b.drain(2.5)
+        itemsH = {k: (v if isinstance(v, dict) else {}) for k, v in json.loads(open(SITE_H + "/Paris/.gallery-items.php").read().split("?>\n", 1)[1])["items"].items()}
+        ok(b.js("document.querySelectorAll('.card.is-held').length") == 0 and b.js("!document.getElementById('held-strip')") and not any(v.get("held") for v in itemsH.values()), "[held ui] pressing No, a new photo settles the other: nothing is held, the strip is gone", json.dumps(itemsH)[:300])
+        b.call("Network.clearBrowserCookies"); b.goto(BH + "/?folder=Paris", 1.8)
+        vis_ = b.js("document.documentElement.innerHTML")
+        ok("Paris%2Fd-copy.jpg" in vis_ and "Paris%2Fcopy.jpg" not in vis_, "[held ui] a visitor sees the file that was made public, and never saw the private one", str(len(vis_)))
+    finally:
+        srvH2.terminate(); srvH2.wait()
 except Exception as e:
     fails += 1; print("  FAIL  the browser run crashed:", type(e).__name__, e)
 finally:

@@ -380,6 +380,7 @@ define('ENABLE_THUMBNAIL_CACHE', gallery_setting('ENABLE_THUMBNAIL_CACHE', true)
 // column: about 350), so 560 is right for an ordinary screen and 1080 for a 3x phone.
 /** The thumbnail cache's file of what the gallery has read from each file (when taken, where): see media_meta_read_file(). */
 const MEDIA_META_FILE = 'meta1.php';
+const RENAME_FP_FILE = 'renames1.php';   // (in a folder's .gallery-cache: what the rename check knows, see items_rename_compute)
 /** The thumbnail cache's file of the capture dates found for sorting (by file name, size and modified time): see media_taken_times(). A guarded file, because it holds file names. */
 const MEDIA_TAKEN_FILE = 'taken4.php';
 
@@ -2871,6 +2872,7 @@ function image_cache_expected_names($dir, $folderFiles, $imagickAvailable) {
         $valid[MEDIA_TAKEN_FILE] = true;   // the capture dates found for sorting (see media_taken_times; the plain taken*.json files are not valid any more: they are swept)
         $valid['nopic1.php'] = true;   // which files with a picture's name are no picture (see scan_not_a_picture)
         $valid[MEDIA_META_FILE] = true;   // what was read from the files: when taken, where (see media_meta_ensure)
+        $valid[RENAME_FP_FILE] = true;   // the fingerprints of the photos that have settings, for the rename check (see items_rename_compute)
         if (is_video_file($file)) { $valid[cache_name($file, 'preview2', $mtime) . '.mp4'] = true; $renamed[md5($file . '|preview2|' . $mtime) . '.mp4'] = cache_name($file, 'preview2', $mtime) . '.mp4'; }   // and its short clip (see video_preview_path)
         foreach ($variants as $variant) {
             $valid[cache_name($file, $variant, $mtime) . '.jpg'] = true;
@@ -9018,7 +9020,7 @@ function items_default() {
 
 function items_read($folderPath) {
     [$status, $data] = json_file_load(items_path($folderPath), items_default());
-    return $status === 'broken' ? items_unreadable($folderPath, $data) : $data;
+    return $status === 'broken' ? items_unreadable($folderPath, $data) : items_dir_pass($folderPath, $data);   // (a folder that changed on disk is looked at first: a renamed photo keeps its settings, see items_rename_compute)
 }
 
 /** What a folder whose settings file can't be read looks like: private. The privacy flags live in that file, so not being able to
@@ -10519,6 +10521,158 @@ function extract_jpeg_gps($realPath, &$status = null) {
     return ['lat' => round($lat, 6), 'lng' => round($lng, 6)];
 }
 
+/** A file's size and modified time as one string ("size-mtime"), or '' when it can't be read. A rename keeps both, so two files with the same one are plainly the same file. */
+function file_fingerprint($path) {
+    $size = @filesize($path); $time = @filemtime($path);
+    return $size === false || $time === false ? '' : $size . '-' . $time;
+}
+
+/**
+ * Photos renamed on disk (FTP, a sync tool, mv). A folder's settings are kept by file name, so a renamed photo used to lose its private mark, its caption and the rest at once, and the
+ * new name showed publicly. The gallery now keeps, apart from the owner's data (in the folder's .gallery-cache, which can be deleted at any time), the fingerprint of each photo that has
+ * settings ("size-mtime", and when it was first seen so) and a signature of the folder's file names. Whenever the names have changed (or a photo has settings that are not written down yet),
+ * and BEFORE anything is decided from the folder's data (see items_read), this looks again:
+ *  - an entry whose file is gone and exactly one new file (one with no entry) that has that very fingerprint: the same file renamed, so the whole entry moves to the new name;
+ *  - a PRIVATE entry whose file is gone with no such match, and new files of the same size that arrived after the old photo was first seen as it was (a copy that got a new date): those
+ *    files are HELD BACK. Each gets a private entry with a "held" marker naming the old photo(s), and the old entry stays ("waiting") until the owner says which is which (held_resolve);
+ *  - anything else is left to the clean-up (gc_items_data), which writes what was typed down in the Changes tab before it removes it.
+ * Nothing is written by looking at a folder unless one of the first two happens. A photo that went missing before its fingerprint was written down (before this version first looked) can't be matched.
+ */
+function rename_side_path($folderPath) { return $folderPath . '/.gallery-cache/' . RENAME_FP_FILE; }
+
+function rename_side_load($folderPath) {
+    $path = rename_side_path($folderPath);
+    if (!is_file($path)) return ['sig' => null, 'fp' => []];
+    $d = json_file_read($path, ['v' => 1, 'sig' => null, 'fp' => []]);
+    return ['sig' => is_string($d['sig'] ?? null) ? $d['sig'] : null, 'fp' => is_array($d['fp'] ?? null) ? $d['fp'] : []];
+}
+
+/** Writes the side file (best effort: a folder that can't take it simply looks again next time). */
+function rename_side_store($folderPath, array $side) {
+    $cacheDir = $folderPath . '/.gallery-cache';
+    if (!is_dir($cacheDir) && !@mkdir($cacheDir, 0755)) return false;
+    $failedBefore = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = false;
+    json_file_update(rename_side_path($folderPath), ['v' => 1, 'sig' => null, 'fp' => []], function (&$d) use ($side) { $d['v'] = 1; $d['sig'] = $side['sig']; $d['fp'] = $side['fp']; });
+    $ok = empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $failedBefore;
+    return $ok;
+}
+
+function items_rename_compute($folderPath, $data, array $oldFp, array &$newFp, &$carried, &$heldNames) {
+    global $mediaExtensions;
+    $present = [];
+    foreach ((array) @scandir($folderPath) as $n) if (is_string($n) && $n !== '' && $n[0] !== '.' && is_file($folderPath . '/' . $n) && in_array(strtolower(pathinfo($n, PATHINFO_EXTENSION)), (array) $mediaExtensions, true)) $present[$n] = true;
+    $now = time();
+    foreach ($data['items'] as $bare => &$e) {
+        if (!is_array($e)) continue;
+        if (is_file($folderPath . '/' . $bare)) {   // the photo is there: its fingerprint (and since when it has been this); a photo that came back stops waiting; a held file the owner made public by hand is not held any more
+            $fp = file_fingerprint($folderPath . '/' . $bare);
+            if ($fp !== '') $newFp[$bare] = [$fp, ($oldFp[$bare][0] ?? null) === $fp ? (int) ($oldFp[$bare][1] ?? $now) : $now];
+            unset($e['waiting']);
+            if (!empty($e['held']) && ($e['restriction'] ?? '') !== 'private') unset($e['held']);
+        }
+    }
+    unset($e);
+    $orph = [];
+    foreach ($data['items'] as $bare => $e) if (is_array($e) && !file_exists($folderPath . '/' . $bare)) $orph[$bare] = $e;
+    if ($orph) {
+        $free = [];   // (photos with no entry of their own, and their fingerprints: looked at only now that something is missing)
+        foreach (array_keys($present) as $b) if (!isset($data['items'][$b])) $free[$b] = file_fingerprint($folderPath . '/' . $b);
+        $orphFp = []; $freeFp = [];
+        foreach ($orph as $o => $e) { $fp = (string) ($oldFp[$o][0] ?? ''); if ($fp !== '') $orphFp[$fp][] = $o; }
+        foreach ($free as $f => $fp) if ($fp !== '') $freeFp[$fp][] = $f;
+        foreach ($orph as $o => $e) {
+            $fp = (string) ($oldFp[$o][0] ?? ''); $since = (int) ($oldFp[$o][1] ?? 0);
+            if ($fp !== '' && count($orphFp[$fp]) === 1 && isset($freeFp[$fp]) && count($freeFp[$fp]) === 1) {   // the same file under another name
+                $new = $freeFp[$fp][0]; $moved = $e; unset($moved['waiting'], $moved['held']);
+                $data['items'][$new] = $moved; unset($data['items'][$o], $free[$new]);
+                $newFp[$new] = [$fp, $since ?: $now]; $carried[$o] = $new;
+                continue;
+            }
+            if ($fp !== '' && ($e['restriction'] ?? '') === 'private') {   // a private photo went missing and nothing is plainly it: files of its size that arrived since are held back until the owner decides
+                $size = explode('-', $fp)[0]; $cands = [];
+                foreach ($free as $f => $ffp) if ($ffp !== '' && explode('-', $ffp)[0] === $size && (int) @filectime($folderPath . '/' . $f) >= $since) $cands[] = $f;
+                foreach ($cands as $c) {
+                    $from = array_values(array_unique(array_merge((array) ($data['items'][$c]['held']['from'] ?? []), [$o])));
+                    $data['items'][$c] = ['restriction' => 'private', 'held' => ['from' => $from]];
+                    $newFp[$c] = [$free[$c], $now]; $heldNames[$c] = $from;
+                }
+                if ($cands) { $data['items'][$o]['waiting'] = true; $newFp[$o] = [$fp, $since]; }   // (what is known of the old photo is kept while it waits)
+            }
+        }
+    }
+    $stillHeld = [];   // (a waiting entry nothing is held for any more is an ordinary lost entry again)
+    foreach ($data['items'] as $e) if (is_array($e) && !empty($e['held']['from'])) foreach ((array) $e['held']['from'] as $o) $stillHeld[$o] = true;
+    foreach ($data['items'] as $bare => &$e) if (is_array($e) && !empty($e['waiting']) && !isset($stillHeld[$bare])) { unset($e['waiting']); unset($newFp[$bare]); }
+    unset($e);
+    return $data;
+}
+
+/** The media files a folder holds, as one short string: it changes when a file is added, removed or renamed there (not when a file is written to, nor when the settings file itself is). */
+function items_names_signature($folderPath) {
+    global $mediaExtensions;
+    $names = [];
+    foreach ((array) @scandir($folderPath) as $n) if (is_string($n) && $n !== '' && $n[0] !== '.' && in_array(strtolower(pathinfo($n, PATHINFO_EXTENSION)), (array) $mediaExtensions, true) && is_file($folderPath . '/' . $n)) $names[] = $n;
+    sort($names, SORT_STRING);
+    return substr(md5(implode("\n", $names)), 0, 12);
+}
+
+/** Called by items_read() for every folder's data: the rename check, made here, before anyone is told what is private. The answer is used even where it can't be saved.
+ *  Folders with no entries have nothing to protect and are not looked at. */
+function items_dir_pass($folderPath, $data) {
+    static $busy = false, $looked = [];
+    if ($busy || empty($data['items']) || !is_array($data['items'])) return $data;
+    if (isset($looked[$folderPath]) && !array_diff_key($data['items'], $looked[$folderPath])) return $data;   // (looked at already in this request, and no photo has got settings since)
+    $side = rename_side_load($folderPath); $sig = items_names_signature($folderPath);
+    $unwritten = false;
+    foreach ($data['items'] as $bare => $e) if (is_array($e) && !isset($side['fp'][$bare]) && empty($e['waiting'])) { $unwritten = true; break; }
+    if ($side['sig'] === $sig && !$unwritten) { $looked[$folderPath] = $data['items']; return $data; }   // (the folder's files are as they were at the last look, and every photo with settings has its fingerprint written down)
+    $busy = true;
+    try {
+        $carried = []; $heldNames = []; $newFp = [];
+        $new = items_rename_compute($folderPath, $data, $side['fp'], $newFp, $carried, $heldNames);
+        if ($carried || $heldNames) {   // something was found out: the owner's data changes, inside the file's lock (two requests at once do it once)
+            $c2 = []; $h2 = []; $fp2 = []; $oldFp = $side['fp'];
+            $saved = items_update($folderPath, function (&$d) use ($folderPath, $oldFp, &$fp2, &$c2, &$h2) { $d = items_rename_compute($folderPath, $d, $oldFp, $fp2, $c2, $h2); });
+            if ($saved !== false) { $carried = $c2; $heldNames = $h2; $newFp = $fp2; }
+            global $dir; $rel = $folderPath === ($dir ?? null) ? '' : (string) substr(scan_path_as_named($folderPath . '/x'), 0, -2);
+            if ($carried) {
+                changes_record_carried($rel, $carried);
+                $GLOBALS['__rename_notices'][] = count($carried) === 1 ? 'A renamed photo kept its settings: ' . array_key_first($carried) . ' is now ' . reset($carried) . '.' : count($carried) . ' renamed photos kept their settings.';
+            }
+            if ($heldNames) $GLOBALS['__rename_notices'][] = (count($heldNames) === 1 ? 'A file in ' : count($heldNames) . ' files in ') . ($rel === '' ? 'the top folder' : $rel) . (count($heldNames) === 1 ? ' is held back: it may be a private photo renamed.' : ' are held back: they may be private photos renamed.') . ' Open the folder to decide.';
+        }
+        rename_side_store($folderPath, ['sig' => $sig, 'fp' => $newFp]);
+        $looked[$folderPath] = $new['items'];
+        return $new;
+    } finally { $busy = false; }
+}
+
+/** What is held back anywhere in the gallery, for the admin's Health row, the Changes tab and the sidebar: [file => ['size', 'from' => [['name', 'caption'], ...]]]. Asked once per request. */
+function held_back_files() {
+    static $memo = null;
+    if ($memo === null) {
+        $dir = $GLOBALS['dir'] ?? ''; $files = $GLOBALS['__admin_files'] ?? ($GLOBALS['allFiles'] ?? ($GLOBALS['files'] ?? []));
+        $memo = $files ? owner_held_state($dir, $files, $GLOBALS['itemsData'] ?? items_get_all_for_files($dir, $files)) : [];
+    }
+    return $memo;
+}
+
+/** For the owner's page: the files held back as possible renamed private photos, each with what the dialog says about the old photo(s): [file => ['size' => text, 'from' => [['name', 'caption'], ...]]]. */
+function owner_held_state($dir, $files, $itemsData) {
+    $out = [];
+    foreach ($files as $f) {
+        $held = $itemsData[$f]['held']['from'] ?? null;
+        if (!is_array($held) || !$held) continue;
+        $real = containing_folder_real_path($dir, $f);
+        $stored = items_read($real)['items'] ?? [];
+        $from = [];
+        foreach ($held as $o) $from[] = ['name' => (string) $o, 'caption' => (string) ($stored[$o]['caption'] ?? '')];
+        $bytes = (int) @filesize($real . '/' . basename($f));
+        $out[$f] = ['size' => $bytes >= 1048576 ? round($bytes / 1048576, 1) . ' MB' : round($bytes / 1024) . ' KB', 'from' => $from];
+    }
+    return $out;
+}
+
 /**
  * Garbage-collects stale .gallery-items.php entries — a photo deleted
  * (or renamed by hand, not via a real folder rename) orphans its caption
@@ -10536,6 +10690,7 @@ function extract_jpeg_gps($realPath, &$status = null) {
  * setting is switched back on.
  */
 function gc_items_data($dir, $files, &$galleryNotices) {
+    foreach ((array) ($GLOBALS['__rename_notices'] ?? []) as $n) $galleryNotices[] = $n;   // (what the rename check did while the folders' data was being read, see items_dir_pass)
     $byFolder = [];
     foreach ($files as $file) {
         $byFolder[containing_folder_real_path($dir, $file)][] = basename($file);
@@ -10555,22 +10710,22 @@ function gc_items_data($dir, $files, &$galleryNotices) {
             continue;
         }
         $validBareNames = array_fill_keys($byFolder[$folderPath] ?? [], true);
+        $folderRel = $folderPath === $dir ? '' : (string) substr(scan_path_as_named($folderPath . '/x'), 0, -2);
         $orphanCount = 0;
-        foreach (array_keys($stored['items']) as $bare) {
-            if (!isset($validBareNames[$bare]) && !file_exists($folderPath . '/' . $bare)) $orphanCount++;
+        foreach ($stored['items'] as $bare => $entry) {
+            if (!isset($validBareNames[$bare]) && empty($entry['waiting']) && !file_exists($folderPath . '/' . $bare)) $orphanCount++;
         }
         if ($orphanCount === 0) {   // (nothing of the kind here: a note that this folder's typed data waits for its save is no longer true, e.g. the photos came back; asked once per look)
             if ($holds === null) $holds = changes_holds();
             if ($holds) { $rel0 = $folderPath === $dir ? '' : (string) substr(scan_path_as_named($folderPath . '/x'), 0, -2); if (isset($holds['datahold:' . md5($rel0)])) changes_removed_data_done($rel0); }
             continue;
         }
-        $folderRel = $folderPath === $dir ? '' : (string) substr(scan_path_as_named($folderPath . '/x'), 0, -2);
         $keptCount = 0; $goneNames = []; $logged = false; $saveRan = false; $firstCount = $orphanCount;
         if ($orphanCount > 0) items_update($folderPath, function (&$data) use ($validBareNames, $folderPath, $folderRel, &$orphanCount, &$keptCount, &$goneNames, &$logged, &$saveRan) {
             $saveRan = true;
             $gone = [];
             foreach ($data['items'] as $bare => $entry) {
-                if (!isset($validBareNames[$bare]) && !file_exists($folderPath . '/' . $bare)) $gone[$bare] = $entry;
+                if (!isset($validBareNames[$bare]) && empty($entry['waiting']) && !file_exists($folderPath . '/' . $bare)) $gone[$bare] = $entry;
             }
             // (written in the Changes tab first, inside this save so that only one request does it; where no log is kept they go as before; where one is kept and can't take it, they stay)
             $rec = changes_record_removed_data($folderRel, $gone);
@@ -11635,6 +11790,46 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         return ['type' => 'ok', 'text' => '"' . $bare . '" set as ' . ($adminFolderPath === null ? 'the front page\'s cover photo (a shared link\'s preview may use it).' : 'this folder\'s cover photo.')];
     }
 
+    // A file held back because it may be a private photo that was renamed (see items_rename_compute): "same" gives it the old photo's settings (so it stays private, caption and all), "new" makes it
+    // an ordinary photo of the folder (public unless the folder is private) and writes the old settings in the Changes tab before dropping them. Nothing else in the folder is touched.
+    if ($action === 'held_resolve') {
+        $bare = basename((string) ($_POST['file'] ?? '')); $choice = (string) ($_POST['choice'] ?? ''); $pick = (string) ($_POST['from'] ?? '');
+        if (!in_array($choice, ['same', 'new'], true)) return ['type' => 'error', 'text' => 'Unknown choice.'];
+        $folderRel = $adminFolderPath === null ? '' : $adminFolderPath;
+        if (!is_file($adminFolderReal . '/' . $bare)) return ['type' => 'error', 'text' => 'That file is not there.'];
+        $result = null; $pickedOld = null;
+        items_update($adminFolderReal, function (&$data) use ($bare, $choice, $pick, $adminFolderReal, $folderRel, &$result, &$pickedOld) {
+            $held = $data['items'][$bare]['held']['from'] ?? null;
+            if (!is_array($held) || !$held) { $result = 'not held'; return; }
+            $old = in_array($pick, $held, true) ? $pick : $held[0]; $pickedOld = $old;
+            $oldEntry = is_array($data['items'][$old] ?? null) ? $data['items'][$old] : null;
+            $fp = file_fingerprint($adminFolderReal . '/' . $bare);
+            if ($choice === 'same') {
+                $entry = $oldEntry ?? ['restriction' => 'private'];
+                unset($entry['waiting'], $entry['held']);
+                $data['items'][$bare] = $entry;
+                if ($oldEntry !== null) unset($data['items'][$old]);
+            } else {
+                if ($oldEntry !== null && changes_record_removed_data($folderRel, [$old => $oldEntry]) === false) { $result = 'nolog'; return; }   // (what was typed for the old photo is written in the Changes tab first; where that can't be done the data stays)
+                $entry = $data['items'][$bare]; unset($entry['held'], $entry['restriction']);
+                $data['items'][$bare] = $entry;
+                if ($oldEntry !== null) unset($data['items'][$old]);
+            }
+            // the old photo is accounted for: no other held file waits for it any more
+            foreach ($data['items'] as $b2 => &$e2) {
+                if (!is_array($e2) || empty($e2['held']['from'])) continue;
+                $e2['held']['from'] = array_values(array_diff((array) $e2['held']['from'], [$old]));
+                if (!$e2['held']['from']) unset($e2['held']);   // (nothing is left that it could be: it stays private, as it is, for the owner to open up by hand)
+            }
+            unset($e2);
+            $result = 'ok';
+        });
+        if ($result === 'not held') return ['type' => 'error', 'text' => 'That file is not held back any more.'];
+        if ($result === 'ok' && $choice === 'same') { $side = rename_side_load($adminFolderReal); $fp = file_fingerprint($adminFolderReal . '/' . $bare); if ($fp !== '') { $side['fp'][$bare] = [$fp, time()]; if ($pickedOld !== null) unset($side['fp'][$pickedOld]); rename_side_store($adminFolderReal, $side); } }
+        if ($result === 'nolog') return ['type' => 'error', 'text' => 'The Changes tab can\'t take what was typed for the old photo, so nothing was changed.'];
+        return ['type' => 'ok', 'text' => $choice === 'same' ? '"' . $bare . '" keeps the old photo\'s settings: it stays private.' : '"' . $bare . '" is now an ordinary photo of this folder.'];
+    }
+
     // A folder's cover (and the front page's): automatic, the newest photo, one a day, a photo picked, or (a folder that holds folders) the cover of one folder under it.
     // What it follows or holds is checked against the gallery's own files here, never taken from the request; the front page takes public photos only.
     if ($action === 'set_folder_cover') {
@@ -12151,7 +12346,7 @@ function edited_record_keys() {
         ],
         'photo' => [
             'caption' => 'shown', 'web' => 'shown', 'location' => 'shown', 'locationCleared' => 'shown', 'locationVisibility' => 'shown', 'restriction' => 'shown', 'addr' => 'shown',
-            'gpsChecked' => 'internal',
+            'gpsChecked' => 'internal', 'waiting' => 'internal', 'held' => 'internal',   // (the rename check's marks: see items_rename_compute)
         ],
     ];
 }
@@ -14906,7 +15101,7 @@ function owned_verify($path, $folderReal, $kind, $isTop) {
     if (dirname($path) !== $folderReal) return false;
     if (is_link($path) || !is_file($path)) return false;
     if ($kind === 'thumbs') return owned_is_thumb_name($name) && basename($folderReal) === '.gallery-cache';
-    if ($kind === 'meta') return basename($folderReal) === '.gallery-cache' && (($name === MEDIA_META_FILE || $name === MEDIA_TAKEN_FILE || $name === 'nopic1.php') && owned_head_ok($path, true));
+    if ($kind === 'meta') return basename($folderReal) === '.gallery-cache' && (($name === MEDIA_META_FILE || $name === MEDIA_TAKEN_FILE || $name === 'nopic1.php' || $name === RENAME_FP_FILE) && owned_head_ok($path, true));
     if (owned_kind_of_name($name, $isTop) !== $kind) return false;
     if ($kind === 'stats' && !owned_stats_file_ok($path, $name)) return false;
     if (substr($name, -4) === '.php') return owned_head_ok($path, $kind !== 'settings' && $kind !== 'leftovers');
@@ -14961,7 +15156,7 @@ function owned_plan($dir, $files) {
                     if ($cn === '.' || $cn === '..') continue;
                     $cp = $path . '/' . $cn;
                     if (owned_is_thumb_name($cn)) { if (owned_verify($cp, $path, 'thumbs', $top)) { $c['thumbs']++; $c['bytes'] += (int) @filesize($cp); } continue; }
-                    if (($cn === MEDIA_META_FILE || $cn === MEDIA_TAKEN_FILE || $cn === 'nopic1.php') && owned_verify($cp, $path, 'meta', $top)) $entries[] = ['rel' => $c['rel'] . '/' . $cn, 'path' => $cp, 'kind' => 'meta', 'size' => (int) @filesize($cp), 'mtime' => (int) @filemtime($cp), 'folder' => $path, 'top' => $top];
+                    if (($cn === MEDIA_META_FILE || $cn === MEDIA_TAKEN_FILE || $cn === 'nopic1.php' || $cn === RENAME_FP_FILE) && owned_verify($cp, $path, 'meta', $top)) $entries[] = ['rel' => $c['rel'] . '/' . $cn, 'path' => $cp, 'kind' => 'meta', 'size' => (int) @filesize($cp), 'mtime' => (int) @filemtime($cp), 'folder' => $path, 'top' => $top];
                 }
                 $caches[] = $c;
                 continue;
@@ -16680,6 +16875,19 @@ function changes_record_removed_data($folderRel, array $gone) {
     return $ok === true ? true : false;
 }
 
+/** Written in the Changes tab: photos renamed on disk whose settings (private mark, caption...) moved to the new name. $pairs is old name => new name. Best effort: nothing depends on it. */
+function changes_record_carried($folderRel, array $pairs) {
+    if (!$pairs || !changes_tab_wanted()) return false;
+    $lines = []; foreach ($pairs as $old => $new) $lines[] = $old . ' → ' . $new;
+    $lines = array_slice($lines, 0, changes_names_per_entry());
+    $j = json_encode($lines, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); if (!is_string($j)) return false;
+    $now = time();
+    return visitlog_tx(function ($db) use ($folderRel, $j, $lines, $now) {
+        $db->prepare('INSERT INTO changes (t, t0, t1, kind, folder, n, names, more, gone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute([$now, $now, $now, 'carry', (string) $folderRel, count($lines), $j, 0, '[]']);
+        return true;
+    }) === true;
+}
+
 /** The folders that have a note of typed data waiting for the folder's own save (the meta keys, 'datahold:' and the md5 of the folder's name): [] when there is none or no log. A page
  *  view asks this once, so a folder whose photos came back can forget its note (see gc_items_data). */
 function changes_holds() {
@@ -16725,6 +16933,8 @@ function changes_mark_seen() {
  *  then nothing. In the shape admin_nav_badges() draws. */
 function changes_badges() {
     if (!changes_tab_wanted()) return [];
+    $held = count(held_back_files());   // (red while a file is held back: that one needs a decision, not just a look)
+    if ($held > 0) return [['text' => (string) $held, 'kind' => 'bad', 'title' => $held . ' file' . ($held === 1 ? ' is' : 's are') . ' held back until you decide']];
     $un = changes_unseen_count();
     if ($un > 0) return [['text' => (string) $un, 'kind' => 'warn', 'title' => number_format($un) . ' change' . ($un === 1 ? '' : 's') . ' on disk you have not looked at']];
     [$at, $n] = changes_read(function ($db) { return [(int) visitlog_meta_get($db, 'chg_opened'), (int) visitlog_meta_get($db, 'chg_open_n')]; }, [0, 0]);
@@ -18250,6 +18460,17 @@ function health_checks($dir, $files) {
 
     health_sharing_rows($add);   // (the share links and collections files, links ending soon, a closed gallery: 035b)
 
+    // --- files held back because they may be a private photo that was renamed (see items_rename_compute): hidden from visitors until the owner decides
+    $heldFiles = held_back_files();
+    if ($heldFiles) {
+        $hn = count($heldFiles); $firstHeld = array_key_first($heldFiles); $hFrom = $heldFiles[$firstHeld]['from'][0]['name'] ?? '';
+        $hFolder = dirname($firstHeld) === '.' ? 'the top folder' : dirname($firstHeld);
+        $add('Your photos', 'warn', $hn === 1 ? '1 photo is held back' : $hn . ' photos are held back',
+            $hn === 1 ? 'A private photo, ' . $hFrom . ', went missing from ' . $hFolder . ' and a new file, ' . basename($firstHeld) . ', appeared. Visitors cannot see it until you decide.'
+                      : 'Private photos went missing and new files of the same size appeared (the first is ' . basename($firstHeld) . ' in ' . $hFolder . '). Visitors cannot see them until you decide.',
+            null, changes_tab_wanted() ? '<a class="health-more" href="#changes" onclick="return adminGoTo(\'changes\');">&rarr; Changes</a>' : '<a class="health-more" href="?folder=' . rawurlencode(dirname($firstHeld) === '.' ? '' : dirname($firstHeld)) . '&amp;held=1">&rarr; Open the folder</a>');
+    }
+
     // --- where the gallery's folders live
     $named = is_array(EXTRA_FOLDERS) ? EXTRA_FOLDERS : [];
     $roots = is_array(EXTRA_ROOTS) ? EXTRA_ROOTS : [];
@@ -18494,6 +18715,7 @@ function render_admin_changes_panel($csrfToken) {
       <span class="ch-trim-n muted" role="status" aria-live="polite"></span>
       <button type="button" class="secondary ch-trim-go">Trim</button> <button type="button" class="linklike ch-trim-cancel">Cancel</button>
     </div>
+<?php render_admin_held_cards($csrfToken); ?>
     <input type="search" class="ch-search" placeholder="Search file or folder names" aria-label="Search file or folder names" autocomplete="off">
     <?php if (!$rows): ?>
     <p class="muted ch-empty-log">Nothing has changed on disk since the gallery started watching. When photos are added, removed or renamed (a sync, an upload), they are listed here.</p>
@@ -18501,6 +18723,34 @@ function render_admin_changes_panel($csrfToken) {
     <div class="ch-list" data-seen="<?= $seen ?>"><?= changes_entries_html($rows, $seen) ?></div>
     <p class="muted ch-none" hidden>Nothing matches.</p>
   </section>
+<?php
+}
+
+/** Files held back as possible renamed private photos, above the log (whatever the pill and the search say): each with its picture, what it looks like, and the choices (the same as the dialog in its folder). */
+function render_admin_held_cards($csrfToken) {
+    $held = held_back_files(); if (!$held) return;
+    $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
+?>
+    <div class="ch-held" data-csrf="<?= $esc($csrfToken) ?>">
+<?php foreach ($held as $file => $h): $folder = dirname($file) === '.' ? '' : dirname($file); $bare = basename($file); $names = array_column($h['from'], 'name'); ?>
+      <div class="ch-e ch-held-card" data-file="<?= $esc($file) ?>" data-folder="<?= $esc($folder) ?>">
+        <div class="ch-h"><span class="ch-k rem">HELD BACK</span><div class="ch-b"><b><?= $esc($bare) ?></b> in <a href="?<?= $folder !== '' ? 'folder=' . $esc(rawurlencode($folder)) . '&amp;' : '' ?>held=1"><?= $esc($folder === '' ? 'the front page' : $folder) ?></a> is hidden from visitors until you decide</div></div>
+        <div class="ch-held-body">
+          <img class="ch-held-thumb" src="<?= $esc(img_url($file, 'thumb')) ?>" alt="">
+          <div class="ch-held-say">
+            <p><b><?= $esc($bare) ?></b> looks like the private photo <b><?= $esc(implode(', ', $names)) ?></b><?= count($h['from']) === 1 && $h['from'][0]['caption'] !== '' ? ' (caption &ldquo;' . $esc($h['from'][0]['caption']) . '&rdquo;)' : '' ?>, which went missing at about the same moment. Same size (<?= $esc($h['size']) ?>); the file has a new date.</p>
+            <?php if (count($names) > 1): ?><label class="ch-held-which">Which old photo was it? <select class="ch-held-from"><?php foreach ($names as $n): ?><option value="<?= $esc($n) ?>"><?= $esc($n) ?></option><?php endforeach; ?></select></label><?php endif; ?>
+            <div class="ch-held-btns">
+              <button type="button" class="ch-held-act primary" data-choice="same">Same photo &mdash; keep it private</button>
+              <button type="button" class="ch-held-act secondary" data-choice="new">New photo &mdash; make it public</button>
+              <a class="linklike" href="?<?= $folder !== '' ? 'folder=' . $esc(rawurlencode($folder)) . '&amp;' : '' ?>held=1">Show it in the folder</a>
+              <span class="rowstate" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+<?php endforeach; ?>
+    </div>
 <?php
 }
 
@@ -18540,7 +18790,7 @@ function changes_data_find($term) {
 
 /** How many entries there are of each kind the pill offers (Added, Removed, Renamed, Folders): [key => [name, count]]. */
 function changes_group_counts($rows) {
-    $groupOf = ['add' => 'add', 'rem' => 'rem', 'ren' => 'ren', 'new' => 'folder', 'gone' => 'folder', 'data' => 'data'];
+    $groupOf = ['add' => 'add', 'rem' => 'rem', 'ren' => 'ren', 'carry' => 'ren', 'new' => 'folder', 'gone' => 'folder', 'data' => 'data'];
     $groups = ['add' => ['Added', 0], 'rem' => ['Removed', 0], 'ren' => ['Renamed', 0], 'folder' => ['Folders', 0], 'data' => ['Typed data removed', 0]];
     foreach ($rows as $r) if (isset($groupOf[$r['kind']])) $groups[$groupOf[$r['kind']]][1]++;
     return $groups;
@@ -18549,7 +18799,7 @@ function changes_group_counts($rows) {
 /** The entries themselves, newest first (the tab draws them when the page is made; the script asks for them again when the tab is opened or the window comes back). Entries newer than $seen are marked. */
 function changes_entries_html($rows, $seen) {
     $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
-    $groupOf = ['add' => 'add', 'rem' => 'rem', 'ren' => 'ren', 'new' => 'folder', 'gone' => 'folder', 'data' => 'data'];
+    $groupOf = ['add' => 'add', 'rem' => 'rem', 'ren' => 'ren', 'carry' => 'ren', 'new' => 'folder', 'gone' => 'folder', 'data' => 'data'];
     $media = function ($n) { return number_format($n) . ' media'; };
     ob_start();
 ?>
@@ -18558,13 +18808,14 @@ function changes_entries_html($rows, $seen) {
         $names = json_decode((string) $r['names'], true); $names = is_array($names) ? $names : [];
         $gone = json_decode((string) $r['gone'], true); $gone = is_array($gone) ? $gone : [];
         $more = (int) $r['more'];
-        $label = [ 'add' => ['ADDED', 'add'], 'rem' => ['REMOVED', 'rem'], 'ren' => ['RENAMED', 'ren'], 'new' => ['FOLDER', 'fol'], 'gone' => ['FOLDER', 'fol'], 'data' => ['TYPED DATA', 'rem'] ][$kind] ?? ['', ''];
+        $label = [ 'add' => ['ADDED', 'add'], 'rem' => ['REMOVED', 'rem'], 'ren' => ['RENAMED', 'ren'], 'carry' => ['RENAMED', 'ren'], 'new' => ['FOLDER', 'fol'], 'gone' => ['FOLDER', 'fol'], 'data' => ['TYPED DATA', 'rem'] ][$kind] ?? ['', ''];
         $where = $folder === '' ? 'the front page' : $folder;
         $open = '?' . ($folder !== '' ? 'folder=' . rawurlencode($folder) : '') . (in_array($kind, ['add', 'ren', 'new'], true) ? ($folder !== '' ? '&' : '') . 'since=' . max(0, (int) $r['t0'] - 2) : '');
         $link = $kind === 'gone' ? '<b>' . $esc($where) . '</b>' : '<a href="' . $esc($open) . '">' . $esc($where) . '</a>';
         if ($kind === 'add') $text = $media($n) . ' added to ' . $link;
         elseif ($kind === 'rem') $text = $media($n) . ' removed from ' . $link;
         elseif ($kind === 'ren') $text = $media($n) . ' in ' . $link . ' renamed or replaced';
+        elseif ($kind === 'carry') $text = $n === 1 ? '1 photo in ' . $link . ' renamed: its private mark, caption and other settings came with it' : number_format($n) . ' photos in ' . $link . ' renamed: their private marks, captions and other settings came with them';
         elseif ($kind === 'data') $text = 'What was typed for ' . number_format($n) . ' photo' . ($n === 1 ? '' : 's') . ' in ' . $link . ' was removed (the photo' . ($n === 1 ? ' is' : 's are') . ' gone: deleted, or renamed by hand)';
         elseif ($kind === 'new') $text = 'New folder ' . $link . ' (' . $media($n) . ')';
         else $text = 'Folder ' . $link . ' has no media now (' . $media($n) . ' before)';
@@ -21905,6 +22156,18 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
   .loc-group > .map-under { margin:12px 0 0; padding-left:0; border-left:0; }
   .loc-group > .map-under .map-sub { margin-left:26px; padding-left:0; border-left:0; }
   main:not(.js-tabs) .cover-field { display:none; }   /* (the cover's choices save as they are pressed: without scripts there is nothing to press) */
+
+  /* Files held back as possible renamed private photos, above the Changes log */
+  .ch-held { margin:0 0 14px; }
+  .ch-held-card { border-left:3px solid #ed4245; background:#1b1213; }
+  .ch-held-card .ch-h { display:flex; gap:12px; align-items:flex-start; }
+  .ch-held-body { display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap; padding:10px 0 2px; }
+  .ch-held-thumb { width:150px; max-width:100%; border-radius:8px; flex:none; }
+  .ch-held-say { flex:1 1 320px; min-width:0; color:#c9c9d1; font-size:0.9rem; }
+  .ch-held-say p { margin:0 0 10px; } .ch-held-say b { color:#fff; overflow-wrap:anywhere; }
+  .ch-held-which { display:block; margin:0 0 10px; } .ch-held-which select { margin-left:6px; }
+  .ch-held-btns { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  @media (max-width:520px) { .ch-held-thumb { width:104px; } .ch-held-btns { flex-direction:column; align-items:stretch; } }
   <?= owner_phone_bar_css() ?>
   html:has(> body.inframe) { scrollbar-gutter:stable; }  /* (the scrollbar's room is always kept, blank when there is nothing to scroll, so a short page is not centred a few pixels differently from a long one) */
   body.inframe .admin-bar, body.inframe .admin-side, body.inframe .admin-folder-head { display:none !important; }
@@ -25779,6 +26042,18 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
       var x = b.closest('.ch-e').querySelector('.ch-x'), open = x.hidden;
       x.hidden = !open; b.setAttribute('aria-expanded', open ? 'true' : 'false'); b.innerHTML = open ? '<i class="tri up" aria-hidden="true"></i> Hide' : '<i class="tri" aria-hidden="true"></i> Show';
       if (open) loadLazy(b.closest('.ch-e'));
+    });
+    // A file held back as a possible renamed private photo: the two choices (the same ones the dialog in its folder has). The page is drawn again afterwards.
+    root.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.ch-held-act') : null; if (!b) return;
+      var card = b.closest('.ch-held-card'), state = card.querySelector('.rowstate'), file = card.getAttribute('data-file'), folder = card.getAttribute('data-folder');
+      var sel = card.querySelector('.ch-held-from'), body = new URLSearchParams();
+      state.textContent = 'Saving\u2026';
+      body.set('csrf_token', root.getAttribute('data-csrf')); body.set('action', 'held_resolve'); body.set('file', file.slice(file.lastIndexOf('/') + 1)); body.set('choice', b.getAttribute('data-choice')); if (sel) body.set('from', sel.value);
+      fetch('?admin' + (folder ? '&folder=' + encodeURIComponent(folder) : ''), { method: 'POST', credentials: 'same-origin', body: body.toString(), headers: { 'X-Requested-With': 'gallery-fetch', 'Content-Type': 'application/x-www-form-urlencoded' } })
+        .then(function (r) { if ((r.headers.get('content-type') || '').indexOf('json') < 0) throw new Error('signed out'); return r.json(); })
+        .then(function (j) { if (!j.ok) throw new Error(j.text || 'not saved'); location.reload(); })
+        .catch(function (e) { state.textContent = e && e.message === 'signed out' ? 'Your admin session ended: sign in again.' : 'Not saved: ' + (e && e.message ? e.message : 'try again'); });
     });
     // Trim the log…
     var trim = root.querySelector('.ch-trim'), sel = root.querySelector('.ch-trim-sel'), tn = root.querySelector('.ch-trim-n');
@@ -30211,6 +30486,28 @@ send_viewer_aware_cache_headers();
   .char-count { display: block; margin-top: 3px; font-size: 0.75rem; opacity: 0.7; text-align: right; font-variant-numeric: tabular-nums; }
   .char-count.near { opacity: 1; color: #b7791f; }
   .char-count.over { opacity: 1; color: #d9534f; font-weight: 600; }
+
+  /* A file held back as a possible renamed private photo (owner only) */
+  .card.is-held { box-shadow: 0 0 0 3px #ed4245, 0 0 18px rgba(237,66,69,0.5); }
+  .held-pill { position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 5; padding: 6px 14px; border: 0; border-radius: 999px; background: rgba(237,66,69,0.96); color: #fff; font: 700 13px/1 system-ui, sans-serif; letter-spacing: 0.02em; white-space: nowrap; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,0.6); }
+  .held-pill:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .held-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin: 14px max(24px, calc((100% - 1400px) / 2)) 16px; padding: 14px 18px; border: 1px solid #ed4245; border-left: 5px solid #ed4245; border-radius: 10px; background: #2a1517; color: #ffd6d7; font: 15px/1.45 system-ui, sans-serif; }
+  .held-strip .held-text { flex: 1 1 300px; min-width: 0; } .held-strip b { color: #fff; overflow-wrap: anywhere; }
+  .held-go { padding: 10px 18px; border: 0; border-radius: 8px; background: #ed4245; color: #fff; font: 700 14px system-ui, sans-serif; cursor: pointer; }
+  .held-overlay { position: fixed; inset: 0; z-index: 9000; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(0,0,0,0.66); }
+  .held-dialog { width: 560px; max-width: 100%; max-height: 100%; overflow: auto; padding: 22px; border: 1px solid #34343c; border-radius: 16px; background: #1c1c21; color: #eee; font: 15px/1.5 system-ui, sans-serif; box-shadow: 0 20px 60px rgba(0,0,0,0.7); }
+  .held-title { margin: 0 0 12px; font: 700 19px system-ui, sans-serif; }
+  .held-row { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 12px; } .held-thumb { width: 150px; border-radius: 8px; flex: none; }
+  .held-say p { margin: 0 0 8px; color: #c9c9d1; font-size: 14px; } .held-say b { color: #fff; overflow-wrap: anywhere; }
+  .held-which { display: block; margin: 0 0 12px; color: #c9c9d1; font-size: 14px; } .held-which select { margin-left: 6px; padding: 6px 8px; border-radius: 8px; background: #2a2a31; color: #eee; border: 1px solid #3a3a44; }
+  .held-note { margin: 0 0 14px; color: #a8a8b0; font-size: 13.5px; } .held-status { min-height: 1.2em; margin: 0 0 8px; color: #ffb0b2; font-size: 13.5px; }
+  .held-btns { display: flex; flex-direction: column; gap: 10px; }
+  .held-same, .held-new { display: block; width: 100%; padding: 13px 16px; border-radius: 10px; text-align: left; cursor: pointer; font: 400 12.5px system-ui, sans-serif; }
+  .held-same b, .held-new b { display: block; font: 700 15px system-ui, sans-serif; } .held-same span, .held-new span { display: block; opacity: 0.85; }
+  .held-same { border: 0; background: #5865f2; color: #fff; } .held-new { border: 1px solid #3a3a44; background: #2a2a31; color: #eee; }
+  .held-later, .held-next { padding: 8px; border: 0; background: none; color: #aab; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+  .held-same:focus-visible, .held-new:focus-visible, .held-later:focus-visible, .held-next:focus-visible, .held-go:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  @media (max-width: 600px) { .held-overlay { align-items: flex-end; padding: 0; } .held-dialog { width: 100%; border-radius: 16px 16px 0 0; padding: 18px; } .held-thumb { width: 104px; } .held-strip { margin: 12px 14px 14px; } }
   <?= owner_phone_bar_css() ?>
   body.inframe .crumb-bar { display: none; }
   body.inframe .crumb-bar.has-sec { display: flex; }   /* (inside the admin the tree and the title line are the way back and the folders beside this one; the pills for the page's own folders stay) */
@@ -30887,7 +31184,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
       if (is_admin_browser()) {
           $ownerPriv = []; $ownerOwn = []; $ownerInh = []; $ownerUnl = []; $ownerDl = [];
           foreach ($files as $f) { $ps = owner_privacy_state($dir, $f, $itemsData); $ownerPriv[$f] = $ps['priv']; $ownerOwn[$f] = $ps['own']; $ownerInh[$f] = $ps['inh']; if (file_is_unlisted($dir, $f)) $ownerUnl[$f] = photo_address_code($dir, $f, $itemsData) ?: true; $ownerDl[$f] = ENABLE_PUBLIC_DOWNLOAD && public_download_folder_covers($f); }   // (the address itself when it is known, so Copy needs no round trip; and whether this photo's folder lets a stranger download originals: the menu offers the original's link when that is so and the photo is public, which it learns from `priv`, kept up to date when the lock on a tile is pressed)
-          echo js_json(['priv' => (object) $ownerPriv, 'own' => (object) $ownerOwn, 'inh' => (object) $ownerInh, 'unl' => (object) $ownerUnl, 'dl' => (object) $ownerDl, 'closed' => gallery_is_closed(), 'cover' => (object) owner_cover_flags($dir, $files)]);
+          echo js_json(['held' => (object) owner_held_state($dir, $files, $itemsData), 'priv' => (object) $ownerPriv, 'own' => (object) $ownerOwn, 'inh' => (object) $ownerInh, 'unl' => (object) $ownerUnl, 'dl' => (object) $ownerDl, 'closed' => gallery_is_closed(), 'cover' => (object) owner_cover_flags($dir, $files)]);
       } else echo 'null';
   ?>;
   // Per file, for someone who is not the owner: whether the viewer's download button and copy-link button apply to it. A plain
@@ -31224,6 +31521,91 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
       lp.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-' + (on ? 'lock' : 'unlock') + '"></use></svg>';
     }
   }
+  // Files held back because they may be a private photo that was renamed (owner only; the files are private, so no visitor has them): a red ring and "Held back" on the tile, a strip above the
+  // grid, and a dialog that settles each one (the same photo: it keeps the old settings and stays private; or a new photo: it becomes an ordinary one). Nothing changes until a button is pressed.
+  function heldPaint() {
+    if (!ownerState || !ownerState.held) return;
+    const names = Object.keys(ownerState.held); if (!names.length) return;
+    const cards = {}; document.querySelectorAll('.card[data-file]').forEach(function (c) { cards[c.getAttribute('data-file')] = c; });
+    const mine = names.filter(function (f) { return cards[f]; });
+    mine.forEach(function (f) {
+      const c = cards[f]; if (c.classList.contains('is-held')) return;
+      c.classList.add('is-held');
+      const pill = document.createElement('button'); pill.type = 'button'; pill.className = 'held-pill'; pill.textContent = 'Held back'; pill.setAttribute('aria-label', 'Held back: decide what this file is');
+      pill.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); openHeld(f); });
+      c.appendChild(pill);
+    });
+    if (!mine.length || document.getElementById('held-strip')) return;
+    const first = cards[mine[0]], grid = first.parentNode, strip = document.createElement('div');
+    strip.id = 'held-strip'; strip.className = 'held-strip'; strip.setAttribute('role', 'status');
+    const txt = document.createElement('div'); txt.className = 'held-text';
+    const b = function (t) { const e = document.createElement('b'); e.textContent = t; return e; };
+    if (mine.length === 1) {
+      const h = ownerState.held[mine[0]], from = h.from.map(function (x) { return x.name; });
+      txt.appendChild(b('1 photo is held back. ')); txt.appendChild(document.createTextNode('It looks like the private photo '));
+      txt.appendChild(b(from.join(', '))); txt.appendChild(document.createTextNode(' renamed to ')); txt.appendChild(b(mine[0].slice(mine[0].lastIndexOf('/') + 1)));
+      txt.appendChild(document.createTextNode('. Visitors cannot see it until you decide.'));
+    } else {
+      txt.appendChild(b(mine.length + ' photos are held back. ')); txt.appendChild(document.createTextNode('They may be private photos that were renamed. Visitors cannot see them until you decide.'));
+    }
+    const go = document.createElement('button'); go.type = 'button'; go.className = 'held-go'; go.textContent = 'Review…'; go.addEventListener('click', function () { openHeld(mine[0]); });
+    strip.appendChild(txt); strip.appendChild(go);
+    grid.parentNode.insertBefore(strip, grid);
+    if (/[?&]held=1\b/.test(location.search)) cards[mine[0]].scrollIntoView({ block: 'center' });   // (arrived from the Health check or the Changes tab: the photo itself, not just the strip)
+  }
+  function openHeld(file) {
+    const held = ownerState && ownerState.held ? ownerState.held : {}, order = Object.keys(held).filter(function (f) { return held[f]; });
+    let at = Math.max(0, order.indexOf(file));
+    const prev = document.activeElement, ov = document.createElement('div'); ov.className = 'held-overlay';
+    const box = document.createElement('div'); box.className = 'held-dialog'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', 'held-title');
+    ov.appendChild(box); document.body.appendChild(ov);
+    function close() { ov.remove(); document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) try { prev.focus(); } catch (e) {} }
+    function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
+    document.addEventListener('keydown', onKey, true);
+    ov.addEventListener('mousedown', function (e) { if (e.target === ov) close(); });
+    function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+    function post(f, choice, from, status) {
+      const slash = f.lastIndexOf('/'), folder = slash < 0 ? '' : f.slice(0, slash), bare = f.slice(slash + 1), base = '?admin' + (folder ? '&folder=' + encodeURIComponent(folder) : '');
+      status.textContent = 'Saving…';
+      return fetch('?admin&csrf=1', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) { if ((r.headers.get('content-type') || '').indexOf('json') < 0) throw new Error('signed out'); return r.json(); })
+        .then(function (j) {
+          const body = new URLSearchParams(); body.set('csrf_token', j.token); body.set('action', 'held_resolve'); body.set('file', bare); body.set('choice', choice); if (from) body.set('from', from);
+          return fetch(base, { method: 'POST', credentials: 'same-origin', body: body.toString(), headers: { 'X-Requested-With': 'gallery-fetch', 'Content-Type': 'application/x-www-form-urlencoded' } });
+        })
+        .then(function (r) { if ((r.headers.get('content-type') || '').indexOf('json') < 0) throw new Error('signed out'); return r.json(); })
+        .then(function (j) { if (!j.ok) throw new Error(j.text || 'not saved'); location.reload(); })
+        .catch(function (err) { status.textContent = err && err.message === 'signed out' ? 'Your admin session ended: sign in again.' : 'Not saved: ' + (err && err.message ? err.message : 'try again'); });
+    }
+    function draw() {
+      const f = order[at], h = held[f], bare = f.slice(f.lastIndexOf('/') + 1), img = [].find.call(document.querySelectorAll('.card[data-file]'), function (c) { return c.getAttribute('data-file') === f; });
+      box.textContent = '';
+      box.appendChild(el('h2', 'held-title', 'Is this the private photo you renamed?')).id = 'held-title';
+      const row = el('div', 'held-row');
+      const im = img ? img.querySelector('img') : null; if (im) { const t = el('img', 'held-thumb'); t.src = im.currentSrc || im.src; t.alt = ''; row.appendChild(t); }
+      const say = el('div', 'held-say');
+      const p1 = el('p'); p1.appendChild(el('b', '', bare)); p1.appendChild(document.createTextNode(' appeared in this folder with a new date.')); say.appendChild(p1);
+      const p2 = el('p'); h.from.forEach(function (x, i) { if (i) p2.appendChild(document.createTextNode(', ')); p2.appendChild(el('b', '', x.name)); });
+      p2.appendChild(document.createTextNode(' (private' + (h.from.length === 1 && h.from[0].caption ? ', caption “' + h.from[0].caption + '”' : '') + ') disappeared at about the same time. The new file is ' + h.size + ', the same size.')); say.appendChild(p2);
+      row.appendChild(say); box.appendChild(row);
+      let sel = null;
+      if (h.from.length > 1) { const l = el('label', 'held-which', 'Which old photo was it? '); sel = document.createElement('select'); h.from.forEach(function (x) { const o = document.createElement('option'); o.value = x.name; o.textContent = x.name; sel.appendChild(o); }); l.appendChild(sel); box.appendChild(l); }
+      box.appendChild(el('p', 'held-note', 'Until you decide, visitors cannot see ' + bare + '.'));
+      const status = el('p', 'held-status'); status.setAttribute('role', 'status');
+      const same = el('button', 'held-same'); same.type = 'button'; same.appendChild(el('b', '', 'Yes, same photo — keep it private')); same.appendChild(el('span', '', 'Its private mark and caption move to ' + bare + '.'));
+      const neu = el('button', 'held-new'); neu.type = 'button'; neu.appendChild(el('b', '', 'No, a new photo — make it public')); neu.appendChild(el('span', '', 'The old photo’s settings are dropped (they stay readable in the Changes tab).'));
+      const later = el('button', 'held-later', 'Decide later'); later.type = 'button';
+      same.addEventListener('click', function () { post(f, 'same', sel ? sel.value : '', status); });
+      neu.addEventListener('click', function () { post(f, 'new', sel ? sel.value : '', status); });
+      later.addEventListener('click', close);
+      const btns = el('div', 'held-btns'); btns.appendChild(same); btns.appendChild(neu); btns.appendChild(later);
+      if (order.length > 1) { const nx = el('button', 'held-next', 'Next (' + (at + 1) + ' of ' + order.length + ')'); nx.type = 'button'; nx.addEventListener('click', function () { at = (at + 1) % order.length; draw(); }); btns.appendChild(nx); }
+      box.appendChild(status); box.appendChild(btns);
+      same.focus();
+    }
+    draw();
+  }
+  heldPaint();
   document.addEventListener('click', function (e) {
     const btn = e.target.closest ? e.target.closest('.priv-toggle, .cover-toggle, [data-owner]') : null;
     if (!btn || !ownerState) return;

@@ -51,6 +51,7 @@ function image_cache_expected_names($dir, $folderFiles, $imagickAvailable) {
         $valid[MEDIA_TAKEN_FILE] = true;   // the capture dates found for sorting (see media_taken_times; the plain taken*.json files are not valid any more: they are swept)
         $valid['nopic1.php'] = true;   // which files with a picture's name are no picture (see scan_not_a_picture)
         $valid[MEDIA_META_FILE] = true;   // what was read from the files: when taken, where (see media_meta_ensure)
+        $valid[RENAME_FP_FILE] = true;   // the fingerprints of the photos that have settings, for the rename check (see items_rename_compute)
         if (is_video_file($file)) { $valid[cache_name($file, 'preview2', $mtime) . '.mp4'] = true; $renamed[md5($file . '|preview2|' . $mtime) . '.mp4'] = cache_name($file, 'preview2', $mtime) . '.mp4'; }   // and its short clip (see video_preview_path)
         foreach ($variants as $variant) {
             $valid[cache_name($file, $variant, $mtime) . '.jpg'] = true;
