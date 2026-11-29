@@ -358,6 +358,27 @@ function stats_alias_paths($relativePath) {
     return array_map(function ($other) use ($rest) { return $other . $rest; }, $byLabel[$label]);
 }
 
+/** A photo was renamed: its view count goes with it (counts are kept under the name inside the folder). Only where the folder already has counts; nothing is made. Best effort. */
+function stats_move_photo_views($folderPath, $old, $new) {
+    if (!TRACK_VIEWS || $old === $new) return;
+    if (!is_file($folderPath . '/.gallery-stats.sqlite') && !is_file($folderPath . '/.gallery-stats.php')) return;
+    $conn = stats_connection($folderPath);
+    try {
+        if ($conn['mode'] === 'sqlite') {
+            $pdo = $conn['pdo']; $from = stats_key($old, $conn['key']); $to = stats_key($new, $conn['key']);
+            $sel = $pdo->prepare('SELECT views FROM photo_views_k WHERE key = :k'); $sel->execute([':k' => $from]); $v = $sel->fetchColumn();
+            if ($v === false) return;
+            $pdo->prepare('INSERT INTO photo_views_k(key, views) VALUES(:k, :v) ON CONFLICT(key) DO UPDATE SET views = views + :v')->execute([':k' => $to, ':v' => (int) $v]);
+            $pdo->prepare('DELETE FROM photo_views_k WHERE key = :k')->execute([':k' => $from]);
+        } elseif ($conn['mode'] === 'file') {
+            stats_update_file($conn['file'], function (&$d) use ($old, $new) {
+                if (!isset($d['photos'][$old])) return;
+                $d['photos'][$new] = (int) ($d['photos'][$new] ?? 0) + (int) $d['photos'][$old]; unset($d['photos'][$old]);
+            });
+        }
+    } catch (Throwable $e) { stats_note_failure($folderPath, $e); }
+}
+
 /** Increments one photo's view count (in its own folder's store) and returns its new total (with what it was counted under its place's earlier names),
  *  or null when it could not be counted. */
 function stats_bump_photo($folderPath, $relativePath) {

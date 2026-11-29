@@ -116,7 +116,7 @@ function link_input_from_post($now, $existing, $dir, $files) {
             $folderRel = $slash === false ? '' : substr($rel, 0, $slash);
             $fid = $folderRel === '' ? folder_id_stamp($dir) : $stamp($folderRel);
             if ($folderRel === '' && $fid === '') { $errors[] = 'The gallery\'s own folder can\'t be written to, so a link can\'t remember a photo in it.'; continue; }
-            if ($fid !== null) { $photos[] = ['fid' => $fid, 'name' => basename($rel)]; if ($folderRel === '') $index[$fid] = ''; }
+            if ($fid !== null) { $photos[] = ['fid' => $fid, 'name' => basename($rel)]; if ($folderRel === '') $index[$fid] = ''; photo_link_mark($folderRel === '' ? $dir : resolve_real_path($dir, $folderRel), basename($rel)); }
         }
         return $photos;
     };

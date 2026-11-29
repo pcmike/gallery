@@ -79,6 +79,111 @@ function rename_side_store($folderPath, array $side) {
     return $ok;
 }
 
+/** An entry that holds nothing the owner typed: only the mark that a link or collection names the photo. Nothing to write in the Changes tab when its photo is gone. */
+function photo_entry_is_mark_only($entry) { return is_array($entry) && !array_diff(array_keys($entry), ['linked']); }
+
+/** What a folder's own settings say about a photo by name, rewritten when the photo is renamed: the folder's cover (the photo's name) and the stacks that name it. $data is the folder's data. */
+function photo_refs_rewrite_in_data(array $data, $old, $new) {
+    if (($data['cover'] ?? null) === $old) $data['cover'] = $new;
+    if (!empty($data['stacks']) && is_array($data['stacks'])) {
+        foreach ($data['stacks'] as &$st) {
+            if (!is_array($st)) continue;
+            if (isset($st['files']) && is_array($st['files'])) foreach ($st['files'] as &$f) if ($f === $old) $f = $new;
+            unset($f);
+            if (($st['anchor'] ?? null) === $old) $st['anchor'] = $new;
+        }
+        unset($st);
+    }
+    return $data;
+}
+
+/** Everything else that names a renamed photo outside its own entry: a folder above that chose it as its cover (by its path inside that folder), and its view count (kept under its name in the folder's
+ *  own store). $pairs is old name => new name, in the folder at $folderRel ('' is the top). Best effort: nothing depends on it for who may see what. */
+function photo_refs_after_rename($folderReal, $folderRel, array $pairs) {
+    $dir = $GLOBALS['dir'] ?? null; if ($dir === null || !$pairs) return;
+    $parts = $folderRel === '' ? [] : explode('/', $folderRel);
+    for ($i = 0; $i < count($parts); $i++) {   // the folders above, nearest first: each may name the photo by its path from there
+        $above = implode('/', array_slice($parts, 0, $i)); $sub = implode('/', array_slice($parts, $i));
+        $real = $above === '' ? $dir : resolve_real_path($dir, $above);
+        if (!is_string($real) || !is_dir($real) || !is_file(items_path($real))) continue;
+        [$st, $d] = json_file_load(items_path($real), items_default());
+        if ($st === 'broken' || !is_string($d['cover'] ?? null)) continue;
+        foreach ($pairs as $o => $n) if ($d['cover'] === $sub . '/' . $o) {
+            $newCover = $sub . '/' . $n;
+            items_update($real, function (&$x) use ($sub, $o, $newCover) { if (($x['cover'] ?? null) === $sub . '/' . $o) $x['cover'] = $newCover; });
+        }
+    }
+    foreach ($pairs as $o => $n) stats_move_photo_views($folderReal, $o, $n);
+    // share links and collections that name the photo (a link by its folder's id and the photo's name, a chosen preview photo by its path; a collection the same, and its cover by path)
+    $fid = folder_id_read($folderReal); $paths = [];
+    foreach ($pairs as $o => $n) $paths[($folderRel === '' ? '' : $folderRel . '/') . $o] = ($folderRel === '' ? '' : $folderRel . '/') . $n;
+    $need = false;
+    foreach ((array) (links_read()['links'] ?? []) as $l) {
+        if (!is_array($l)) continue;
+        if (isset($paths[(string) ($l['pictureFile'] ?? '')])) $need = true;
+        foreach ((array) ($l['scope']['photos'] ?? []) as $p) if (is_array($p) && $fid !== '' && ($p['fid'] ?? '') === $fid && isset($pairs[(string) ($p['name'] ?? '')])) $need = true;
+    }
+    if ($need) links_update(function (&$d) use ($fid, $pairs, $paths) {
+        foreach ($d['links'] as &$l) {
+            if (!is_array($l)) continue;
+            if (isset($paths[(string) ($l['pictureFile'] ?? '')])) $l['pictureFile'] = $paths[$l['pictureFile']];
+            if (isset($l['scope']['photos']) && is_array($l['scope']['photos'])) foreach ($l['scope']['photos'] as &$p) if (is_array($p) && $fid !== '' && ($p['fid'] ?? '') === $fid && isset($pairs[(string) ($p['name'] ?? '')])) $p['name'] = $pairs[$p['name']];
+            unset($p);
+        }
+        unset($l);
+    });
+    $need = false;
+    collections_cache_reset();
+    $cd = is_file(collections_path()) ? json_file_read(collections_path(), collections_default()) : ['collections' => []];
+    foreach ((array) ($cd['collections'] ?? []) as $r) {
+        if (!is_array($r)) continue;
+        if (isset($paths[(string) ($r['cover'] ?? '')])) $need = true;
+        foreach ((array) ($r['items'] ?? []) as $it) if (is_array($it) && isset($it['file']) && $fid !== '' && ($it['fid'] ?? '') === $fid && isset($pairs[(string) $it['file']])) $need = true;
+    }
+    if ($need) collections_update(function (&$d) use ($fid, $pairs, $paths) {
+        foreach ($d['collections'] as &$r) {
+            if (!is_array($r)) continue;
+            if (isset($paths[(string) ($r['cover'] ?? '')])) $r['cover'] = $paths[$r['cover']];
+            if (isset($r['items']) && is_array($r['items'])) foreach ($r['items'] as &$it) if (is_array($it) && isset($it['file']) && $fid !== '' && ($it['fid'] ?? '') === $fid && isset($pairs[(string) $it['file']])) $it['file'] = $pairs[$it['file']];
+            unset($it);
+        }
+        unset($r);
+    });
+}
+
+/** A link or a collection names this photo: it gets an entry in its folder's settings, marked "linked", so the rename check keeps track of it (a public photo with no caption has no entry, so a rename
+ *  would otherwise go unnoticed and the link would lose it). Nothing else is stored. */
+function photo_link_mark($folderReal, $bare) {
+    items_update($folderReal, function (&$d) use ($bare) {
+        if (!isset($d['items'][$bare]) || !is_array($d['items'][$bare])) $d['items'][$bare] = [];
+        $d['items'][$bare]['linked'] = true;
+    });
+}
+
+/** The photos the existing links and collections name (made before this was kept track of) get their mark, once the owner opens the admin: only in the gallery's own folders (opening a page writes nothing into a
+ *  place from elsewhere on the server: those are marked when a link or collection is next changed). */
+function photo_refs_mark_existing() {
+    static $done = false;
+    if ($done) return; $done = true;
+    $dir = $GLOBALS['dir']; $files = $GLOBALS['__admin_files'] ?? [];
+    $todo = [];
+    foreach ((array) (links_read()['links'] ?? []) as $l) if (is_array($l) && !link_is_public_log($l)) foreach ((array) ($l['scope']['photos'] ?? []) as $p) if (is_array($p) && is_string($p['fid'] ?? null) && is_string($p['name'] ?? null)) $todo[$p['fid']][$p['name']] = true;
+    $cd = is_file(collections_path()) ? json_file_read(collections_path(), collections_default()) : ['collections' => []];
+    foreach ((array) ($cd['collections'] ?? []) as $r) if (is_array($r)) foreach ((array) ($r['items'] ?? []) as $it) if (is_array($it) && isset($it['file']) && is_string($it['fid'] ?? null) && is_string($it['file'])) $todo[$it['fid']][$it['file']] = true;
+    if (!$todo) return;
+    $map = folder_id_map_folders($dir, $files); $ownRoot = rtrim((string) (realpath($dir) ?: $dir), '/') . '/';
+    foreach ($todo as $fid => $names) {
+        if (!isset($map[$fid]) || count($map[$fid]) !== 1) continue;
+        $rel = $map[$fid][0]; $real = $rel === '' ? $dir : resolve_real_path($dir, $rel);
+        if (!is_string($real) || !is_dir($real) || strpos(rtrim((string) (realpath($real) ?: $real), '/') . '/', $ownRoot) !== 0) continue;
+        [$st, $d] = json_file_load(items_path($real), items_default());
+        if ($st === 'broken') continue;
+        $missing = [];
+        foreach (array_keys($names) as $n) if (is_file($real . '/' . $n) && empty($d['items'][$n]['linked'])) $missing[] = $n;
+        if ($missing) items_update($real, function (&$x) use ($missing) { foreach ($missing as $n) { if (!isset($x['items'][$n]) || !is_array($x['items'][$n])) $x['items'][$n] = []; $x['items'][$n]['linked'] = true; } });
+    }
+}
+
 function items_rename_compute($folderPath, $data, array $oldFp, array &$newFp, &$carried, &$heldNames) {
     global $mediaExtensions;
     $present = [];
@@ -107,6 +212,7 @@ function items_rename_compute($folderPath, $data, array $oldFp, array &$newFp, &
             if ($fp !== '' && count($orphFp[$fp]) === 1 && isset($freeFp[$fp]) && count($freeFp[$fp]) === 1) {   // the same file under another name
                 $new = $freeFp[$fp][0]; $moved = $e; unset($moved['waiting'], $moved['held']);
                 $data['items'][$new] = $moved; unset($data['items'][$o], $free[$new]);
+                $data = photo_refs_rewrite_in_data($data, $o, $new);
                 $newFp[$new] = [$fp, $since ?: $now]; $carried[$o] = $new;
                 continue;
             }
@@ -158,6 +264,7 @@ function items_dir_pass($folderPath, $data) {
             if ($saved !== false) { $carried = $c2; $heldNames = $h2; $newFp = $fp2; }
             global $dir; $rel = $folderPath === ($dir ?? null) ? '' : (string) substr(scan_path_as_named($folderPath . '/x'), 0, -2);
             if ($carried) {
+                photo_refs_after_rename($folderPath, $rel, $carried);
                 changes_record_carried($rel, $carried);
                 $GLOBALS['__rename_notices'][] = count($carried) === 1 ? 'A renamed photo kept its settings: ' . array_key_first($carried) . ' is now ' . reset($carried) . '.' : count($carried) . ' renamed photos kept their settings.';
             }
@@ -235,7 +342,7 @@ function gc_items_data($dir, $files, &$galleryNotices) {
         $folderRel = $folderPath === $dir ? '' : (string) substr(scan_path_as_named($folderPath . '/x'), 0, -2);
         $orphanCount = 0;
         foreach ($stored['items'] as $bare => $entry) {
-            if (!isset($validBareNames[$bare]) && empty($entry['waiting']) && !file_exists($folderPath . '/' . $bare)) $orphanCount++;
+            if (!isset($validBareNames[$bare]) && empty($entry['waiting']) && !photo_entry_is_mark_only($entry) && !file_exists($folderPath . '/' . $bare)) $orphanCount++;
         }
         if ($orphanCount === 0) {   // (nothing of the kind here: a note that this folder's typed data waits for its save is no longer true, e.g. the photos came back; asked once per look)
             if ($holds === null) $holds = changes_holds();
@@ -247,7 +354,7 @@ function gc_items_data($dir, $files, &$galleryNotices) {
             $saveRan = true;
             $gone = [];
             foreach ($data['items'] as $bare => $entry) {
-                if (!isset($validBareNames[$bare]) && empty($entry['waiting']) && !file_exists($folderPath . '/' . $bare)) $gone[$bare] = $entry;
+                if (!isset($validBareNames[$bare]) && empty($entry['waiting']) && !photo_entry_is_mark_only($entry) && !file_exists($folderPath . '/' . $bare)) $gone[$bare] = $entry;
             }
             // (written in the Changes tab first, inside this save so that only one request does it; where no log is kept they go as before; where one is kept and can't take it, they stay)
             $rec = changes_record_removed_data($folderRel, $gone);
@@ -1331,6 +1438,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
                 unset($entry['waiting'], $entry['held']);
                 $data['items'][$bare] = $entry;
                 if ($oldEntry !== null) unset($data['items'][$old]);
+                $data = photo_refs_rewrite_in_data($data, $old, $bare);
             } else {
                 if ($oldEntry !== null && changes_record_removed_data($folderRel, [$old => $oldEntry]) === false) { $result = 'nolog'; return; }   // (what was typed for the old photo is written in the Changes tab first; where that can't be done the data stays)
                 $entry = $data['items'][$bare]; unset($entry['held'], $entry['restriction']);
@@ -1347,6 +1455,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             $result = 'ok';
         });
         if ($result === 'not held') return ['type' => 'error', 'text' => 'That file is not held back any more.'];
+        if ($result === 'ok' && $choice === 'same' && $pickedOld !== null) photo_refs_after_rename($adminFolderReal, $folderRel, [$pickedOld => $bare]);
         if ($result === 'ok' && $choice === 'same') { $side = rename_side_load($adminFolderReal); $fp = file_fingerprint($adminFolderReal . '/' . $bare); if ($fp !== '') { $side['fp'][$bare] = [$fp, time()]; if ($pickedOld !== null) unset($side['fp'][$pickedOld]); rename_side_store($adminFolderReal, $side); } }
         if ($result === 'nolog') return ['type' => 'error', 'text' => 'The Changes tab can\'t take what was typed for the old photo, so nothing was changed.'];
         return ['type' => 'ok', 'text' => $choice === 'same' ? '"' . $bare . '" keeps the old photo\'s settings: it stays private.' : '"' . $bare . '" is now an ordinary photo of this folder.'];

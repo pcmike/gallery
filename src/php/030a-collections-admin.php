@@ -249,6 +249,7 @@ function collections_admin_action($action, $dir, $adminFolderPath, $files) {
             }
         });
         collection_saved_or_fail();
+        foreach ($add as $m) if (isset($m['file'])) { $mp = collections_registry($dir, $files)['idPaths'][$m['fid']] ?? null; if ($mp !== null) photo_link_mark($mp === '' ? $dir : resolve_real_path($dir, $mp), $m['file']); }   // (tracked from now on, so a rename of the photo is noticed)
         admin_json_exit(['ok' => true, 'added' => $added, 'text' => $added === 0 ? 'They were all in it already.' : 'Added ' . $added . ($added === 1 ? ' member.' : ' members.')]);
     }
     if ($action === 'collection_member_remove') {

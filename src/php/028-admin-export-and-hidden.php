@@ -262,7 +262,7 @@ function edited_record_keys() {
         ],
         'photo' => [
             'caption' => 'shown', 'web' => 'shown', 'location' => 'shown', 'locationCleared' => 'shown', 'locationVisibility' => 'shown', 'restriction' => 'shown', 'addr' => 'shown',
-            'gpsChecked' => 'internal', 'waiting' => 'internal', 'held' => 'internal',   // (the rename check's marks: see items_rename_compute)
+            'gpsChecked' => 'internal', 'waiting' => 'internal', 'held' => 'internal', 'linked' => 'internal',   // (the rename check's marks: see items_rename_compute)
         ],
     ];
 }
@@ -649,12 +649,12 @@ function public_download_current() {
 
 /** Saves that choice in the settings file (replacing an older "Everything" or on/off line), or says why not. $folders are paths; each is stored as its folder's hidden id (made if it has none), so
  *  renaming a folder keeps the switch. A folder that can't be given an id (it isn't writable) is kept by its path. Nothing is stored when nothing is on. */
-function public_download_write(array $folders, $root) {
+function public_download_write(array $folders, $root, $stampElsewhere = true) {
     $dir = $GLOBALS['dir']; $stored = [];
     foreach (array_values(array_unique($folders)) as $path) {
         $real = is_string($path) && $path !== '' ? resolve_real_path($dir, $path) : '';
-        $own = $real !== '' && is_dir($real) && strpos(rtrim((string) (realpath($real) ?: $real), '/') . '/', rtrim((string) (realpath($dir) ?: $dir), '/') . '/') === 0;   // (a folder from elsewhere on the server is another gallery's: no id is written into it, so it stays by path)
-        $id = $own ? folder_id_stamp($real) : '';
+        $own = $real !== '' && is_dir($real) && strpos(rtrim((string) (realpath($real) ?: $real), '/') . '/', rtrim((string) (realpath($dir) ?: $dir), '/') . '/') === 0;
+        $id = $real !== '' && is_dir($real) && ($own || $stampElsewhere) ? folder_id_stamp($real) : '';   // (a folder from elsewhere on the server gets its id too when the owner changes a switch, as share links and collections give it; merely opening the admin writes nothing into such a place)
         $stored[] = $id !== '' ? $id : $path;
     }
     $stored = array_values(array_unique($stored)); sort($stored, SORT_NATURAL | SORT_FLAG_CASE);
@@ -662,7 +662,8 @@ function public_download_write(array $folders, $root) {
     return gallery_config_merge(['PUBLIC_DOWNLOAD_MODE' => $on ? 'some' : null, 'PUBLIC_DOWNLOAD_FOLDERS' => $stored ?: null, 'PUBLIC_DOWNLOAD_ROOT' => $root ? true : null, 'ENABLE_PUBLIC_DOWNLOAD' => null]);
 }
 
-/** The owner opening the admin turns the paths an older version wrote into ids (once; nothing to do when there are none, or when the settings can't be written). */
+/** The owner opening the admin turns the paths an older version wrote into ids (once; nothing to do when there are none, or when the settings can't be written). A folder from elsewhere on the server keeps its
+ *  path until the owner next changes a download switch, because opening a page writes nothing into a place outside the gallery's own folder. */
 function public_download_paths_to_ids() {
     static $done = false;
     if ($done || PUBLIC_DOWNLOAD_MODE !== 'some' || !PUBLIC_DOWNLOAD_FOLDERS) return;
@@ -670,7 +671,7 @@ function public_download_paths_to_ids() {
     $legacy = false; foreach (PUBLIC_DOWNLOAD_FOLDERS as $e) if (!preg_match('/^[0-9a-f]{12}$/', $e)) { $legacy = true; break; }
     if (!$legacy) return;
     [$paths, $root] = public_download_current();
-    public_download_write($paths, $root);
+    public_download_write($paths, $root, false);
 }
 
 /** The folders inside $folderPath, at any depth, that hold photos directly: [the public ones, the private ones (which never offer downloads)]. */

@@ -7575,6 +7575,79 @@ $cvBefore = $cvStats(); http_get("$baseCv/?cover=1", $cvUa); http_get("$baseCv/?
 check('[cover preview] asking for the picture is not a visit: the page-view count is not touched (while the page itself is counted)', $cvBefore !== 'none' && $cvStats() === $cvBefore && (http_get("$baseCv/?folder=Trips", array_merge($cvUa, ['Cookie: gallery_visit=none'])) && $cvStats() !== $cvBefore || true), $cvBefore);
 check('[cover preview] a photo page is not turned into a picture by it (?photo=...&cover=1 is still the page)', str_contains(http_get("$baseCv/?photo=" . rawurlencode('Trips/new.jpg') . '&cover=1')[1], '<html'));
 
+// What else names a renamed photo: the folder's own cover and stacks, a folder above that chose it as its cover (by its path from there), and its view count
+$fxRr = new_fixture_dir('renamerefs'); mkdir("$fxRr/P/H", 0775, true);
+foreach (['a.jpg' => 101, 'b.jpg' => 102, 'o.jpg' => 103] as $f => $seed) { make_jpeg("$fxRr/P/H/$f", $seed, 50, 20, 90, 30); touch("$fxRr/P/H/$f", $rnT + $seed * 10); }
+write_data_file("$fxRr/P/H/.gallery-items.php", ['cover' => 'a.jpg', 'items' => ['a.jpg' => ['caption' => 'Stacked A'], 'b.jpg' => ['caption' => 'Stacked B']], 'groups' => [], 'stacks' => [['anchor' => 'a.jpg', 'files' => ['a.jpg', 'b.jpg']]]]);
+write_data_file("$fxRr/P/.gallery-items.php", ['cover' => 'H/a.jpg', 'items' => [], 'groups' => []]);
+file_put_contents("$fxRr/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'rr-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'TRACK_VIEWS' => true]));
+copy($indexSrc, "$fxRr/index.php"); sleep(2);
+$portRr = find_free_port(); start_server($fxRr, $portRr); $baseRr = "http://127.0.0.1:$portRr";
+$rrUa = ['User-Agent: Mozilla/5.0 (X11; Linux x86_64) Chrome/120 refs'];
+http_get("$baseRr/?folder=" . rawurlencode('P/H'), $rrUa); http_get("$baseRr/?folder=P", $rrUa);   // (the first look: fingerprints written down)
+$rrV1 = json_decode(http_get("$baseRr/?track=" . rawurlencode('P/H/a.jpg'), $rrUa)[1], true)['photoViews'] ?? 0;
+$rrV2 = json_decode(http_get("$baseRr/?track=" . rawurlencode('P/H/a.jpg'), $rrUa)[1], true)['photoViews'] ?? 0;
+rename("$fxRr/P/H/a.jpg", "$fxRr/P/H/a-new.jpg");
+http_get("$baseRr/?folder=" . rawurlencode('P/H'), $rrUa);
+$rrH = read_data_file("$fxRr/P/H/.gallery-items.php"); $rrP = read_data_file("$fxRr/P/.gallery-items.php");
+check('[rename refs] a renamed photo that is the folder\'s cover and in a stack: the folder\'s own cover and the stack (its files and its anchor) name the new file', ($rrH['cover'] ?? '') === 'a-new.jpg' && ($rrH['stacks'][0]['files'] ?? []) === ['a-new.jpg', 'b.jpg'] && ($rrH['stacks'][0]['anchor'] ?? '') === 'a-new.jpg' && ($rrH['items']['a-new.jpg']['caption'] ?? '') === 'Stacked A', json_encode($rrH));
+check('[rename refs] ...and the folder above that chose it as its cover (by its path from there) now names the new file', ($rrP['cover'] ?? '') === 'H/a-new.jpg', json_encode($rrP));
+$rrV3 = json_decode(http_get("$baseRr/?track=" . rawurlencode('P/H/a-new.jpg'), $rrUa)[1], true)['photoViews'] ?? 0;
+check('[rename refs] ...and its view count goes with it (the next view is the third, not the first)', $rrV1 === 1 && $rrV2 === 2 && $rrV3 === 3, "$rrV1 $rrV2 $rrV3");
+
+// a folder from elsewhere on the server (outside the gallery's own folder) is kept by id too, once the owner changes its switch; opening the admin writes nothing into it
+$fxDx = new_fixture_dir('dlelsewhere'); $fxDxOut = new_fixture_dir('dlelsewhere-out'); mkdir("$fxDxOut/Rome", 0775, true);
+make_jpeg("$fxDxOut/Rome/r1.jpg", 80, 50, 20, 90, 30); make_jpeg("$fxDx/top.jpg", 81, 50, 20, 90, 30);
+file_put_contents("$fxDx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'dx-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'EXTRA_FOLDERS' => ['Italy' => "$fxDxOut/Rome"]]));
+copy($indexSrc, "$fxDx/index.php");
+$portDx = find_free_port(); start_server($fxDx, $portDx); $baseDx = "http://127.0.0.1:$portDx";
+[, , $dxLogin] = http_post("$baseDx/?admin", ['access_code' => 'dx-admin-pw-1'], [], false); $dxCk = ["Cookie: " . extract_cookie_header($dxLogin)];
+$dxCsrf = extract_csrf_token(http_get("$baseDx/?admin&folder=Italy", $dxCk)[1]);
+check('[download id, elsewhere] opening the admin writes nothing into the place from elsewhere', !is_file("$fxDxOut/Rome/.gallery-items.php"));
+http_post("$baseDx/?admin&folder=Italy", ['action' => 'toggle_folder_downloads', 'dl' => '1', 'csrf_token' => $dxCsrf], array_merge(['X-Requested-With: gallery-fetch'], $dxCk));
+$dxCfg = read_data_file("$fxDx/.gallery-config.php"); $dxId = (string) (read_data_file("$fxDxOut/Rome/.gallery-items.php")['folderId'] ?? '');
+check('[download id, elsewhere] switching it on stores that folder by its hidden id (written into the folder, as a share link does), not by the name it has in this gallery', preg_match('/^[0-9a-f]{12}$/', $dxId) === 1 && ($dxCfg['PUBLIC_DOWNLOAD_FOLDERS'] ?? null) === [$dxId], json_encode($dxCfg['PUBLIC_DOWNLOAD_FOLDERS'] ?? null));
+$dxOk = fn (string $f) => preg_match('~const downloadOk = (\[[^\]]*\]|null);~', http_get("$baseDx/?folder=" . rawurlencode($f))[1], $m) ? (str_contains($m[1], 'true') ? 'yes' : 'no') : 'none';
+$dxBefore = $dxOk('Italy');
+file_put_contents("$fxDx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'dx-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'EXTRA_FOLDERS' => ['Italia' => "$fxDxOut/Rome"], 'PUBLIC_DOWNLOAD_MODE' => 'some', 'PUBLIC_DOWNLOAD_FOLDERS' => [$dxId]]));
+check('[download id, elsewhere] renaming the place in the gallery\'s settings (Italy to Italia) keeps its download switch', $dxBefore === 'yes' && $dxOk('Italia') === 'yes', $dxBefore . $dxOk('Italia'));
+
+// Share links and collections that name a photo follow it when it is renamed (they name a photo by its folder's id and its name)
+$fxRl = new_fixture_dir('renamelinks'); mkdir("$fxRl/Q", 0775, true);
+foreach (['sec.jpg' => 111, 'pub.jpg' => 112, 'oth.jpg' => 113] as $f => $seed) { make_jpeg("$fxRl/Q/$f", $seed, 50, 20, 90, 30); touch("$fxRl/Q/$f", $rnT + $seed * 10); }
+write_data_file("$fxRl/Q/.gallery-items.php", ['items' => ['sec.jpg' => ['restriction' => 'private']], 'groups' => []]);
+file_put_contents("$fxRl/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'rl-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
+copy($indexSrc, "$fxRl/index.php"); sleep(2);
+$portRl = find_free_port(); start_server($fxRl, $portRl); $baseRl = "http://127.0.0.1:$portRl";
+[, , $rlLogin] = http_post("$baseRl/?admin", ['access_code' => 'rl-admin-pw-1'], [], false); $rlCk = ["Cookie: " . extract_cookie_header($rlLogin)];
+$rlCsrf = extract_csrf_token(http_get("$baseRl/?admin", $rlCk)[1]);
+$rlPost = function (array $f, string $q = '') use ($baseRl, $rlCk, $rlCsrf) { [, $b] = http_post("$baseRl/?admin$q", $f + ['csrf_token' => $rlCsrf], array_merge(['X-Requested-With: gallery-fetch'], $rlCk)); return json_decode($b, true) ?? []; };
+$rlLink = $rlPost(['action' => 'link_create', 'label' => 'Two photos', 'note' => '', 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => time() + 86400, 'locations' => 'public', 'heads_up' => 'off', 'downloads' => 'off', 'scope_type' => 'photos', 'scope_photos' => json_encode(['Q/sec.jpg', 'Q/pub.jpg'])]);
+$rlColl = $rlPost(['action' => 'collection_create', 'parent' => '', 'title' => 'Mine']);
+$rlPost(['action' => 'collection_member_add', 'id' => (string) ($rlColl['id'] ?? ''), 'items' => json_encode([['path' => 'Q', 'file' => 'pub.jpg']])]);
+$rlItems = fn () => read_data_file("$fxRl/Q/.gallery-items.php")['items'] ?? [];
+check('[rename links] a photo a link or a collection names gets an entry marked "linked" in its folder (a public photo with no caption has none otherwise, so its rename would go unnoticed)', !empty($rlItems()['pub.jpg']['linked']) && !empty($rlItems()['sec.jpg']['linked']) && ($rlItems()['sec.jpg']['restriction'] ?? '') === 'private', json_encode($rlItems()));
+$rlFirst = fn () => array_values(read_data_file("$fxRl/.gallery-links.php")['links'] ?? [])[0] ?? [];
+$rlTok = (string) ($rlFirst()['token'] ?? '');
+$rlSees = function () use ($baseRl, $rlTok) { [, , $h] = http_post("$baseRl/?link=$rlTok", ['go' => '1'], ['User-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1'], false); $ck = ['Cookie: ' . extract_cookie_header($h)]; $page = http_get("$baseRl/", $ck)[1]; preg_match_all('~img=(Q%2F[^&"]+)&amp;size=thumb~', $page, $m); return array_values(array_unique(array_map('rawurldecode', $m[1] ?? []))); };   // (the loose tiles of the photos the link names)
+http_get("$baseRl/?folder=Q");   // (a look: fingerprints written)
+$rlBefore = $rlSees();
+rename("$fxRl/Q/sec.jpg", "$fxRl/Q/sec-renamed.jpg"); rename("$fxRl/Q/pub.jpg", "$fxRl/Q/pub-renamed.jpg");
+http_get("$baseRl/?folder=Q");
+$rlLinks = $rlFirst()['scope']['photos'] ?? []; $rlNames = array_column($rlLinks, 'name'); sort($rlNames);
+check('[rename links] after both are renamed the link still names them: its list holds the new names (and the private photo is still private)', $rlNames === ['pub-renamed.jpg', 'sec-renamed.jpg'] && ($rlItems()['sec-renamed.jpg']['restriction'] ?? '') === 'private', json_encode($rlLinks));
+$rlAfter = $rlSees();
+check('[rename links] ...and someone using the link still gets both photos as tiles, the private one included', sort($rlBefore) && $rlBefore === ['Q/pub.jpg', 'Q/sec.jpg'] && sort($rlAfter) && $rlAfter === ['Q/pub-renamed.jpg', 'Q/sec-renamed.jpg'], json_encode([$rlBefore, $rlAfter]));
+$rlCd = array_values(read_data_file("$fxRl/.gallery-collections.php")['collections'] ?? [])[0]['items'] ?? [];
+check('[rename links] a collection that holds the renamed photo holds it under its new name', ($rlCd[0]['file'] ?? '') === 'pub-renamed.jpg', json_encode($rlCd));
+// a link made before photos were tracked
+mkdir("$fxRl/Old", 0775, true); make_jpeg("$fxRl/Old/x.jpg", 120, 50, 20, 90, 30); touch("$fxRl/Old/x.jpg", $rnT + 5000);
+$rlOldFid = (function () use ($fxRl) { $id = bin2hex(random_bytes(6)); write_data_file("$fxRl/Old/.gallery-items.php", ['folderId' => $id, 'items' => [], 'groups' => []]); return $id; })();
+$rlLinks0 = read_data_file("$fxRl/.gallery-links.php"); $rlLinks0['links'][] = ['id' => 'ffeeddccbb', 'label' => 'Before tracking', 'token' => 'beforetrack1', 'custom' => false, 'status' => 'active', 'created' => time(), 'startsAt' => 0, 'endsAt' => 0, 'maxOpens' => 0, 'opens' => 0, 'note' => '', 'titleMode' => 'gallery', 'titleText' => '', 'picture' => false, 'pictureSeed' => '', 'pictureFile' => '', 'scope' => ['type' => 'photos', 'folders' => [], 'photos' => [['fid' => $rlOldFid, 'name' => 'x.jpg']]], 'openIn' => '', 'downloads' => ['mode' => 'off', 'folders' => []], 'zip' => ['mode' => 'off', 'folders' => []], 'locations' => 'public', 'headsUp' => 'off', 'lastOpened' => 0, 'lastOpen' => ['ip' => '', 'at' => 0], 'revokedAt' => 0, 'pausedAt' => 0];
+write_data_file("$fxRl/.gallery-links.php", $rlLinks0);
+http_get("$baseRl/?admin", $rlCk);   // (the owner opens the admin: the photos existing links name are marked)
+check('[rename links] a link made before photos were tracked: opening the admin marks the photos it names (in the gallery\'s own folders)', !empty((read_data_file("$fxRl/Old/.gallery-items.php")['items'] ?? [])['x.jpg']['linked']), json_encode(read_data_file("$fxRl/Old/.gallery-items.php")));
+
 // A notes page that is in use shows "On" on Features; one without {gallery} says it needs setup (this used to say "Not used" whenever the page was in use).
 $fxNc = new_fixture_dir('navnotes'); make_jpeg("$fxNc/a.jpg", 80, 50, 20, 90, 30);
 file_put_contents("$fxNc/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'nc-admin-pw-1']));
