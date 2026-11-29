@@ -115,3 +115,12 @@ Let the owner see how many galleries run which version.
 - **Sketch:** when the limit is hit, add one quiet line to the disk rows: "looked at N of M folders; the rest were not looked at", as the look for old capture-date files already does.
 - **Note:** held back because it has no test without a slow disk, and the case is rare.
 
+
+## A photo moved into another folder keeps its settings, and its references
+*A real gap, with a privacy side: worth doing.*
+
+- **Today:** the rename check (see the guide: *A photo renamed by hand*) works one folder at a time. A photo that is *moved* to another folder (not renamed) is, to the gallery, a file that vanished from one folder and a new one in another: nothing is matched across folders. Its settings stay behind in the old folder's file (and are cleaned up there as a lost entry, written in the Changes tab first), and the file in the new folder starts with none. A photo marked private on its own, moved into a public folder, therefore becomes public; share links and collections that name it (by folder id and name) and its view count lose it.
+- **Sketch:** when a folder finds a lost entry with a fingerprint it can't match in its own files, it writes it in one small gallery-wide list of such entries (in the gallery's own folder); a folder that sees a new file consults that list (only when its file names changed, and only when the list is not empty) and matches by fingerprint, or holds back a same-size private candidate exactly as today. Matched, the entry moves to the new folder's file, and everything that names the photo is rewritten with the *new folder's id* (links and collections store a folder's id and a name) and its view count moves between the two folders' stores.
+- **Cost:** moderate to large: two folders' files are written in one step, link and collection references change folder, the held-back dialog has to name the old folder, and a gallery of many folders needs the list kept short. It needs its own tests for each reference kind and for a move into a private, Unlisted or Only me folder (moving something *out of* a private folder into a public one is a choice the owner may mean).
+- **Note:** also not covered, and not planned: a photo renamed *and* edited (its size changes), a photo renamed before the gallery wrote its fingerprint down, and the names written in the owner's own notes (`{photos:}`), which are the owner's text.
+
