@@ -1288,7 +1288,7 @@
     .fs-grid .fs-desc { grid-row:5; } .fs-grid .fs-inside { grid-row:6; }
     .fs-grid.root .fs-name { grid-row:1; } .fs-grid.root .fs-cover { grid-row:2; } .fs-grid.root .fs-dates { grid-column:1; grid-row:3; } .fs-grid.root .fs-desc { grid-row:4; } .fs-grid.root .fs-inside { grid-row:5; }
   }
-  .fs-grid.root .fs-name { grid-column:1; } .fs-grid.root .fs-dates { grid-column:2; } .fs-grid.root .fs-cover { grid-column:1; }
+  @media (min-width:801px) { .fs-grid.root .fs-name { grid-column:1; } .fs-grid.root .fs-dates { grid-column:2; } .fs-grid.root .fs-cover { grid-column:1; } }   /* (wide screens only: on a phone these came after, and beat, the one-column rules above, and put Dates in a second column that squeezed the title) */
 
   /* Cover photo: a small boxed card (what it is, the buttons), then the choices */
   .cover-field .cv-card { border:1px solid #2e2e34; border-radius:12px; background:#0f0f12; padding:12px; }
