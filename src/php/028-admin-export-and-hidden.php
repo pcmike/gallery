@@ -257,7 +257,7 @@ function edited_record_keys() {
         'folder' => [
             'displayName' => 'shown', 'description' => 'shown', 'dates' => 'shown', 'sortOrder' => 'shown', 'restriction' => 'shown', 'unlisted' => 'shown',
             'ownGallery' => 'shown', 'allowOriginals' => 'shown', 'addressFile' => 'shown', 'keepLocation' => 'shown', 'subfolderStyle' => 'shown', 'flatNames' => 'shown', 'flatNotes' => 'shown', 'locationEnabled' => 'shown', 'mediaInfo' => 'shown', 'quiet' => 'shown',
-            'mapEnabled' => 'shown', 'mapRadius' => 'shown', 'photoSort' => 'shown', 'groups' => 'shown', 'stacks' => 'shown', 'cover' => 'shown', 'coverFollow' => 'shown',
+            'mapEnabled' => 'shown', 'mapRadius' => 'shown', 'photoSort' => 'shown', 'groups' => 'shown', 'stacks' => 'shown', 'cover' => 'shown', 'coverFollow' => 'shown', 'coverFollowId' => 'shown',
             'folderId' => 'internal', 'pageviews' => 'internal', 'items' => 'internal',
         ],
         'photo' => [
@@ -327,6 +327,9 @@ function admin_edited_overview($dir, $files, $hidden) {
         } elseif (is_string($d['cover'] ?? null) && $d['cover'] !== '') {
             $cf = ($path === '' ? '' : $path . '/') . $d['cover'];   // (a photo in the folder itself, or, with a / in it, one in a folder under it)
             $cover = ['name' => $d['cover'], 'file' => in_array($cf, strpos($d['cover'], '/') !== false ? $files : ($byFolder[$path] ?? []), true) ? $cf : null];
+        } elseif (is_string($d['coverFollowId'] ?? null) && preg_match('/^[0-9a-f]{12}$/D', $d['coverFollowId']) === 1) {   // (follows a folder by its id)
+            $fp = cover_follow_path($d['coverFollowId']);
+            $cover = ['name' => 'follows ' . ($fp !== null ? basename($fp) : 'a folder that is gone'), 'file' => $fp === null ? null : ($path === '' ? root_cover_choice($dir, $files, 'followid:' . $d['coverFollowId']) : (dirname($fp) === $path ? pick_folder_cover(folder_files_under($files, $path), 'followid:' . $d['coverFollowId'], $path) : null))];
         } elseif (is_string($d['coverFollow'] ?? null) && $d['coverFollow'] !== '' && $path !== '') {
             $under = folder_files_under($files, $path . '/' . $d['coverFollow']);
             $cover = ['name' => 'follows ' . $d['coverFollow'], 'file' => $under ? pick_folder_cover(folder_files_under($files, $path), 'follow:' . $d['coverFollow'], $path) : null];
@@ -548,6 +551,18 @@ function admin_cover_state($dir, $files, $folderPath) {   // $folderPath null: t
     } elseif ($spec === COVER_RANDOM) {
         $mode = 'random'; $file = $isRoot ? root_cover_choice($dir, $members, $spec, $items) : pick_folder_cover($mine, $spec, $folderPath);
         $title = 'A random photo'; $small = 'A different photo each day' . ($file !== null ? ' (today: ' . $name($file) . ')' : '') . ($isRoot ? ', from the whole gallery\'s public photos.' : '.');
+    } elseif (strncmp($spec, 'followid:', 9) === 0) {
+        $mode = 'follow'; $fp = cover_follow_path(substr($spec, 9));
+        if ($isRoot) {
+            $file = root_cover_choice($dir, $members, $spec, $items); $from = $fp ?? ''; $notPublic = $file === null;
+            $title = 'Follows the cover of ' . ($fp !== null ? $label($fp, basename($fp)) : 'a folder that is gone');
+            $small = $notPublic ? 'That folder is not public, holds nothing public, or is gone, so visitors see the automatic pick instead. Choose another.' : 'Change that folder\'s cover and this changes too (now: ' . $name($file) . ').';
+        } else {
+            $isChild = $fp !== null && dirname($fp) === rtrim($prefix, '/');
+            $file = pick_folder_cover($mine, $spec, $folderPath); $from = $isChild ? basename($fp) : '';
+            $title = $isChild ? 'Follows the cover of ' . $label($fp, basename($fp)) : 'Follows a folder that is not under this one any more';
+            $small = $isChild ? 'Change that folder\'s cover and this changes too.' : 'The automatic pick is shown instead. Choose another.';
+        }
     } elseif (strncmp($spec, 'follow:', 7) === 0 && !$isRoot) {
         $mode = 'follow'; $file = pick_folder_cover($mine, $spec, $folderPath); $from = substr($spec, 7);
         $title = 'Follows the cover of ' . $label($prefix . $from, $from); $small = 'Change that folder\'s cover and this changes too.';
@@ -567,7 +582,21 @@ function admin_cover_state($dir, $files, $folderPath) {   // $folderPath null: t
     $tiles = []; $tabs = [];
     $ownCount = 0; foreach ($members as $f) { if (strpos(substr($f, strlen($prefix)), '/') === false && !is_video_file($f) && (!$isRoot || root_cover_allows($dir, $f, $items))) $ownCount++; }
     if ($ownCount > 0) $tabs[] = ['child' => '', 'label' => $isRoot ? 'Front page' : 'This folder'];
+    if ($isRoot) {   // the front page can follow any folder that is public all the way up, at any depth: a tile for each (the first 200)
+        $paths = all_folder_paths($members); usort($paths, 'strnatcasecmp');
+        foreach ($paths as $fpath) {
+            if (count($tiles) >= 200) break;
+            $vis = array_values(array_filter(folder_files_under($members, $fpath), function ($f) use ($dir, $items) { return root_cover_allows($dir, $f, $items); }));
+            if (!$vis) continue;
+            $cf = pick_folder_cover($vis, folder_display_meta($dir, $fpath)['cover'], $fpath);
+            $tiles[] = ['name' => $fpath, 'label' => $label($fpath, basename($fpath)) . (strpos($fpath, '/') !== false ? ' (' . $fpath . ')' : ''), 'file' => $cf, 'url' => $cf !== null ? img_url($cf, 'cover') : '', 'chosen' => folder_display_meta($dir, $fpath)['cover'] !== null, 'state' => ''];
+        }
+    }
     foreach (order_folder_children($dir, $prefix, array_keys($kids)) as $kname) {
+        if ($isRoot) {   // (the front page's tiles are above; only the photo picker's tabs are made here: a folder with nothing public in it is not offered)
+            foreach ($members as $f) if (strncmp($f, $kname . '/', strlen($kname) + 1) === 0 && root_cover_allows($dir, $f, $items)) { $tabs[] = ['child' => $kname, 'label' => $label($kname, $kname)]; break; }
+            continue;
+        }
         $under = array_values(array_filter($members, function ($f) use ($prefix, $kname) { return strncmp($f, $prefix . $kname . '/', strlen($prefix . $kname) + 1) === 0; }));
         $vis = $isRoot ? array_values(array_filter($under, function ($f) use ($dir, $items) { return root_cover_allows($dir, $f, $items); })) : $under;
         if ($isRoot && !$vis) continue;   // (a folder with nothing public in it is not offered for the front page)
@@ -579,7 +608,7 @@ function admin_cover_state($dir, $files, $folderPath) {   // $folderPath null: t
         $tabs[] = ['child' => $kname, 'label' => $label($prefix . $kname, $kname)];
     }
     return ['mode' => $mode, 'title' => $title, 'small' => $small, 'file' => $file, 'url' => $file !== null ? img_url($file, 'cover') : '', 'from' => $from, 'tiles' => $tiles, 'tabs' => $tabs,
-            'root' => $isRoot, 'hasKids' => (bool) $kids, 'notPublic' => $notPublic];
+            'root' => $isRoot, 'hasKids' => $isRoot ? (bool) $tiles : (bool) $kids, 'notPublic' => $notPublic];
 }
 
 /** The Cover photo row (folder settings, under the name; the front page's, under its title): the cover in use as a small card (its picture, what it is, "Pick a photo…", and for a
@@ -599,7 +628,7 @@ function render_admin_cover_row($folderPath) {
               <img class="cv-img" src="<?= $esc($st['url']) ?>" alt=""<?= $st['url'] === '' ? ' hidden' : '' ?>>
               <div class="cv-main"><b class="cv-title"><?= $esc($st['title']) ?></b><small class="cv-small"><?= $esc($st['small']) ?></small></div>
             </div>
-            <div class="cv-acts"><button type="button" class="secondary cv-choose">Pick a photo&hellip;</button><?php if ($st['hasKids'] && !$st['root']): ?><button type="button" class="secondary cv-follow">Follow a folder&hellip;</button><?php endif; ?></div>
+            <div class="cv-acts"><button type="button" class="secondary cv-choose">Pick a photo&hellip;</button><?php if ($st['hasKids']): ?><button type="button" class="secondary cv-follow">Follow a folder&hellip;</button><?php endif; ?></div>
           </div>
           <div class="seg seg-cover" role="radiogroup" aria-label="How the cover is chosen">
 <?php foreach ($modes as $v => $nm): ?>
@@ -618,10 +647,10 @@ function render_admin_cover_row($folderPath) {
             <div class="cv-photos"><?= $st['tabs'] ? '' : 'There are no photos to pick from here.' ?></div>
             <div class="cv-foot"><button type="button" class="secondary cv-cancel">Cancel</button></div>
           </div>
-<?php if ($st['hasKids'] && !$st['root']): ?>
+<?php if ($st['hasKids']): ?>
           <div class="cv-follow-pick" hidden>
             <h4>Show the cover of&hellip;</h4>
-            <p>This folder follows that folder's cover: change it there and this changes too.</p>
+            <p><?= $st['root'] ? 'The front page follows that folder\'s cover: change it there and this changes too. Public folders only.' : 'This folder follows that folder\'s cover: change it there and this changes too.' ?></p>
             <div class="cv-grid">
 <?php foreach ($st['tiles'] as $t): ?>
               <button type="button" class="cv-tile<?= $t['name'] === $st['from'] && $st['mode'] === 'follow' ? ' sel' : '' ?>" data-child="<?= $esc($t['name']) ?>"><?php if ($t['url'] !== ''): ?><img src="<?= $esc($t['url']) ?>" alt="" loading="lazy"><?php endif; ?><i aria-hidden="true"></i><b><?= $esc($t['label']) ?></b><?php if ($t['state'] !== ''): ?><small><?= $esc($t['state']) ?></small><?php endif; ?></button>
@@ -673,6 +702,27 @@ function public_download_paths_to_ids() {
     if (!$legacy) return;
     [$paths, $root] = public_download_current();
     public_download_write($paths, $root, false);
+}
+
+/** A folder that follows another folder's cover by that folder's NAME (what versions before 2.6.8 wrote) is changed to follow it by the hidden id, once, when the owner opens the admin page: from then on
+ *  renaming the followed folder keeps the choice. Only this gallery's own folders; a name that is not a folder under it is left as it is. */
+function cover_follow_names_to_ids() {
+    static $done = false;
+    if ($done) return; $done = true;
+    $dir = $GLOBALS['dir']; $files = $GLOBALS['__admin_files'] ?? ($GLOBALS['allFiles'] ?? ($GLOBALS['files'] ?? []));
+    $root = realpath($dir); if ($root === false) return;
+    $inside = function ($p) use ($root) { $r = is_string($p) && $p !== '' ? realpath($p) : false; return $r !== false && is_dir($r) && ($r === $root || strncmp($r, $root . DIRECTORY_SEPARATOR, strlen($root) + 1) === 0); };
+    foreach (array_merge([''], all_folder_paths($files)) as $path) {
+        $real = $path === '' ? $dir : resolve_real_path($dir, $path);
+        if (!$inside($real)) continue;
+        $d = items_read($real);
+        if (!is_string($d['coverFollow'] ?? null) || $d['coverFollow'] === '' || strpbrk($d['coverFollow'], "/\\") !== false) continue;
+        $childRel = ($path === '' ? '' : $path . '/') . $d['coverFollow'];
+        $childReal = resolve_real_path($dir, $childRel);
+        if (!$inside($childReal)) continue;
+        $fid = folder_id_stamp($childReal); if ($fid === '') continue;
+        items_update($real, function (&$data) use ($fid) { if (is_string($data['coverFollow'] ?? null) && !isset($data['cover'])) { unset($data['coverFollow']); $data['coverFollowId'] = $fid; } });
+    }
 }
 
 /** The folders inside $folderPath, at any depth, that hold photos directly: [the public ones, the private ones (which never offer downloads)]. */

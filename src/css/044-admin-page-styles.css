@@ -1301,7 +1301,7 @@
   .cv-follow-pick[hidden] { display:none; }
   .cv-follow-pick h4 { margin:0 0 4px; font-size:0.95rem; }
   .cv-follow-pick p { margin:0 0 10px; color:var(--muted); font-size:0.82rem; }
-  .cv-follow-pick .cv-tile b { display:block; padding:6px 8px; font-size:0.82rem; font-weight:600; }
+  .cv-follow-pick .cv-tile b { display:block; padding:6px 8px; font-size:0.82rem; font-weight:600; overflow-wrap:anywhere; }
   .cv-follow-pick .cv-tile small { display:block; padding:0 8px 6px; color:#f2c86b; font-size:0.72rem; }
   .cv-pick-note { margin:0 0 10px; }
   @media (max-width:800px) { .cover-field .seg-cover { flex-wrap:nowrap; } .cover-field .seg-cover > label { flex:1 1 auto; min-width:0; } }

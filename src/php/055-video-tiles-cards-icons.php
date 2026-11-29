@@ -305,11 +305,23 @@ function root_cover_allows($dir, $file, $itemsData = null) {
 function root_cover_choice($dir, $candidates, $spec, $itemsData = null) {
     if (!is_string($spec) || $spec === '') return null;
     $candidates = array_values($candidates);
+    static $memo = [];   // (the same question asked again in one request, as when every link of a closed gallery is checked, is answered once)
+    if (strncmp($spec, 'followid:', 9) === 0) {   // the cover of a folder, as that folder shows it: public photos of that folder only, by its own cover choice
+        $fkey = $spec . '|' . $dir . '|' . gmdate('Y-m-d') . '|' . md5(implode("\n", $candidates));
+        if (array_key_exists($fkey, $memo)) return $memo[$fkey];
+        $fp = cover_follow_path(substr($spec, 9)); $pick = null;
+        if ($fp !== null) {
+            if ($itemsData === null) $itemsData = $candidates ? items_get_all_for_files($dir, $candidates) : [];
+            $under = [];
+            foreach ($candidates as $f) if (strncmp($f, $fp . '/', strlen($fp) + 1) === 0 && root_cover_allows($dir, $f, $itemsData)) $under[] = $f;
+            if ($under) { $c = pick_folder_cover($under, folder_display_meta($dir, $fp)['cover'], $fp); if ($c !== null && in_array($c, $under, true)) $pick = $c; }
+        }
+        return $memo[$fkey] = $pick;
+    }
     if ($spec !== COVER_LATEST && $spec !== COVER_RANDOM) {   // (a pinned photo: one look at that photo, not at the whole gallery)
         if (!in_array($spec, $candidates, true)) return null;
         return root_cover_allows($dir, $spec, $itemsData ?? items_get_all_for_files($dir, [$spec])) ? $spec : null;
     }
-    static $memo = [];   // (the same question asked again in one request, as when every link of a closed gallery is checked, is answered once)
     $key = $spec . '|' . $dir . '|' . gmdate('Y-m-d') . '|' . md5(implode("\n", $candidates));
     if (array_key_exists($key, $memo)) return $memo[$key];
     if ($itemsData === null) $itemsData = $candidates ? items_get_all_for_files($dir, $candidates) : [];
@@ -319,6 +331,20 @@ function root_cover_choice($dir, $candidates, $spec, $itemsData = null) {
     return $memo[$key] = $spec === COVER_LATEST ? cover_pick_latest($dir, $pool) : cover_pick_random($pool, "\0root");
 }
 
+/** The path a folder's hidden id stands for now (it travels with the folder through a rename or a move), or null when no folder carries it, or a copy carries it too. The files are what this request can see
+ *  (a stranger's list leaves a private folder out, so it is never found for them); a request that answers before the tree is scanned scans it. Worked out once per request. */
+function cover_follow_path($id) {
+    static $map = null;
+    if (!is_string($id) || preg_match('/^[0-9a-f]{12}$/D', $id) !== 1) return null;
+    if ($map === null) {
+        global $mediaExtensions, $self;
+        $files = $GLOBALS['allFiles'] ?? ($GLOBALS['__admin_files'] ?? ($GLOBALS['files'] ?? null));
+        if ($files === null) $files = flatten_folder_tree(merge_extra_folders(scan_folder_tree($GLOBALS['dir'], $mediaExtensions, $self), $mediaExtensions, $self));
+        $map = folder_id_map_folders($GLOBALS['dir'], $files);
+    }
+    return isset($map[$id]) && count($map[$id]) === 1 ? $map[$id][0] : null;
+}
+
 function pick_folder_cover($recursiveFiles, $manualCover = null, $folderPath = null) {
     if ($manualCover === COVER_LATEST || $manualCover === COVER_RANDOM) {
         $picked = $manualCover === COVER_LATEST ? cover_pick_latest($GLOBALS['dir'], $recursiveFiles) : cover_pick_random($recursiveFiles, (string) $folderPath);
@@ -326,6 +352,10 @@ function pick_folder_cover($recursiveFiles, $manualCover = null, $folderPath = n
         $manualCover = null;   // (only videos in it: the automatic pick)
     }
     $prefix = $folderPath !== null && $folderPath !== '' ? rtrim($folderPath, '/') . '/' : null;
+    if ($manualCover !== null && strncmp($manualCover, 'followid:', 9) === 0) {   // a folder directly under this one, found by its id: then it is followed as by its name
+        $fp = cover_follow_path(substr($manualCover, 9));
+        $manualCover = $fp !== null && $prefix !== null && dirname($fp) === rtrim($prefix, '/') ? 'follow:' . basename($fp) : null;
+    }
     if ($manualCover !== null) {
         if (strncmp($manualCover, 'follow:', 7) === 0) {
             // The cover of a folder directly under this one: whatever that folder shows (its own choice, or its own automatic pick).

@@ -7393,13 +7393,71 @@ $cmPgLeaf = http_get("$baseCm/?admin&folder=Sun/Deep", $cmCk)[1];
 $cmPgSun = http_get("$baseCm/?admin&folder=Sun", $cmCk)[1];
 $cmPgRoot = http_get("$baseCm/?admin", $cmCk)[1];
 check('[cover row] a folder with no folders under it has the Cover photo row (Pick a photo… and the three choices) and no Follow a folder…; a folder that holds folders has both', str_contains($cmPgLeaf, '<div class="field cover-field fs-cover" data-cover') && str_contains($cmPgLeaf, 'class="secondary cv-choose"') && !str_contains($cmPgLeaf, 'class="secondary cv-follow"') && substr_count($cmPgLeaf, 'name="cover_mode"') === 3 && str_contains($cmPgSun, 'class="secondary cv-follow"') && str_contains($cmPgSun, 'class="secondary cv-choose"'));
-check('[cover row] the front page has the row too (under the gallery title, no Follow), its box is called Photo order and has no Cards/Flat or visibility block', str_contains($cmPgRoot, 'data-root="1"') && !str_contains($cmPgRoot, 'class="secondary cv-follow"') && str_contains($cmPgRoot, '<span class="ib-title">Photo order</span>') && !str_contains($cmPgRoot, 'name="subfolder_style"') && !str_contains($cmPgRoot, '<div class="vis-choice') && str_contains($cmPgRoot, '<div class="fs-grid root">'));
+check('[cover row] the front page has the row too (under the gallery title, with Follow a folder…), its box is called Photo order and has no Cards/Flat or visibility block', str_contains($cmPgRoot, 'data-root="1"') && str_contains($cmPgRoot, 'class="secondary cv-follow"') && str_contains($cmPgRoot, '<span class="ib-title">Photo order</span>') && !str_contains($cmPgRoot, 'name="subfolder_style"') && !str_contains($cmPgRoot, '<div class="vis-choice') && str_contains($cmPgRoot, '<div class="fs-grid root">'));
 check('[inside box] closed while nothing in it is the folder\'s own (its summary says the order comes from Settings), on a folder and on the front page', !str_contains($cmPgLeaf, 'inside-box sort-details" open>') && !str_contains($cmPgLeaf, 'inside-box sort-details" open ') && str_contains($cmPgLeaf, 'Cards · photo order from Settings') && !str_contains($cmPgRoot, 'inside-box sort-details" open>'));
 $cmAdmin(['action' => 'save_folder_identity', 'photo_sort_order' => 'name', 'photo_sort_dir' => 'desc', 'photo_sort_video' => 'off'], '&folder=Sun/Deep');
 $cmItemsDeep = read_data_file("$fxCm/Sun/Deep/.gallery-items.php");
 $cmPgLeaf2 = http_get("$baseCm/?admin&folder=Sun/Deep", $cmCk)[1];
 check('[inside box] once the folder has an order of its own the box opens by itself and the summary says it', (($cmItemsDeep['photoSort']['order'] ?? '') === 'name') && str_contains($cmPgLeaf2, 'inside-box sort-details" open>') && str_contains($cmPgLeaf2, 'Cards · Name, last to first'));
 check('[media metadata] the section is Media metadata, and Keep the location and the map share one group', str_contains($cmPgLeaf, '<h3 class="subhead">Media metadata</h3>') && !str_contains($cmPgLeaf, '<h3 class="subhead">Metadata</h3>') && str_contains($cmPgLeaf, 'class="loc-group"'));
+
+echo "== the front page follows a folder's cover (and a folder follows by id) ==\n";
+
+// The front page follows the cover of any public folder, at any depth: whatever that folder's own choice is, today. It is kept by the folder's hidden id, so renaming the folder keeps it.
+$cmRootItems = function () use ($fxCm) { return read_data_file("$fxCm/.gallery-items.php"); };
+$cmAdmin(['action' => 'set_folder_cover', 'mode' => 'auto'], '&folder=Sun'); $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'auto']);
+$cfR = $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'follow', 'child' => 'Sun']);
+$cmAdmin(['action' => 'set_folder_cover', 'mode' => 'latest'], '&folder=Sun');
+$cfOgLatest = $cmOg();
+$cmAdmin(['action' => 'set_folder_cover', 'mode' => 'pin', 'file' => 's1.jpg'], '&folder=Sun');
+$cfOgPin = $cmOg();
+check('[follow, front page] following Sun shows what Sun shows: its Most recent pick (the video is passed by; the photo in Sun/Deep is the newest), then, when Sun pins another photo, that one; the row says it follows Sun', ($cfR['ok'] ?? false) === true && ($cfR['cover']['mode'] ?? '') === 'follow' && str_contains($cfR['cover']['title'] ?? '', 'Sun') && $cfOgLatest === 'Sun/Deep/d1.jpg' && $cfOgPin === 'Sun/s1.jpg', json_encode([$cfR['cover']['title'] ?? null, $cfOgLatest, $cfOgPin]));
+$cfItems = $cmRootItems();
+check('[follow, front page] it is stored by the folder\'s hidden id (12 hex digits), not by its name, and no photo or rule is stored beside it', preg_match('/^[0-9a-f]{12}$/', (string) ($cfItems['coverFollowId'] ?? '')) === 1 && !isset($cfItems['cover']) && !isset($cfItems['coverFollow']) && ($cfItems['coverFollowId'] ?? '') === (read_data_file("$fxCm/Sun/.gallery-items.php")['folderId'] ?? 'none'));
+$cfDeep = $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'follow', 'child' => 'Sun/Deep']);
+check('[follow, front page] a folder at any depth can be followed (Sun/Deep), and the preview picture is its photo', ($cfDeep['ok'] ?? false) === true && $cmOg() === 'Sun/Deep/d1.jpg', json_encode($cfDeep));
+$cfBefore = $cmRootItems();
+$cfBad = [];
+foreach (['Priv', 'Unl', 'Pp', 'Nope', '../x', 'Sun/../Priv', '', 'Sun/s1.jpg'] as $bad) $cfBad[$bad] = $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'follow', 'child' => $bad]);
+check('[follow, front page] a private, an Unlisted, a private-with-a-public-photo, a missing, a dotted, an empty and a photo path are all refused with a plain reason, and nothing is stored', !array_filter($cfBad, fn ($r) => ($r['ok'] ?? true) !== false || ($r['text'] ?? '') === '') && $cmRootItems() === $cfBefore, json_encode($cfBad));
+$cfRow = http_get("$baseCm/?admin", $cmCk)[1];
+check('[follow, front page] the front page\'s Cover photo row offers Follow a folder… and its picker lists the public folders (Sun, Sun/Deep) and not Priv, Unlisted or the private one', str_contains($cfRow, 'class="secondary cv-follow"') && str_contains($cfRow, 'data-child="Sun/Deep"') && str_contains($cfRow, 'data-child="Sun"') && !str_contains($cfRow, 'data-child="Priv"') && !str_contains($cfRow, 'data-child="Unl"') && !str_contains($cfRow, 'data-child="Pp"') && !str_contains($cfRow, 'data-child="Nest2/Quiet"'));
+// Renaming the followed folder on disk keeps the choice.
+$cmAdmin(['action' => 'set_folder_cover', 'mode' => 'follow', 'child' => 'Sun']);
+$cmAdmin(['action' => 'set_folder_cover', 'mode' => 'pin', 'file' => 's1.jpg'], '&folder=Sun');
+rename("$fxCm/Sun", "$fxCm/Sunrises");
+check('[follow, front page] renaming the followed folder on disk (Sun to Sunrises) keeps the front page following it: the preview picture is its pinned photo, in its new place', $cmOg() === 'Sunrises/s1.jpg', (string) $cmOg());
+// It falls back when the folder stops being public, and says so.
+$cmAdmin(['action' => 'set_folder_visibility', 'level' => 'private'], '&folder=Sunrises');
+$cfPriv = http_get("$baseCm/?admin", $cmCk)[1];
+$cfOgPriv = $cmOg();
+check('[follow, front page] when the followed folder is made private the front page shows the automatic pick instead (nothing of it), and the row says it can\'t use it', ($cfOgPriv === null || !str_starts_with($cfOgPriv, 'Sunrises/')) && str_contains($cfPriv, 'is not public, holds nothing public, or is gone'), (string) $cfOgPriv);
+$cmAdmin(['action' => 'set_folder_visibility', 'level' => 'public'], '&folder=Sunrises');
+check('[follow, front page] and when it is made public again the front page follows it again with no new choice', $cmOg() === 'Sunrises/s1.jpg', (string) $cmOg());
+// A copy of the folder (its settings, id and all) makes the id ambiguous: the front page does not guess.
+exec('cp -r ' . escapeshellarg("$fxCm/Sunrises") . ' ' . escapeshellarg("$fxCm/SunCopy"));
+$cfAmb = http_get("$baseCm/?admin", $cmCk)[1];
+check('[follow, front page] a copy of the followed folder (carrying the same id) is not guessed between: the front page shows the automatic pick and the row says it can\'t use it', str_contains($cfAmb, 'is not public, holds nothing public, or is gone'));
+exec('rm -r ' . escapeshellarg("$fxCm/SunCopy"));
+// A folder that holds folders follows by id as well, and the older by-name form is converted when the owner opens the admin page.
+$cmAdmin(['action' => 'set_folder_cover', 'mode' => 'auto']);
+$cfN = $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'follow', 'child' => 'Open'], '&folder=Nest2');
+$cfNi = read_data_file("$fxCm/Nest2/.gallery-items.php");
+check('[follow, folder] a folder that holds folders follows one under it by id too (stored as an id, not a name), and its card on the front page shows that folder\'s photo', ($cfN['ok'] ?? false) === true && preg_match('/^[0-9a-f]{12}$/', (string) ($cfNi['coverFollowId'] ?? '')) === 1 && !isset($cfNi['coverFollow']) && $cmCard('Nest2') === 'Nest2/Open/o.jpg', json_encode([$cfNi, $cmCard('Nest2')]));
+rename("$fxCm/Nest2/Open", "$fxCm/Nest2/Open2");
+check('[follow, folder] renaming the followed folder keeps it (the card shows its photo in its new place)', $cmCard('Nest2') === 'Nest2/Open2/o.jpg', (string) $cmCard('Nest2'));
+$cfOld = read_data_file("$fxCm/Nest2/.gallery-items.php"); unset($cfOld['coverFollowId']); $cfOld['coverFollow'] = 'Open2'; write_data_file("$fxCm/Nest2/.gallery-items.php", $cfOld);
+check('[follow, folder] the older by-name form still works before it is converted', $cmCard('Nest2') === 'Nest2/Open2/o.jpg', (string) $cmCard('Nest2'));
+http_get("$baseCm/?admin", $cmCk);
+$cfConv = read_data_file("$fxCm/Nest2/.gallery-items.php");
+rename("$fxCm/Nest2/Open2", "$fxCm/Nest2/Open3");
+check('[follow, folder] opening the admin page converts the by-name form to the id (name gone, id there), so a rename after that keeps the choice', !isset($cfConv['coverFollow']) && preg_match('/^[0-9a-f]{12}$/', (string) ($cfConv['coverFollowId'] ?? '')) === 1 && $cmCard('Nest2') === 'Nest2/Open3/o.jpg', json_encode($cfConv) . ' ' . (string) $cmCard('Nest2'));
+$cmAdmin(['action' => 'set_folder_cover', 'mode' => 'auto'], '&folder=Nest2');
+$cfStar = $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'follow', 'child' => 'Open3'], '&folder=Nest2');
+$cmAdmin(['action' => 'set_folder_cover', 'mode' => 'pin', 'file' => 'Open3/o.jpg'], '&folder=Nest2');
+$cfNi2 = read_data_file("$fxCm/Nest2/.gallery-items.php");
+check('[follow, folder] pinning a photo afterwards replaces the follow (no id left beside the photo)', !isset($cfNi2['coverFollowId']) && !isset($cfNi2['coverFollow']), json_encode($cfNi2));
+$cmAdmin(['action' => 'set_folder_cover', 'mode' => 'auto'], '&folder=Nest2');
 
 echo "== renamed photos keep their settings; a private photo that can't be matched holds back what might be it ==\n";
 
@@ -11234,7 +11292,7 @@ write_data_file("$fxCv/trip/paris/.gallery-items.php", array_diff_key($cvItems('
 $r = $cvPost(['action' => 'set_cover', 'file' => 'b.jpg'], 'trip/florence');
 check('[cover] when its first folder has a cover of its own, that is the cover', ($r['ok'] ?? null) === true && $cvFront() === 'trip/florence/b.jpg', (string) $cvFront());
 $r = $cvPost(['action' => 'set_folder_cover', 'mode' => 'follow', 'child' => 'rome'], 'trip');
-check('[cover] following Rome: the card shows Rome\'s cover (its first photo), and the answer says so', ($r['ok'] ?? null) === true && ($r['cover']['mode'] ?? '') === 'follow' && str_contains((string) ($r['cover']['title'] ?? ''), 'rome') && $cvFront() === 'trip/rome/a.jpg' && ($cvItems('trip')['coverFollow'] ?? '') === 'rome' && !isset($cvItems('trip')['cover']), json_encode($r['cover'] ?? $r));
+check('[cover] following Rome: the card shows Rome\'s cover (its first photo), and the answer says so', ($r['ok'] ?? null) === true && ($r['cover']['mode'] ?? '') === 'follow' && str_contains((string) ($r['cover']['title'] ?? ''), 'rome') && $cvFront() === 'trip/rome/a.jpg' && ($cvItems('trip')['coverFollowId'] ?? '') === ($cvItems('trip/rome')['folderId'] ?? 'none') && !isset($cvItems('trip')['coverFollow']) && !isset($cvItems('trip')['cover']), json_encode($r['cover'] ?? $r));
 $cvPost(['action' => 'set_cover', 'file' => 'c.jpg'], 'trip/rome');
 check('[cover] ...and it keeps following: change Rome\'s own cover and the card changes with it', $cvFront() === 'trip/rome/c.jpg', (string) $cvFront());
 $r = $cvPost(['action' => 'set_folder_cover', 'mode' => 'pin', 'file' => 'paris/c.jpg'], 'trip');

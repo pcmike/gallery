@@ -83,7 +83,7 @@ function root_display_meta($dir) {
     $d = items_read($dir);
     return [
         'label' => is_string($d['displayName'] ?? null) ? $d['displayName'] : '',
-        'cover' => is_string($d['cover'] ?? null) && $d['cover'] !== '' ? $d['cover'] : null,
+        'cover' => is_string($d['cover'] ?? null) && $d['cover'] !== '' ? $d['cover'] : (is_string($d['coverFollowId'] ?? null) && preg_match('/^[0-9a-f]{12}$/D', $d['coverFollowId']) === 1 ? 'followid:' . $d['coverFollowId'] : null),   // (the front page may follow a folder's cover: kept by the folder's hidden id)
         'description' => is_string($d['description'] ?? null) ? $d['description'] : '',
         'dates' => is_string($d['dates'] ?? null) ? $d['dates'] : '',
     ];
@@ -93,7 +93,8 @@ function folder_display_meta($dir, $folderRel) {
     if ($folderRel !== '' && collections_any() && ($coll = collection_at($dir, $folderRel)) !== null) return collection_display_meta($coll);   // (a collection is a folder that exists only in the gallery: its own record answers)
     $d = items_read(resolve_real_path($dir, $folderRel));
     $cover = is_string($d['cover'] ?? null) && $d['cover'] !== '' ? $d['cover'] : null;   // (a photo's name, or its path inside this folder when the photo is in a folder under it)
-    if ($cover === null && is_string($d['coverFollow'] ?? null) && $d['coverFollow'] !== '' && strpbrk($d['coverFollow'], "/\\") === false) $cover = 'follow:' . $d['coverFollow'];   // (the cover of a folder directly under it)
+    if ($cover === null && is_string($d['coverFollowId'] ?? null) && preg_match('/^[0-9a-f]{12}$/D', $d['coverFollowId']) === 1) $cover = 'followid:' . $d['coverFollowId'];   // (the cover of a folder directly under it, kept by that folder's hidden id so renaming it keeps the choice)
+    if ($cover === null && is_string($d['coverFollow'] ?? null) && $d['coverFollow'] !== '' && strpbrk($d['coverFollow'], "/\\") === false) $cover = 'follow:' . $d['coverFollow'];   // (the same, as an older version kept it: by the folder's name)
     return [
         'label' => is_string($d['displayName'] ?? null) ? $d['displayName'] : '',
         'cover' => $cover,

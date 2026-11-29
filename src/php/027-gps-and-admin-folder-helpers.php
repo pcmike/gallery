@@ -1451,7 +1451,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         }
         items_update($adminFolderReal, function (&$data) use ($bare) {
             $data['cover'] = $bare;
-            unset($data['coverFollow']);   // (the latest choice is the one that counts)
+            unset($data['coverFollow'], $data['coverFollowId']);   // (the latest choice is the one that counts)
         });
         return ['type' => 'ok', 'text' => '"' . $bare . '" set as ' . ($adminFolderPath === null ? 'the front page\'s cover photo (a shared link\'s preview may use it).' : 'this folder\'s cover photo.')];
     }
@@ -1508,26 +1508,38 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         $prefix = $isRoot ? '' : $adminFolderPath . '/'; $mode = (string) ($_POST['mode'] ?? '');
         $targetReal = $isRoot ? $dir : $adminFolderReal;
         if ($mode === 'auto') {
-            items_update($targetReal, function (&$data) { unset($data['cover'], $data['coverFollow']); });
+            items_update($targetReal, function (&$data) { unset($data['cover'], $data['coverFollow'], $data['coverFollowId']); });
             $text = 'The cover is automatic again.';
         } elseif ($mode === 'latest' || $mode === 'random') {
             $word = $mode === 'latest' ? COVER_LATEST : COVER_RANDOM;
-            items_update($targetReal, function (&$data) use ($word) { $data['cover'] = $word; unset($data['coverFollow']); });
+            items_update($targetReal, function (&$data) use ($word) { $data['cover'] = $word; unset($data['coverFollow'], $data['coverFollowId']); });
             $text = $mode === 'latest' ? 'The cover is now the most recent photo.' : 'The cover is now a random photo, a different one each day.';
         } elseif ($mode === 'follow') {
-            if ($isRoot) return ['type' => 'error', 'text' => 'The front page has no folder cover to follow: pick a photo instead.'];
-            $child = (string) ($_POST['child'] ?? '');
-            $has = false; foreach ($files as $f) if (strncmp($f, $prefix . $child . '/', strlen($prefix . $child) + 1) === 0) { $has = true; break; }
-            if ($child === '' || strpbrk($child, "/\\") !== false || !$has) return ['type' => 'error', 'text' => 'Unknown folder: nothing was changed.'];
-            items_update($targetReal, function (&$data) use ($child) { unset($data['cover']); $data['coverFollow'] = $child; });
-            $text = 'This folder now shows the cover of that folder.';
+            $child = trim((string) ($_POST['child'] ?? ''), '/');
+            if ($isRoot) {   // the front page follows any folder that is public all the way up and holds a public photo, at any depth
+                $segs = explode('/', $child);
+                $ok = $child !== '' && !array_intersect($segs, ['', '.', '..']) && strpbrk($child, "\\\0") === false && in_array($child, all_folder_paths($files), true);
+                if ($ok) { $items = items_get_all_for_files($dir, folder_files_under($files, $child)); $ok = false; foreach (folder_files_under($files, $child) as $f) if (root_cover_allows($dir, $f, $items)) { $ok = true; break; } }
+                if (!$ok) return ['type' => 'error', 'text' => 'That folder is not public (or holds no public photo): the front page can follow only a public folder. Nothing was changed.'];
+                $fid = folder_id_stamp(resolve_real_path($dir, $child));
+                if ($fid === '') return ['type' => 'error', 'text' => 'Nothing was saved: that folder isn\'t writable by the web server, so the gallery can\'t remember it.'];
+                items_update($targetReal, function (&$data) use ($fid) { unset($data['cover'], $data['coverFollow']); $data['coverFollowId'] = $fid; });
+                $text = 'The front page now shows the cover of that folder.';
+            } else {
+                $has = false; foreach ($files as $f) if (strncmp($f, $prefix . $child . '/', strlen($prefix . $child) + 1) === 0) { $has = true; break; }
+                if ($child === '' || strpbrk($child, "/\\") !== false || !$has) return ['type' => 'error', 'text' => 'Unknown folder: nothing was changed.'];
+                $fid = folder_id_stamp(resolve_real_path($dir, $prefix . $child));
+                if ($fid === '') return ['type' => 'error', 'text' => 'Nothing was saved: that folder isn\'t writable by the web server, so the gallery can\'t remember it.'];
+                items_update($targetReal, function (&$data) use ($fid) { unset($data['cover'], $data['coverFollow']); $data['coverFollowId'] = $fid; });   // (by the folder's hidden id: renaming it keeps the choice)
+                $text = 'This folder now shows the cover of that folder.';
+            }
         } elseif ($mode === 'pin') {
             $rel = (string) ($_POST['file'] ?? '');
             if ($rel === '' || !in_array($prefix . $rel, $files, true)) return ['type' => 'error', 'text' => 'Unknown photo: nothing was changed.'];
             if (strncmp($rel, 'follow:', 7) === 0) return ['type' => 'error', 'text' => 'A name starting with "follow:" can\'t be a cover (the gallery would read it as "follow a folder"). Rename it first: nothing was changed.'];
             if ($isRoot && !root_cover_allows($dir, $rel)) return ['type' => 'error', 'text' => 'Only a public photo can be the front page\'s cover: nothing was changed.'];
             if (!$isRoot && is_video_file($rel)) return ['type' => 'error', 'text' => 'A video can\'t be a cover: nothing was changed.'];
-            items_update($targetReal, function (&$data) use ($rel) { $data['cover'] = $rel; unset($data['coverFollow']); });
+            items_update($targetReal, function (&$data) use ($rel) { $data['cover'] = $rel; unset($data['coverFollow'], $data['coverFollowId']); });
             $text = '"' . basename($rel) . '" is now ' . ($isRoot ? 'the front page\'s cover.' : 'this folder\'s cover.');
         } else return ['type' => 'error', 'text' => 'Unknown choice.'];
         return ['type' => 'ok', 'text' => $text, 'cover' => admin_cover_state($dir, $files, $adminFolderPath)];
