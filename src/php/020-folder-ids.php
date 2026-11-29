@@ -401,7 +401,22 @@ function public_download_folder_on($folderPath) {
     if (!PUBLIC_DOWNLOAD_FOLDERS) return false;
     if (in_array($folderPath, PUBLIC_DOWNLOAD_FOLDERS, true)) return true;
     $id = folder_id_cached($GLOBALS['dir'], $folderPath);
-    return $id !== '' && in_array($id, PUBLIC_DOWNLOAD_FOLDERS, true) && !isset(link_ambiguous_set()[$id]);
+    return $id !== '' && in_array($id, PUBLIC_DOWNLOAD_FOLDERS, true) && !isset(link_ambiguous_set()[$id]) && !isset(download_folder_ids_ambiguous()[$id]);
+}
+
+/** The ids in the download list that more than one folder carries (a folder was copied together with its settings): they point at nothing. Looked at fresh, once per request, whoever is asking (the list the
+ *  links keep is refreshed only when the owner or a link holder looks). A request that answers before the tree is scanned scans it here. */
+function download_folder_ids_ambiguous() {
+    static $amb = null;
+    if ($amb !== null) return $amb;
+    $amb = [];
+    $ids = array_values(array_filter(PUBLIC_DOWNLOAD_FOLDERS, function ($e) { return preg_match('/^[0-9a-f]{12}$/D', (string) $e) === 1; }));
+    if (!$ids) return $amb;
+    global $mediaExtensions, $self;
+    $files = $GLOBALS['allFiles'] ?? ($GLOBALS['__admin_files'] ?? null);
+    if ($files === null) $files = flatten_folder_tree(merge_extra_folders(scan_folder_tree($GLOBALS['dir'], $mediaExtensions, $self), $mediaExtensions, $self));
+    foreach (folder_id_map_folders($GLOBALS['dir'], $files) as $id => $paths) if (count($paths) > 1 && in_array($id, $ids, true)) $amb[$id] = true;
+    return $amb;
 }
 
 /** Does this visitor see every saved location (the owner, the private-view password, or a link that says so)? */
@@ -623,8 +638,8 @@ function serve_link_picture($dir) {
     $token = $_GET['linkpic'] ?? '';
     if (!is_string($token) || !ENABLE_SHARE_LINKS || !link_token_format_ok($token)) { if (is_string($token)) link_guess_failed($dir, $token); $none(); return; }
     if (!is_admin_browser() && !is_revealed() && !login_throttle_allows($dir, 'link', client_ip())) { $none(); return; }
-    $all = links_read(); $l = link_find_by_token($all, $token) ?? link_find_by_alias($all, $token);
-    if ($l === null || !link_is_live($l)) { link_guess_failed($dir, $token); $none(); return; }
+    $all = links_read(); $l = link_find_by_token($all, $token) ?? (link_find_by_alias($all, $token)[0] ?? null);   // (a kept old address of a link answers like its current one)
+    if (!is_array($l) || !link_is_live($l)) { link_guess_failed($dir, $token); $none(); return; }
     $pick = empty($l['picture']) ? null : link_preview_picture($l, $dir);
     if ($pick === null) { $none(); return; }
     $GLOBALS['__image_cache_control'] = 'public, max-age=3600';

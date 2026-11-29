@@ -6456,7 +6456,7 @@ $fAct = function (array $fields) use ($baseF, $fCookie, $fCsrf) {
 $fMade = $fAct(['action' => 'link_create', 'label' => 'Files test', 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => 0, 'locations' => 'public', 'heads_up' => 'off', 'scope_type' => 'public', 'downloads' => 'off', 'zip' => 'off']);
 http_post("$baseF/?admin", ['access_code' => 'not-the-password'], [], false);
 // (what the gallery rewrites by itself while it is used: a sign-in or a link being made is not "something changing by accident")
-$fVolatile = '~/\.gallery-(login-attempts|stay|browsers-log|browsers|signin-[0-9a-f]{12}|health|links|secret|linklog-[0-9a-f]{10}(-items|-q)?)\.php$~';
+$fVolatile = '~/\.gallery-(login-attempts|stay|browsers-log|browsers|signin-[0-9a-f]{12}|health|links|secret|linklog-[0-9a-f]{10}(-items|-q)?)\.php$|/\.gallery-cache/renames1\.php$~';   // (the rename cache is rewritten when its folder changes: a ZIP made in the gallery's own folder is such a change)
 $fNoLocks = fn (array $t) => array_filter($t, fn ($v, $k) => !preg_match('~/\.gallery-(archive-[12]\.lock|ffmpeg\.(php|lock))$~', $k), ARRAY_FILTER_USE_BOTH);   // (the locks, and the note of where ffmpeg is, which a request makes when it first needs one)
 $fPlain = fn (array $t) => array_filter($t, fn ($v, $k) => !preg_match($fVolatile, $k), ARRAY_FILTER_USE_BOTH);
 $fTree = function (string $root) { $out = []; $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST); foreach ($it as $f) { $out[substr($f->getPathname(), strlen($root))] = $f->isLink() ? 'link:' . readlink($f->getPathname()) : ($f->isDir() ? 'dir' : md5_file($f->getPathname())); } ksort($out); return $out; };
@@ -7647,6 +7647,96 @@ $rlLinks0 = read_data_file("$fxRl/.gallery-links.php"); $rlLinks0['links'][] = [
 write_data_file("$fxRl/.gallery-links.php", $rlLinks0);
 http_get("$baseRl/?admin", $rlCk);   // (the owner opens the admin: the photos existing links name are marked)
 check('[rename links] a link made before photos were tracked: opening the admin marks the photos it names (in the gallery\'s own folders)', !empty((read_data_file("$fxRl/Old/.gallery-items.php")['items'] ?? [])['x.jpg']['linked']), json_encode(read_data_file("$fxRl/Old/.gallery-items.php")));
+
+echo "== rename check, second look (an independent review's findings) ==\n";
+
+$fxRv = new_fixture_dir('renamereview'); $rvT = 1700000000;
+foreach (['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8'] as $d) mkdir("$fxRv/$d", 0775, true);
+$rvMk = function (string $f, int $seed, int $age) use ($fxRv, $rvT) { make_jpeg("$fxRv/$f", 40 + $seed, 50, 20, 90, 30); touch("$fxRv/$f", $rvT + $age); };
+$rvMk('S1/p1.jpg', 1, 100); $rvMk('S1/p2.jpg', 2, 200);
+$rvMk('S2/x.jpg', 3, 300); $rvMk('S2/y.jpg', 4, 400);
+$rvMk('S3/a.jpg', 5, 500);
+$rvMk('S4/e.jpg', 6, 600);
+$rvMk('S5/w.jpg', 7, 700); $rvMk('S5/other.jpg', 8, 800);
+$rvMk('S6/a.jpg', 9, 900);
+$rvMk('S8/q.jpg', 10, 1000); $rvMk('S8/r.jpg', 11, 1100);
+write_data_file("$fxRv/S1/.gallery-items.php", ['items' => ['p2.jpg' => ['restriction' => 'private', 'caption' => 'secret S1']], 'groups' => []]);
+write_data_file("$fxRv/S2/.gallery-items.php", ['items' => ['x.jpg' => ['restriction' => 'private'], 'y.jpg' => ['linked' => true]], 'groups' => []]);
+write_data_file("$fxRv/S3/.gallery-items.php", ['items' => ['a.jpg' => ['restriction' => 'private', 'caption' => 'secret S3']], 'groups' => []]);
+write_data_file("$fxRv/S4/.gallery-items.php", ['items' => ['e.jpg' => ['restriction' => 'private', 'caption' => 'secret S4']], 'groups' => []]);
+write_data_file("$fxRv/S5/.gallery-items.php", ['items' => ['w.jpg' => ['restriction' => 'private', 'caption' => 'secret S5']], 'groups' => []]);
+write_data_file("$fxRv/S6/.gallery-items.php", ['items' => ['a.jpg' => ['restriction' => 'private', 'caption' => 'secret S6']], 'groups' => []]);
+write_data_file("$fxRv/S7/.gallery-items.php", ['items' => ['gone.jpg' => ['linked' => true]], 'groups' => []]);
+write_data_file("$fxRv/S8/.gallery-items.php", ['items' => ['q.jpg' => ['restriction' => 'private', 'caption' => 'secret Q'], 'r.jpg' => ['restriction' => 'private', 'caption' => 'secret R']], 'groups' => []]);
+file_put_contents("$fxRv/S7/stay.jpg", ''); @unlink("$fxRv/S7/stay.jpg"); $rvMk('S7/stay.jpg', 12, 1200);
+file_put_contents("$fxRv/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'rv-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
+copy($indexSrc, "$fxRv/index.php"); sleep(2);
+$portRv = find_free_port(); start_server($fxRv, $portRv); $baseRv = "http://127.0.0.1:$portRv";
+[, , $rvLogin] = http_post("$baseRv/?admin", ['access_code' => 'rv-admin-pw-1'], [], false); $rvCk = ["Cookie: " . extract_cookie_header($rvLogin)];
+$rvCsrf = extract_csrf_token(http_get("$baseRv/?admin", $rvCk)[1]);
+$rvImg = fn (string $f) => http_get("$baseRv/?img=" . rawurlencode($f) . '&size=thumb')[0];
+$rvLook = function (string $folder) use ($baseRv) { http_get("$baseRv/?folder=" . rawurlencode($folder)); };
+$rvItems = fn (string $f) => read_data_file("$fxRv/$f/.gallery-items.php")['items'] ?? [];
+foreach (['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8'] as $d) $rvLook($d);   // (the first look: fingerprints written down)
+// 1. names that are in use: a shift, a name a link points at, a swap
+rename("$fxRv/S1/p2.jpg", "$fxRv/S1/p3.jpg"); rename("$fxRv/S1/p1.jpg", "$fxRv/S1/p2.jpg");
+check('[rename check] a private photo renamed while another photo takes its old name (a shift, as in a renumbering) is still private under its new name: the public photo now called p2 gets none of its settings', $rvImg('S1/p3.jpg') === 404 && $rvImg('S1/p2.jpg') === 200 && ($rvItems('S1')['p3.jpg']['restriction'] ?? '') === 'private' && !isset($rvItems('S1')['p2.jpg']), json_encode($rvItems('S1')));
+unlink("$fxRv/S2/y.jpg"); rename("$fxRv/S2/x.jpg", "$fxRv/S2/y.jpg");
+check('[rename check] a private photo renamed onto the name of a deleted public photo (one a link names) stays private: nothing public is served under that name', $rvImg('S2/y.jpg') === 404 && ($rvItems('S2')['y.jpg']['restriction'] ?? '') === 'private', json_encode($rvItems('S2')));
+// 2. the settings file cannot be saved at the moment the rename is found
+chmod("$fxRv/S3/.gallery-items.php", 0444); rename("$fxRv/S3/a.jpg", "$fxRv/S3/b.jpg");
+$rvS3a = $rvImg('S3/b.jpg'); $rvS3b = $rvImg('S3/b.jpg'); chmod("$fxRv/S3/.gallery-items.php", 0644);
+check('[rename check] even when the folder\'s settings file cannot be written, the renamed private photo stays hidden (on this request and the next: what was written down is kept until it can be saved)', $rvS3a === 404 && $rvS3b === 404, "$rvS3a $rvS3b");
+$rvImg('S3/b.jpg');
+check('[rename check] ...and once the file can be written again the settings follow the photo', ($rvItems('S3')['b.jpg']['restriction'] ?? '') === 'private' && !isset($rvItems('S3')['a.jpg']), json_encode($rvItems('S3')));
+// 3. edited in place, looked at, renamed later
+make_jpeg("$fxRv/S4/e.jpg", 200, 120, 90, 20, 30); touch("$fxRv/S4/e.jpg", $rvT + 650); $rvLook('S4');
+rename("$fxRv/S4/e.jpg", "$fxRv/S4/e2.jpg");
+check('[rename check] a private photo edited in place, looked at, and renamed later is still private (the look after the edit wrote its new fingerprint down)', $rvImg('S4/e2.jpg') === 404 && ($rvItems('S4')['e2.jpg']['restriction'] ?? '') === 'private', json_encode($rvItems('S4')));
+// 4. deleted first, written again a moment later, with a request in between
+copy("$fxRv/S5/w.jpg", "$fxRv/w-keep.jpg"); unlink("$fxRv/S5/w.jpg");
+$rvImg('S5/other.jpg');   // (a stranger's request in the gap)
+copy("$fxRv/w-keep.jpg", "$fxRv/S5/w2.jpg"); touch("$fxRv/S5/w2.jpg", $rvT + 700);
+check('[rename check] a private photo whose old name is deleted before the new one arrives (with a request in the gap) is carried when it does: the entry is kept for a while for that', $rvImg('S5/w2.jpg') === 404 && ($rvItems('S5')['w2.jpg']['caption'] ?? '') === 'secret S5', json_encode($rvItems('S5')));
+// 5. held back, then the old photo comes back: the original is never made public by the dialog
+copy("$fxRv/S6/a.jpg", "$fxRv/w-keep6.jpg"); copy("$fxRv/S6/a.jpg", "$fxRv/S6/c.jpg"); touch("$fxRv/S6/c.jpg", $rvT + 5000); unlink("$fxRv/S6/a.jpg"); $rvLook('S6');
+$rvHeld6 = !empty($rvItems('S6')['c.jpg']['held']);
+copy("$fxRv/w-keep6.jpg", "$fxRv/S6/a.jpg"); touch("$fxRv/S6/a.jpg", $rvT + 900); $rvLook('S6');
+$rvPost = function (string $folder, array $f) use ($baseRv, $rvCk, $rvCsrf) { [, $b] = http_post("$baseRv/?admin&folder=" . rawurlencode($folder), $f + ['csrf_token' => $rvCsrf], array_merge(['X-Requested-With: gallery-fetch'], $rvCk)); return json_decode($b, true) ?? []; };
+$rvAns = $rvPost('S6', ['action' => 'held_resolve', 'file' => 'c.jpg', 'choice' => 'same']);
+check('[rename check] a held file whose old photo comes back is not held any more (the dialog has nothing to settle), and the original keeps its private mark whatever is asked', $rvHeld6 && empty($rvItems('S6')['c.jpg']['held']) && empty($rvItems('S6')['a.jpg']['waiting']) && ($rvAns['ok'] ?? true) === false && $rvImg('S6/a.jpg') === 404 && ($rvItems('S6')['a.jpg']['caption'] ?? '') === 'secret S6', json_encode($rvItems('S6')) . json_encode($rvAns));
+// 6. two private photos swap names
+rename("$fxRv/S8/q.jpg", "$fxRv/S8/tmp.jpg"); rename("$fxRv/S8/r.jpg", "$fxRv/S8/q.jpg"); rename("$fxRv/S8/tmp.jpg", "$fxRv/S8/r.jpg");
+$rvLook('S8'); $rvI8 = $rvItems('S8');
+check('[rename check] two private photos that swap names: each keeps its own caption (the entries swap with them)', ($rvI8['q.jpg']['caption'] ?? '') === 'secret R' && ($rvI8['r.jpg']['caption'] ?? '') === 'secret Q' && $rvImg('S8/q.jpg') === 404 && $rvImg('S8/r.jpg') === 404, json_encode($rvI8));
+// 7. looking at a folder must not rewrite the cache file again and again
+$rvSide = function () use ($fxRv) { clearstatcache(); return fileinode("$fxRv/S7/.gallery-cache/renames1.php"); };   // (a file that is written again is a new file: the inode changes)
+$rvLook('S7'); $rvS7a = $rvSide(); $rvImg('S7/stay.jpg'); $rvImg('S7/stay.jpg'); $rvLook('S7'); $rvImg('S7/stay.jpg');
+check('[rename check] a folder with a mark for a photo that is gone does not make every request rewrite the rename cache', is_file("$fxRv/S7/.gallery-cache/renames1.php") && $rvSide() === $rvS7a);
+// 8. a rename in a quiet gallery (no admin password) is never announced with the photos' names
+$fxRvN = new_fixture_dir('renamenotice'); mkdir("$fxRvN/N", 0775, true); make_jpeg("$fxRvN/N/secret-old.jpg", 90, 50, 20, 90, 30); touch("$fxRvN/N/secret-old.jpg", $rvT + 10);
+write_data_file("$fxRvN/N/.gallery-items.php", ['items' => ['secret-old.jpg' => ['restriction' => 'private', 'caption' => 'private one']], 'groups' => []]);
+file_put_contents("$fxRvN/.gallery-config.php", cfg_text(['AUTO_GROUP_BY_FOLDER' => true]));
+copy($indexSrc, "$fxRvN/index.php"); sleep(2); $portRvN = find_free_port(); start_server($fxRvN, $portRvN); $baseRvN = "http://127.0.0.1:$portRvN";
+http_get("$baseRvN/?folder=N"); rename("$fxRvN/N/secret-old.jpg", "$fxRvN/N/secret-new.jpg");
+$rvNoticePage = http_get("$baseRvN/")[1] . http_get("$baseRvN/?folder=N")[1];
+check('[rename check] where nothing needs a password (so the owner\'s notices are on the public page), the notice that a photo kept its settings names neither the old nor the new file', !str_contains($rvNoticePage, 'secret-old') && !str_contains($rvNoticePage, 'secret-new'));
+
+// a folder copied with its settings while a download switch is on: the copy and the original both stop, for strangers too, and the switch comes back when the copy is gone
+$fxRd = new_fixture_dir('dlcopy'); foreach (['Alpha', 'Other'] as $d) mkdir("$fxRd/$d", 0775, true);
+make_jpeg("$fxRd/Alpha/a1.jpg", 70, 50, 20, 90, 30); make_jpeg("$fxRd/Other/o1.jpg", 71, 50, 20, 90, 30);
+file_put_contents("$fxRd/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'rd-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
+copy($indexSrc, "$fxRd/index.php"); $portRd = find_free_port(); start_server($fxRd, $portRd); $baseRd = "http://127.0.0.1:$portRd";
+[, , $rdLogin] = http_post("$baseRd/?admin", ['access_code' => 'rd-admin-pw-1'], [], false); $rdCk = ["Cookie: " . extract_cookie_header($rdLogin)];
+$rdCsrf = extract_csrf_token(http_get("$baseRd/?admin&folder=Alpha", $rdCk)[1]);
+$rdToggle = fn (string $f) => http_post("$baseRd/?admin&folder=" . rawurlencode($f), ['action' => 'toggle_folder_downloads', 'dl' => '1', 'csrf_token' => $rdCsrf], array_merge(['X-Requested-With: gallery-fetch'], $rdCk));
+$rdToggle('Alpha');
+$rdOrig = fn (string $f) => http_get("$baseRd/?original=" . rawurlencode($f))[0];
+mkdir("$fxRd/Zeta", 0775, true); copy("$fxRd/Alpha/a1.jpg", "$fxRd/Zeta/z1.jpg"); copy("$fxRd/Alpha/.gallery-items.php", "$fxRd/Zeta/.gallery-items.php");
+check('[download id] a folder copied with its settings (the same id twice) allows no download for a stranger, before the owner has looked at anything: neither the copy nor the original', $rdOrig('Alpha/a1.jpg') === 404 && $rdOrig('Zeta/z1.jpg') === 404);
+$rdToggle('Other');
+unlink("$fxRd/Zeta/z1.jpg"); unlink("$fxRd/Zeta/.gallery-items.php"); rmdir("$fxRd/Zeta");
+check('[download id] switching another folder on while the copy was there did not drop the first folder: once the copy is gone it allows downloads again', $rdOrig('Alpha/a1.jpg') === 200 && $rdOrig('Other/o1.jpg') === 200);
 
 // A notes page that is in use shows "On" on Features; one without {gallery} says it needs setup (this used to say "Not used" whenever the page was in use).
 $fxNc = new_fixture_dir('navnotes'); make_jpeg("$fxNc/a.jpg", 80, 50, 20, 90, 30);

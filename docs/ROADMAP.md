@@ -124,3 +124,10 @@ Let the owner see how many galleries run which version.
 - **Cost:** moderate to large: two folders' files are written in one step, link and collection references change folder, the held-back dialog has to name the old folder, and a gallery of many folders needs the list kept short. It needs its own tests for each reference kind and for a move into a private, Unlisted or Only me folder (moving something *out of* a private folder into a public one is a choice the owner may mean).
 - **Note:** also not covered, and not planned: a photo renamed *and* edited (its size changes), a photo renamed before the gallery wrote its fingerprint down, and the names written in the owner's own notes (`{photos:}`), which are the owner's text.
 
+## A request that reads the settings between another request's save and its own look at the rename cache
+*A narrow race from the independent review of 2.6.8, by reading, not reproduced.*
+
+- **Today:** the rename check reads a folder's settings first and its cache file after. A request that read the settings just before another request saved a recognised rename, and the cache just after, works from the old settings with no fingerprint for the lost entry: it answers once with the new name unprotected, and the next look sets it right.
+- **Sketch:** read the cache file before the settings (so a newer cache implies newer settings are being written), or re-read the settings when an entry's file is missing and the cache has no fingerprint for it.
+- **Note:** held back because it needs two requests landing within the same few milliseconds as a rename, and has no deterministic test.
+

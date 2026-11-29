@@ -262,7 +262,7 @@ function edited_record_keys() {
         ],
         'photo' => [
             'caption' => 'shown', 'web' => 'shown', 'location' => 'shown', 'locationCleared' => 'shown', 'locationVisibility' => 'shown', 'restriction' => 'shown', 'addr' => 'shown',
-            'gpsChecked' => 'internal', 'waiting' => 'internal', 'held' => 'internal', 'linked' => 'internal',   // (the rename check's marks: see items_rename_compute)
+            'gpsChecked' => 'internal', 'waiting' => 'internal', 'waitingAt' => 'internal', 'held' => 'internal', 'linked' => 'internal',   // (the rename check's marks: see items_rename_compute)
         ],
     ];
 }
@@ -657,6 +657,7 @@ function public_download_write(array $folders, $root, $stampElsewhere = true) {
         $id = $real !== '' && is_dir($real) && ($own || $stampElsewhere) ? folder_id_stamp($real) : '';   // (a folder from elsewhere on the server gets its id too when the owner changes a switch, as share links and collections give it; merely opening the admin writes nothing into such a place)
         $stored[] = $id !== '' ? $id : $path;
     }
+    foreach (PUBLIC_DOWNLOAD_FOLDERS as $e) if (isset(download_folder_ids_ambiguous()[$e])) $stored[] = $e;   // (an id a copy carries too stays in the list, inactive, so sorting the copy out brings the switch back)
     $stored = array_values(array_unique($stored)); sort($stored, SORT_NATURAL | SORT_FLAG_CASE);
     $on = $stored !== [] || $root;
     return gallery_config_merge(['PUBLIC_DOWNLOAD_MODE' => $on ? 'some' : null, 'PUBLIC_DOWNLOAD_FOLDERS' => $stored ?: null, 'PUBLIC_DOWNLOAD_ROOT' => $root ? true : null, 'ENABLE_PUBLIC_DOWNLOAD' => null]);
