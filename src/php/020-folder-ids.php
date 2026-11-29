@@ -392,7 +392,16 @@ function viewer_may_download($dir, $file, $itemsData) {
 function public_download_folder_covers($file) {
     $slash = strrpos($file, '/');
     if ($slash === false) return PUBLIC_DOWNLOAD_ROOT;
-    return in_array(substr($file, 0, $slash), PUBLIC_DOWNLOAD_FOLDERS, true);
+    return public_download_folder_on(substr($file, 0, $slash));
+}
+
+/** Is downloading switched on for the folder at this path? The list in the settings holds folders by their hidden id (so renaming or moving a folder keeps its switch, as it keeps a link's);
+ *  a path in it (what an older version wrote) still counts, until the owner next opens the admin and it is changed to an id. A folder whose id a copy also carries is left out: the id points at nothing. */
+function public_download_folder_on($folderPath) {
+    if (!PUBLIC_DOWNLOAD_FOLDERS) return false;
+    if (in_array($folderPath, PUBLIC_DOWNLOAD_FOLDERS, true)) return true;
+    $id = folder_id_cached($GLOBALS['dir'], $folderPath);
+    return $id !== '' && in_array($id, PUBLIC_DOWNLOAD_FOLDERS, true) && !isset(link_ambiguous_set()[$id]);
 }
 
 /** Does this visitor see every saved location (the owner, the private-view password, or a link that says so)? */
@@ -563,14 +572,14 @@ function link_urls($l) {
     return ['short' => $base . '/' . $l['token'], 'long' => $base . '/?' . $l['token']];   // (?link=<token> works too)
 }
 
-function link_standalone_head($title, $picture = '') {
+function link_standalone_head($title, $picture = '') {   // ($picture: the address of the picture to put in the message preview, relative to the gallery, see link_picture_href; '' for none)
     header('Content-Type: text/html; charset=UTF-8');
     header('Cache-Control: no-store');
     header('X-Robots-Tag: noindex, nofollow');
     header('Referrer-Policy: no-referrer');
     header("Content-Security-Policy: default-src 'none'; " . ($picture !== '' ? "img-src 'self'; " : '') . "style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     $t = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
-    $og = $picture === '' ? '' : '<meta property="og:image" content="' . htmlspecialchars(current_base_url() . '/' . img_url($picture, 'share'), ENT_QUOTES, 'UTF-8') . '"><meta name="twitter:card" content="summary_large_image">';
+    $og = $picture === '' ? '' : '<meta property="og:image" content="' . htmlspecialchars(current_base_url() . '/' . $picture, ENT_QUOTES, 'UTF-8') . '"><meta name="twitter:card" content="summary_large_image">';
     return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"><title>' . $t . '</title>'
         . '<meta property="og:title" content="' . $t . '"><meta property="og:type" content="website">' . $og
         . '<style>:root{color-scheme:dark}html,body{height:100%}body{margin:0;background:#0f0f10;color:#eaeaea;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.5}'
@@ -593,12 +602,42 @@ function render_link_invalid_page($status = 404) {
     echo '<div class="ico" style="color:#8a8a8f">' . LINK_ICON_WARN . '</div><h1>This link is not valid</h1><p>Please contact the person who gave it to you.</p></div></body></html>';
 }
 
+/** The address of the picture in the message preview of the front page ($folderPath null) or of a folder: the page's own address with &cover, so it asks for that page's pick as it is when fetched (the newest photo,
+ *  today's random one, the one chosen) instead of naming a photo that may no longer be it. The v only changes when the pick does, so a chat app that remembers pictures by address fetches the new one. */
+function cover_preview_href($folderPath, $file) {
+    return ($folderPath === null ? '?' : '?folder=' . rawurlencode((string) $folderPath) . '&') . 'cover=1&v=' . substr(hash('sha256', $file . '|' . file_version($file)), 0, 8);
+}
+
+/** The address of a link's preview picture: it names the LINK, not the photo, so it asks for whatever the link's picture is at the moment it is fetched (the newest photo, today's random one, or the one
+ *  chosen) and never goes stale. The "v" only changes when the pick does, so a chat app that remembers pictures by address fetches the new one when the page says so; it is not looked at here. */
+function link_picture_href($l, $file) {
+    return '?linkpic=' . rawurlencode((string) ($l['token'] ?? '')) . '&v=' . substr(hash('sha256', $file . '|' . file_version($file)), 0, 8);
+}
+
+/** ?linkpic=<token>: the preview picture of a live link, as it is now, for a chat app or the link's opening page (neither has a cookie). Anything that isn't a live link with a picture is a plain 404, the
+ *  same for every reason, and a token that is wrong counts as a guess like a wrong link address. What it sends is the link's own pick, which is always a public photo the link covers; it is not a use of
+ *  the link and is not logged. Kept for an hour only, because the answer changes. */
+function serve_link_picture($dir) {
+    header('X-Robots-Tag: noindex, nofollow'); header('Referrer-Policy: no-referrer');
+    $none = function () { http_response_code(404); header('Cache-Control: no-store'); };
+    $token = $_GET['linkpic'] ?? '';
+    if (!is_string($token) || !ENABLE_SHARE_LINKS || !link_token_format_ok($token)) { if (is_string($token)) link_guess_failed($dir, $token); $none(); return; }
+    if (!is_admin_browser() && !is_revealed() && !login_throttle_allows($dir, 'link', client_ip())) { $none(); return; }
+    $all = links_read(); $l = link_find_by_token($all, $token) ?? link_find_by_alias($all, $token);
+    if ($l === null || !link_is_live($l)) { link_guess_failed($dir, $token); $none(); return; }
+    $pick = empty($l['picture']) ? null : link_preview_picture($l, $dir);
+    if ($pick === null) { $none(); return; }
+    $GLOBALS['__image_cache_control'] = 'public, max-age=3600';
+    serve_image($dir, $pick, 'share', [$pick], items_get_all_for_files($dir, [$pick]));
+}
+
 /** The page a working link opens: its title, an optional note, and the one button that counts as using it. */
 function render_link_open_page($l, $dir) {
     header('X-Gallery-Link: open');
     $picture = link_preview_picture($l, $dir);
-    echo link_standalone_head(link_page_title($l, $dir), (string) $picture);
-    echo ($picture !== null ? '<img class="pic" src="' . htmlspecialchars(gallery_root_href() . img_url($picture, 'share'), ENT_QUOTES, 'UTF-8') . '" alt="">' : '<div class="ico">' . LINK_ICON_GALLERY . '</div>') . '<h1>' . htmlspecialchars(link_page_title($l, $dir), ENT_QUOTES, 'UTF-8') . '</h1>';
+    $pictureHref = $picture !== null ? link_picture_href($l, $picture) : '';
+    echo link_standalone_head(link_page_title($l, $dir), $pictureHref);
+    echo ($picture !== null ? '<img class="pic" src="' . htmlspecialchars(gallery_root_href() . $pictureHref, ENT_QUOTES, 'UTF-8') . '" alt="">' : '<div class="ico">' . LINK_ICON_GALLERY . '</div>') . '<h1>' . htmlspecialchars(link_page_title($l, $dir), ENT_QUOTES, 'UTF-8') . '</h1>';
     if (trim((string) ($l['note'] ?? '')) !== '') echo '<div class="note">' . htmlspecialchars((string) $l['note'], ENT_QUOTES, 'UTF-8') . '</div>';
     echo '<form method="post" action=""><input type="hidden" name="go" value="1"><button type="submit" class="big">Open the gallery</button></form>';
     if ((int) ($l['endsAt'] ?? 0) > 0) {

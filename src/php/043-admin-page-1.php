@@ -24,6 +24,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     $GLOBALS['__lock_probe']['anyPrivate'] = !empty($adminHidden['folders']) || !empty($adminHidden['items']);   // (the lock check only worries once something is private)
     $GLOBALS['__lock_probe']['anyHiddenFolder'] = !empty($adminHidden['folders']);   // (a private or Only me folder: the tidy-folder-link check worries once there is one, see data-any-hidden-folder)
     $GLOBALS['__admin_files'] = $files;
+    public_download_paths_to_ids();   // (the folders visitors may download from are kept by id: an older version wrote their paths)
     $itemsHere = items_read($adminFolderReal);
     $adminCollection = $adminFolderPath !== null && AUTO_GROUP_BY_FOLDER ? collection_at($dir, $adminFolderPath, $files) : null;   // (a collection has a settings page of its own, and no folder on disk)
     // What the gallery already knows from this folder's files (nothing is read here: see the media records), for the warning beside the

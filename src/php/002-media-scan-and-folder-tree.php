@@ -546,17 +546,6 @@ function gallery_is_closed() {
     return CLOSE_PUBLIC_GALLERY && ENABLE_SHARE_LINKS && ADMIN_PASSWORD !== '';
 }
 
-/** True when a live link uses this photo as its preview picture: the one thing a stranger may fetch while the gallery is closed,
- *  since a chat app and the opening page ask for it with no cookie. */
-function closed_gallery_serves_picture($rel, $dir) {
-    if (!is_string($rel) || $rel === '') return false;
-    foreach ((array) (links_read()['links'] ?? []) as $l) {
-        if (!is_array($l) || link_is_public_log($l) || !link_is_live($l)) continue;
-        if (link_preview_picture($l, $dir) === $rel) return true;
-    }
-    return false;
-}
-
 /** The addresses "admin" and "reveal" (with or without a closing slash) go to the one sign-in; other places that name them do too. */
 function sign_in_redirect() {
     header('Cache-Control: no-store');
@@ -585,6 +574,7 @@ function request_routes() {
         'exitpreview' => ['params' => ['exitpreview']],
         'strip'       => ['params' => ['strip']],
         'preview'     => ['params' => ['preview']],
+        'linkpic'     => ['params' => ['linkpic'], 'open' => true],   // (a link's preview picture: asked for by the link, see serve_link_picture)
         'img'         => ['params' => ['img', 'video']],
         'photoinfo'   => ['params' => ['photoinfo']],
         'download'    => ['params' => ['download']],
@@ -616,7 +606,7 @@ function request_route($reset = false) {
 /** The words a bare query (?word, nothing else) means for the gallery itself. Any other single word is an address someone typed: a share link's or a
  *  Only me photo's (see bare_query_as_address). */
 function reserved_query_words() {
-    $words = ['index.php', 'map', 'archive', 'all', 'csv', 'file', 'folder', 'hidden', 'name', 'photo', 'size', 'sort', 'tab', 'what', 'warm', 'shell', 'item', 'exact', 'prefix', 'inframe', 'csrf', 'k',
+    $words = ['cover', 'index.php', 'map', 'archive', 'all', 'csv', 'file', 'folder', 'hidden', 'name', 'photo', 'size', 'sort', 'tab', 'what', 'warm', 'shell', 'item', 'exact', 'prefix', 'inframe', 'csrf', 'k',
         'view', 'accelcheck', 'browserhist', 'filesdownload', 'backupdownload', 'linkcover', 'linkphotos', 'linkpreview', 'q', 'visits', 'visitsexport', 'tz', 'linkspanel', 'browserspanel', 'changed', 'changes_list', 'changes_entry', 'changes_find', 'since', 'after', 'pbcounts', 'privcounts', 'scope_type',
         'shellcounts', 'shellmeta', 'shelltree'];
     foreach (request_routes() as $r) foreach ($r['params'] as $p) $words[] = $p;
@@ -636,10 +626,8 @@ bare_query_as_address();
 if (gallery_is_closed()) {
     $route = request_route();
     $routeIsOpen = $route !== '' && !empty(request_routes()[$route]['open']);
-    // The one thing a stranger may fetch: the preview picture of a live link (a chat app asks for it with no cookie).
-    $pictureOnly = $route === 'img' && ($_GET['size'] ?? '') === 'share' && !isset($_GET['video']);
-    if (!$routeIsOpen && !is_revealed() && !is_admin_browser() && link_viewer() === null
-        && !($pictureOnly && closed_gallery_serves_picture($_GET['img'], $dir))) {
+    // (the one thing a stranger may fetch is a live link's preview picture, asked for by the link: ?linkpic, an open route that answers for itself)
+    if (!$routeIsOpen && !is_revealed() && !is_admin_browser() && link_viewer() === null) {
         render_link_invalid_page();
         exit;
     }
@@ -698,6 +686,12 @@ if (request_route() === 'preview') {
 // direct path validation (see valid_media_path) instead of walking every
 // folder for every thumbnail. serve_image()/serve_video() still run
 // their own allowlist check and the hide check on whatever is passed in.
+// ?linkpic=<token>: a live link's preview picture, as it is now.
+if (request_route() === 'linkpic') {
+    serve_link_picture($dir);
+    exit;
+}
+
 if (request_route() === 'img') {
     $claimedIsImg = isset($_GET['img']);
     $claimed = $claimedIsImg ? $_GET['img'] : $_GET['video'];

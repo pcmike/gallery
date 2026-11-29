@@ -543,7 +543,7 @@ if (request_route() === 'track') {
 // to display in the gallery below.
 $viewCount = 0;
 $photoViews = [];
-if (TRACK_VIEWS) {
+if (TRACK_VIEWS && !isset($_GET['cover'])) {   // (a preview picture asked for by a page's own address is not a visit to it)
     // The site total counts visits, not page loads (see visit_is_new()): the number shown is the running total either way.
     $viewCount = (int) (visit_is_new() ? stats_bump_pageview($dir) : stats_get_pageviews($dir));
     $photoViews = stats_get_all_photo_views($dir, $files);

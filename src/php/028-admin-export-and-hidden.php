@@ -311,7 +311,7 @@ function admin_edited_overview($dir, $files, $hidden) {
         if (is_bool($d['flatNames'] ?? null)) $set[] = ['', 'Folder names ' . ($d['flatNames'] ? 'shown' : 'hidden') . ' (Flat)'];
         if (is_bool($d['flatNotes'] ?? null)) $set[] = ['', 'Folder notes ' . ($d['flatNotes'] ? 'shown' : 'hidden') . ' (Flat)'];
         if (!empty($d['stacks']) && is_array($d['stacks'])) { $nStacks = count(array_filter($d['stacks'], function ($st) { return is_array($st) && count((array) ($st['files'] ?? [])) > 1; })); if ($nStacks) $set[] = ['', $nStacks . ' stack' . ($nStacks === 1 ? '' : 's') . ' of photos']; }
-        if (ENABLE_PUBLIC_DOWNLOAD && (($path === '' && PUBLIC_DOWNLOAD_ROOT) || ($path !== '' && in_array($path, PUBLIC_DOWNLOAD_FOLDERS, true)))) $set[] = ['', $path === '' ? 'Visitors can download the photos on this page' : 'Visitors can download originals'];
+        if (ENABLE_PUBLIC_DOWNLOAD && (($path === '' && PUBLIC_DOWNLOAD_ROOT) || ($path !== '' && public_download_folder_on($path)))) $set[] = ['', $path === '' ? 'Visitors can download the photos on this page' : 'Visitors can download originals'];
         if (($d['locationEnabled'] ?? null) === true) $set[] = ['loc', 'Locations on'];
         elseif (($d['locationEnabled'] ?? null) === false && $path !== '' && folder_flag_inherited($dir, $path, 'locationEnabled')['on']) $set[] = ['loc', 'Locations off (its own choice)'];   // (an off that overrides a folder above that has them on; an off where nothing above is on is what every folder is, and older versions wrote it into every folder they saved)
         if (is_bool($d['mediaInfo'] ?? null)) $set[] = ['', 'Media info ' . ($d['mediaInfo'] ? 'on' : 'off')];
@@ -634,16 +634,43 @@ function render_admin_cover_row($folderPath) {
 <?php
 }
 
-/** What visitors without a link may download: [the folders (paths) that allow it, whether the main page's own photos do]. Off reads as none. */
+/** What visitors without a link may download: [the folders (paths, as they are now named) that allow it, whether the main page's own photos do]. Off reads as none. The settings hold each folder by its
+ *  hidden id (an older version wrote its path); an id that no folder carries any more, or that a copy carries too, is not in the answer. */
 function public_download_current() {
-    return [PUBLIC_DOWNLOAD_MODE === 'some' ? PUBLIC_DOWNLOAD_FOLDERS : [], PUBLIC_DOWNLOAD_MODE === 'some' && PUBLIC_DOWNLOAD_ROOT];
+    if (PUBLIC_DOWNLOAD_MODE !== 'some') return [[], false];
+    $dir = $GLOBALS['dir']; $files = $GLOBALS['__admin_files'] ?? ($GLOBALS['allFiles'] ?? ($GLOBALS['files'] ?? []));
+    $map = folder_id_map_folders($dir, $files); $paths = [];
+    foreach (PUBLIC_DOWNLOAD_FOLDERS as $entry) {
+        if (isset($map[$entry])) { if (count($map[$entry]) === 1) $paths[] = $map[$entry][0]; }   // (an id)
+        else $paths[] = $entry;   // (a path, as an older version wrote it)
+    }
+    return [array_values(array_unique($paths)), PUBLIC_DOWNLOAD_ROOT];
 }
 
-/** Saves that choice in the settings file (replacing an older "Everything" or on/off line), or says why not. Nothing is stored when nothing is on. */
+/** Saves that choice in the settings file (replacing an older "Everything" or on/off line), or says why not. $folders are paths; each is stored as its folder's hidden id (made if it has none), so
+ *  renaming a folder keeps the switch. A folder that can't be given an id (it isn't writable) is kept by its path. Nothing is stored when nothing is on. */
 function public_download_write(array $folders, $root) {
-    $folders = array_values(array_unique($folders)); sort($folders, SORT_NATURAL | SORT_FLAG_CASE);
-    $on = $folders !== [] || $root;
-    return gallery_config_merge(['PUBLIC_DOWNLOAD_MODE' => $on ? 'some' : null, 'PUBLIC_DOWNLOAD_FOLDERS' => $folders ?: null, 'PUBLIC_DOWNLOAD_ROOT' => $root ? true : null, 'ENABLE_PUBLIC_DOWNLOAD' => null]);
+    $dir = $GLOBALS['dir']; $stored = [];
+    foreach (array_values(array_unique($folders)) as $path) {
+        $real = is_string($path) && $path !== '' ? resolve_real_path($dir, $path) : '';
+        $own = $real !== '' && is_dir($real) && strpos(rtrim((string) (realpath($real) ?: $real), '/') . '/', rtrim((string) (realpath($dir) ?: $dir), '/') . '/') === 0;   // (a folder from elsewhere on the server is another gallery's: no id is written into it, so it stays by path)
+        $id = $own ? folder_id_stamp($real) : '';
+        $stored[] = $id !== '' ? $id : $path;
+    }
+    $stored = array_values(array_unique($stored)); sort($stored, SORT_NATURAL | SORT_FLAG_CASE);
+    $on = $stored !== [] || $root;
+    return gallery_config_merge(['PUBLIC_DOWNLOAD_MODE' => $on ? 'some' : null, 'PUBLIC_DOWNLOAD_FOLDERS' => $stored ?: null, 'PUBLIC_DOWNLOAD_ROOT' => $root ? true : null, 'ENABLE_PUBLIC_DOWNLOAD' => null]);
+}
+
+/** The owner opening the admin turns the paths an older version wrote into ids (once; nothing to do when there are none, or when the settings can't be written). */
+function public_download_paths_to_ids() {
+    static $done = false;
+    if ($done || PUBLIC_DOWNLOAD_MODE !== 'some' || !PUBLIC_DOWNLOAD_FOLDERS) return;
+    $done = true;
+    $legacy = false; foreach (PUBLIC_DOWNLOAD_FOLDERS as $e) if (!preg_match('/^[0-9a-f]{12}$/', $e)) { $legacy = true; break; }
+    if (!$legacy) return;
+    [$paths, $root] = public_download_current();
+    public_download_write($paths, $root);
 }
 
 /** The folders inside $folderPath, at any depth, that hold photos directly: [the public ones, the private ones (which never offer downloads)]. */

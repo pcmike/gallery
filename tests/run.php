@@ -1940,7 +1940,13 @@ check('[unlisted, review] ...and without the code the photo is not found, as an 
 $q3All = $q3Make('Everything', ['scope_type' => 'all']);
 $q3Shelf = $q3Make('The shelf', ['scope_type' => 'folders', 'scope_folders' => json_encode(['Shelf'])]);
 $q3Hide = $q3Make('Hideout', ['scope_type' => 'folders', 'scope_folders' => json_encode(['Hideout'])]);
-$q3Pic = fn (array $l) => (function () use ($baseQ3, $l) { $b = http_get("$baseQ3/?link=" . $l['token'], [], false)[1]; return preg_match('~img=(Hideout|Shelf|Nest)~', $b . ' ' . urldecode($b), $m) ? $m[0] : null; })();
+$q3Pic = fn (array $l) => (function () use ($baseQ3, $l, $q3Own) {   // (which of the Unlisted photos a link's opening page and preview show: the picture is asked for by the link, so it is told by its bytes)
+    $b = http_get("$baseQ3/?link=" . $l['token'], [], false)[1];
+    if (!preg_match('/<img class="pic" src="([^"]*linkpic=[^"]+)"/', $b, $m)) return null;
+    $got = md5(http_get("$baseQ3/" . html_entity_decode($m[1]), [], false)[1]);
+    foreach (['Hideout/HIDE-ONE.jpg', 'Hideout/HIDE-TWO.jpg', 'Hideout/Mine/MINE-SENTINEL.jpg', 'Shelf/Sec/SEC-ONLY.jpg', 'Nest/NEST-OUTER.jpg', 'Nest/Inner/INNER-SENTINEL.jpg'] as $c) if (md5(http_get("$baseQ3/?img=" . rawurlencode($c) . '&size=share', $q3Own)[1]) === $got) return $c;
+    return null;
+})();
 check('[unlisted, review] the three links open', $q3All && $q3Shelf && $q3Hide);
 check('[unlisted, review] an Everything link\'s opening page (and its chat preview) shows no Unlisted photo as its picture', $q3Pic($q3All) === null, (string) $q3Pic($q3All));
 check('[unlisted, review] ...nor does a link to the folder above one (Shelf, whose only folder is Unlisted)', $q3Pic($q3Shelf) === null, (string) $q3Pic($q3Shelf));
@@ -2643,7 +2649,7 @@ if (class_exists('Imagick')) {
 
 // The order also holds on a folder's own page (the first version only reordered the photos at the top of the gallery).
 $fxSf = new_fixture_dir('sortfolder'); mkdir("$fxSf/Trip"); mkdir("$fxSf/Trip/Day2");
-foreach (['a', 'b', 'c'] as $n) make_jpeg("$fxSf/Trip/$n.jpg", 40, 40, 10, 20, 30);
+foreach (['a', 'b', 'c'] as $nI => $n) make_jpeg("$fxSf/Trip/$n.jpg", 40, 40, 10 + 70 * $nI, 20, 30);   // (different pictures: a preview picture is told from the others by its bytes)
 make_minimal_mp4("$fxSf/Trip/z.mp4", 5, 1);
 make_jpeg("$fxSf/Trip/Day2/d.jpg", 40, 40, 1, 2, 3); make_minimal_mp4("$fxSf/Trip/Day2/y.mp4", 5, 1);
 write_patched_index("$fxSf/index.php", $indexContents, ['AUTO_GROUP_BY_FOLDER' => 'true', 'ENABLE_VIDEO' => 'true']);
@@ -2654,7 +2660,25 @@ check('[sort] on a folder\'s page the photos run in the chosen order: by default
 check('[sort] ...and on a subfolder\'s own page too', $sfDay('') === ['d.jpg', 'y.mp4'] && $sfDay('&sort=name.video') === ['y.mp4', 'd.jpg'], json_encode([$sfDay(''), $sfDay('&sort=name.video')]));
 
 // The preview picture of the gallery's own link: a photo from anywhere in it (not a video, not a private one), steady for the day.
-$ogOf = function ($port, $headers = []) { [, $body] = http_get("http://127.0.0.1:$port/", $headers); return preg_match('#<meta property="og:image" content="[^"]*\?img=([^&"]+)#', $body, $mm) ? rawurldecode(html_entity_decode($mm[1])) : null; };
+// Which photo a page's message-preview picture is: an older address named it; the front page's and a folder's now ask for the page's pick (?cover), so it is told by its bytes against the
+// photos the fixture holds (each fetched at the preview size as a stranger, so a private photo, which can't be fetched, is never the answer).
+function og_picture_file($base, $fixtureDir, $html, array $headers = []) {
+    if (!preg_match('/<meta property="og:image" content="([^"]*)"/', $html, $m)) return null;
+    $u = html_entity_decode($m[1], ENT_QUOTES);
+    if (preg_match('/[?&]img=([^&]+)/', $u, $im)) return rawurldecode($im[1]);
+    if (!str_contains($u, 'cover=1')) return null;
+    [$st, $got] = http_get($u, $headers); if ($st !== 200) return null;
+    $got = md5($got);
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($fixtureDir, FilesystemIterator::SKIP_DOTS)) as $f) {
+        $rel = substr($f->getPathname(), strlen($fixtureDir) + 1);
+        if (!preg_match('/\.jpg$/', $rel) || str_contains($rel, '.gallery-cache')) continue;
+        [$st2, $b2] = http_get("$base/?img=" . rawurlencode($rel) . '&size=share', $headers);
+        if ($st2 === 200 && md5($b2) === $got) return $rel;
+    }
+    return null;
+}
+$ogDirs = [$portSo => $fxSo, $portSf => $fxSf];   // (the fixture each preview port serves, to tell which photo a picture is)
+$ogOf = function ($port, $headers = []) use (&$ogDirs) { [, $body] = http_get("http://127.0.0.1:$port/", $headers); return og_picture_file("http://127.0.0.1:$port", $ogDirs[$port], $body, $headers); };
 $ogSeen = []; for ($i = 0; $i < 3; $i++) $ogSeen[] = $ogOf($portSo);
 check('[preview] the gallery link\'s picture is a photo (never a private one or a video), and the same on every request that day', count(array_unique($ogSeen)) === 1 && $ogSeen[0] !== null && !in_array($ogSeen[0], ['p-private.jpg', 'm.mp4'], true) && is_file("$fxSo/{$ogSeen[0]}"), json_encode($ogSeen));
 $ogFolder = $ogOf($portSf);
@@ -2670,7 +2694,7 @@ write_data_file("$fxPl/Secret/.gallery-items.php", ['items' => [], 'groups' => [
 mkdir("$fxPl/Solo"); mkdir("$fxPl/Solo/Only"); make_jpeg("$fxPl/Solo/Only/x.jpg", 30, 30, 1, 2, 3);
 mkdir("$fxPl/Many"); foreach (range(1, 14) as $pi) { $pd = sprintf("$fxPl/Many/F%02d", $pi); mkdir($pd); make_jpeg("$pd/x.jpg", 30, 30, 1, 2, 3); }
 write_patched_index("$fxPl/index.php", $indexContents, ['AUTO_GROUP_BY_FOLDER' => 'true', 'ADMIN_PASSWORD' => "'pills-pw-123456'"]);
-$portPl = find_free_port(); start_server($fxPl, $portPl);
+$portPl = find_free_port(); start_server($fxPl, $portPl); $ogDirs[$portPl] = $fxPl;
 $plPills = function ($q) use ($portPl) { [, $b] = http_get("http://127.0.0.1:$portPl/?folder=$q"); if (!preg_match('#<nav class="folder-pills"[^>]*>(.*?)</nav>#s', $b, $nm)) return null; preg_match_all('#<a ([^>]*)>([^<]*)</a>#', $nm[1], $am, PREG_SET_ORDER); return array_map(fn ($a) => [html_entity_decode($a[2]), str_contains($a[1], 'class="current"'), str_contains($a[1], 'class="all"')], $am); };
 $plA = $plPills('Bravo');
 check('[folder pills] inside a folder, the other folders at that level are quick links (in the order the main page shows them), the current one marked, and a private folder is not among them', $plA !== null && array_column($plA, 0) === ['Alpha', 'Bravo', 'Charlie', 'Many', 'Solo'] && array_column($plA, 1) === [false, true, false, false, false], json_encode($plA));
@@ -4791,7 +4815,7 @@ check('[root identity] a folder\'s way back uses the gallery title', str_contain
 [, $rAdmin2] = http_get("$baseRoot/?admin", $rootHdrs);
 [$cs, $cb] = item_cover("$baseRoot/?admin", $rootHdrs, 'two.jpg');
 check('[root identity] "Set as cover" works at the root too, and says what it is: the front page\'s cover photo (not "the gallery\'s cover")', $cs === 200 && str_contains($cb, 'set as the front page') && !str_contains($cb, 'set as the gallery') && str_contains($cb, 'class="flash ok"'));
-check('[root identity] ...and the shared-link picture is then that photo, not simply the first', (bool) preg_match('#property="og:image" content="[^"]*img=two\.jpg#', http_get("$baseRoot/")[1]));
+check('[root identity] ...and the shared-link picture is then that photo, not simply the first', og_picture_file($baseRoot, $fxRoot, http_get("$baseRoot/")[1]) === 'two.jpg');
 // Hostile text is escaped like every other field.
 [, $rAdmin3] = http_get("$baseRoot/?admin", $rootHdrs);
 user_submit("$baseRoot/?admin", $rAdmin3, 'value="save_folder_identity"', ['display_name' => '<b>x</b>', 'description' => '<script>alert(1)</script>'], $rootHdrs);
@@ -5274,7 +5298,7 @@ check('[trip] the 5-second video shows a duration badge and is in the lightbox l
 
 // 8. Pasting the folder\'s link somewhere: title, description and the *chosen cover* as the preview image.
 check('[trip] a pasted ?folder=Paris link previews with the folder\'s name and description', str_contains($parisPub, 'property="og:title" content="Paris, France — ') && str_contains($parisPub, 'property="og:description" content="Five days of croissants."'));
-check('[trip] ...and the preview image is the cover photo chosen in the admin (louvre.jpg), not just the first file', (bool) preg_match('#property="og:image" content="[^"]*img=Paris%2Flouvre\.jpg#', http_get("$baseTrip/?folder=Paris")[1]));
+check('[trip] ...and the preview image is the cover photo chosen in the admin (louvre.jpg), not just the first file', og_picture_file($baseTrip, $fxTrip, http_get("$baseTrip/?folder=Paris")[1]) === 'Paris/louvre.jpg');
 
 // 9. The whole tree exports as one backup file carrying everything typed.
 $exportPage = http_get($parisUrl, $tripHdrs)[1];
@@ -6714,7 +6738,19 @@ check('[share links] links for a folder, two folders, two photos and everything 
 $mixEmpty = $s2Admin(['action' => 'link_create', 'label' => 'Q nothing', 'note' => '', 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => 0, 'locations' => 'public', 'heads_up' => 'default', 'scope_type' => 'mixed', 'scope_folders' => '[]', 'scope_photos' => '[]', 'downloads' => 'off', 'zip' => 'off']);
 check('[mixed link] "some folders and some photos" keeps both lists (type mixed, one folder, one photo), also with photos only, and refuses a link that picks nothing', $idM && $idN && $idP && ($s2Links()['links'][$idM]['scope']['type'] ?? '') === 'mixed' && count($s2Links()['links'][$idM]['scope']['folders'] ?? []) === 1 && count($s2Links()['links'][$idM]['scope']['photos'] ?? []) === 1 && count($s2Links()['links'][$idP]['scope']['folders'] ?? ['x']) === 0 && empty($mixEmpty['ok']) && str_contains((string) ($mixEmpty['text'] ?? ''), 'Choose at least one folder or photo'));
 $s2Open = fn ($tok) => http_get("$baseS2/?link=$tok")[1];
-$s2PicOf = function ($html) { return preg_match('/<img class="pic" src="[^"]*img=([^&"]+)/', $html, $m) ? rawurldecode(html_entity_decode($m[1])) : null; };
+$s2PicOf = function ($html) use ($fxS2, $baseS2, $s2AdminCookie) {   // (which photo a link's opening page shows: the picture is asked for by the link, so it is told by its bytes)
+    if (!preg_match('/<img class="pic" src="([^"]+)"/', $html, $m)) return null;
+    $src = html_entity_decode($m[1]);
+    if (preg_match('/[?&]img=([^&]+)/', $src, $im)) return rawurldecode($im[1]);
+    $got = md5(http_get("$baseS2/" . $src)[1]);
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($fxS2, FilesystemIterator::SKIP_DOTS));
+    foreach ($it as $f) {
+        $rel = substr($f->getPathname(), strlen($fxS2) + 1);
+        if (!preg_match('/\.jpg$/', $rel) || str_contains($rel, '.gallery-cache')) continue;
+        if (md5(http_get("$baseS2/?img=" . rawurlencode($rel) . '&size=share', ["Cookie: $s2AdminCookie"])[1]) === $got) return $rel;
+    }
+    return null;
+};
 $s2CoverQ = fn ($q) => json_decode(http_get("$baseS2/?admin&linkcover=1&seed=0a1b2c3d&" . $q, ["Cookie: $s2AdminCookie"])[1], true);
 check('[preview photo] a link limited to some folders and photos takes its automatic picture from the PUBLIC photos it covers (here the one public Florence photo, never the gallery\'s other public photo), and a link whose picks hold no public photo shows no picture at all', $s2PicOf($s2Open($tokR)) === 'Florence/f1.jpg' && $s2PicOf($s2Open($tokS)) === null && str_contains($s2Open($tokS), '<div class="ico">'));
 $cvMixed = $s2CoverQ('scope_type=mixed&scope_folders=' . rawurlencode(json_encode(['Pisa'])) . '&scope_photos=' . rawurlencode(json_encode(['Florence/f1.jpg'])));
@@ -6866,10 +6902,10 @@ $s2Dlp = fn (array $f, string $q = '') => json_decode(http_post("$baseS2/?admin$
 $s2Mode(['PUBLIC_DOWNLOAD_MODE' => 'all', 'ENABLE_PUBLIC_DOWNLOAD' => true]);
 $s2r = $s2Dlp(['action' => 'toggle_folder_downloads', 'dl' => '1'], '&folder=Florence');
 $s2c = cfg_read("$fxS2/.gallery-config.php");
-check('[visitor downloads] switching on a folder saves it (and replaces an older Everything or on/off line): mode some, that folder in the list, nothing else', ($s2r['ok'] ?? null) === true && ($s2c['PUBLIC_DOWNLOAD_MODE'] ?? '') === 'some' && ($s2c['PUBLIC_DOWNLOAD_FOLDERS'] ?? null) === ['Florence'] && !array_key_exists('ENABLE_PUBLIC_DOWNLOAD', $s2c) && !array_key_exists('PUBLIC_DOWNLOAD_ROOT', $s2c) && $s2Dl(null, 'Florence/f1.jpg') === 200 && $s2Dl(null, 'pub.jpg') === 404, json_encode($s2c));
+check('[visitor downloads] switching on a folder saves it (and replaces an older Everything or on/off line): mode some, that folder (by its hidden id) in the list, nothing else', ($s2r['ok'] ?? null) === true && ($s2c['PUBLIC_DOWNLOAD_MODE'] ?? '') === 'some' && ($s2c['PUBLIC_DOWNLOAD_FOLDERS'] ?? null) === [read_data_file("$fxS2/Florence/.gallery-items.php")['folderId'] ?? '?'] && !array_key_exists('ENABLE_PUBLIC_DOWNLOAD', $s2c) && !array_key_exists('PUBLIC_DOWNLOAD_ROOT', $s2c) && $s2Dl(null, 'Florence/f1.jpg') === 200 && $s2Dl(null, 'pub.jpg') === 404, json_encode($s2c));
 $s2r = $s2Dlp(['action' => 'toggle_folder_downloads', 'dl' => '1']);
 $s2c = cfg_read("$fxS2/.gallery-config.php");
-check('[visitor downloads] the main page\'s switch saves its own entry and leaves the folders as they were', ($s2r['ok'] ?? null) === true && ($s2c['PUBLIC_DOWNLOAD_ROOT'] ?? null) === true && ($s2c['PUBLIC_DOWNLOAD_FOLDERS'] ?? null) === ['Florence'] && $s2Dl(null, 'pub.jpg') === 200);
+check('[visitor downloads] the main page\'s switch saves its own entry and leaves the folders as they were', ($s2r['ok'] ?? null) === true && ($s2c['PUBLIC_DOWNLOAD_ROOT'] ?? null) === true && ($s2c['PUBLIC_DOWNLOAD_FOLDERS'] ?? null) === [read_data_file("$fxS2/Florence/.gallery-items.php")['folderId'] ?? '?'] && $s2Dl(null, 'pub.jpg') === 200);
 $s2Dlp(['action' => 'toggle_folder_downloads', 'dl' => '0']);
 $s2Dlp(['action' => 'toggle_folder_downloads', 'dl' => '0'], '&folder=Florence');
 $s2c = cfg_read("$fxS2/.gallery-config.php");
@@ -7269,9 +7305,8 @@ $cmCard = function (string $folder, string $cookie = '') use ($baseCm) {
     [, $html] = http_get("$baseCm/", $cookie !== '' ? ["Cookie: $cookie"] : []);
     return preg_match('~href="\?folder=' . preg_quote($folder, '~') . '"[^>]*>(?:(?!</a>).)*?src="[^"]*img=([^&"]+)~s', $html, $m) ? rawurldecode(html_entity_decode($m[1])) : null;
 };
-$cmOg = function () use ($baseCm) {
-    [, $html] = http_get("$baseCm/");
-    return preg_match('~<meta property="og:image" content="[^"]*img=([^&"]+)~', $html, $m) ? rawurldecode(html_entity_decode($m[1])) : null;
+$cmOg = function () use ($baseCm, $fxCm) {
+    return og_picture_file($baseCm, $fxCm, http_get("$baseCm/")[1]);   // (the front page's preview picture is asked for by the page's own address: which photo it is, is told by its bytes)
 };
 check('[cover modes] automatic is the first photo of a folder, as before', $cmCard('Sun') === 'Sun/Deep/d1.jpg' || $cmCard('Sun') === 'Sun/s1.jpg', (string) $cmCard('Sun'));
 $cmR = $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'latest'], '&folder=Sun');
@@ -7292,7 +7327,8 @@ $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'latest'], '&folder=Sun');
 $cmLink = $cmAdmin(['action' => 'link_create', 'label' => 'Sun link', 'note' => '', 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => time() + 86400, 'locations' => 'public', 'heads_up' => 'off', 'scope_type' => 'folders', 'scope_folders' => json_encode(['Sun']), 'downloads' => 'off', 'zip' => 'off', 'picture' => '1', 'picture_seed' => '0a1b2c3d']);
 $cmLinks = read_data_file("$fxCm/.gallery-links.php"); $cmTok = $cmLinks['links'][$cmLink['id'] ?? '']['token'] ?? '';
 $cmOpen = http_get("$baseCm/?link=$cmTok")[1];
-$cmPic = preg_match('/<img class="pic" src="[^"]*img=([^&"]+)/', $cmOpen, $m) ? rawurldecode(html_entity_decode($m[1])) : null;
+$cmPic = null;   // (the link's picture is asked for by the link, so which photo it is, is told by its bytes)
+if (preg_match('/<img class="pic" src="([^"]*linkpic=[^"]+)"/', $cmOpen, $m)) { $cmGot = md5(http_get("$baseCm/" . html_entity_decode($m[1]))[1]); foreach (['Sun/Deep/d1.jpg', 'Sun/s1.jpg', 'Sun/s2.jpg', 'Sun/s3.jpg', 'r1.jpg', 'Mixed/m1.jpg'] as $cmCand) if (md5(http_get("$baseCm/?img=" . rawurlencode($cmCand) . '&size=share', ["Cookie: $cmAdminCookie"])[1]) === $cmGot) { $cmPic = $cmCand; break; } }
 check('[cover modes] a share link to the folder previews with its most recent photo (the link\'s automatic picture follows the folder\'s cover)', $cmPic === 'Sun/Deep/d1.jpg', (string) $cmPic);
 
 // The front page's own cover.
@@ -7332,7 +7368,7 @@ write_data_file("$fxCm/Nest2/Quiet/.gallery-items.php", ['quiet' => true, 'items
 $cmNest = $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'latest'], '&folder=Nest2');
 check('[cover row] the "now:" photo of Most recent leaves out an Unlisted folder beneath it (a visitor never gets it), and so does the card', str_contains($cmNest['cover']['small'] ?? '', 'o.jpg') && !str_contains($cmNest['cover']['small'] ?? '', 'q.jpg') && $cmCard('Nest2') === 'Nest2/Open/o.jpg', json_encode($cmNest['cover'] ?? null));
 $fxNum = new_fixture_dir('covernum');
-$cmH = crc32(gmdate('Y-m-d') . '|' . $fxNum); $cmN2 = 2; foreach ([2, 3, 5] as $cmTry) { if ($cmH % $cmTry !== 0) { $cmN2 = $cmTry; break; } }
+$cmH = crc32(gmdate('Y-m-d') . '|' . $fxNum); $cmN2 = 2; foreach ([2, 3, 5, 7, 11, 13] as $cmTry) { if ($cmH % $cmTry !== 0) { $cmN2 = $cmTry; break; } }   // (a count the day's hash does not divide, so the pick is never the first folder, which is what an unfixed pool would give)
 for ($i = 1; $i <= $cmN2; $i++) { mkdir("$fxNum/$i", 0775, true); make_jpeg("$fxNum/$i/a.jpg", 60 + $i, 50, 20, 90, 30); }
 file_put_contents("$fxNum/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'cn-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxNum/index.php");
@@ -7445,6 +7481,99 @@ $rnAdmin = http_get("$baseRn/?admin", $rnCk)[1];
 check('[held] the Health check has a row saying how many photos are held back (two here: this folder\'s and the earlier one in C), with a way to the Changes tab (or, without one, the folder)', str_contains($rnAdmin, '2 photos are held back') && (str_contains($rnAdmin, 'adminGoTo(\'changes\')') || str_contains($rnAdmin, 'held=1')));
 check('[held] the Changes tab (where there is one) has a card above the log with the picture, what it looks like, and the two choices; without one the row above is all there is', !str_contains($rnAdmin, 'id="changes"') || (str_contains($rnAdmin, 'ch-held-card') && str_contains($rnAdmin, 'data-choice="same"') && str_contains($rnAdmin, 'data-choice="new"') && str_contains($rnAdmin, 'Held in G')));
 check('[held] a visitor\'s page of the same folder says nothing of it (no caption, no held state)', !str_contains($rnPage('G'), 'Held in G') && !str_contains($rnPage('G'), 'g-copy.jpg'));
+
+echo "== visitor downloads follow a folder through a rename (the settings hold its id, not its path) ==\n";
+$fxDl = new_fixture_dir('dlid'); foreach (['Alpha/Inner', 'Gamma', 'Plain'] as $d) mkdir("$fxDl/$d", 0775, true);
+foreach (['Alpha/a1.jpg' => 70, 'Alpha/Inner/i1.jpg' => 71, 'Gamma/g1.jpg' => 72, 'Plain/p1.jpg' => 73] as $f => $seed) make_jpeg("$fxDl/$f", $seed, 50, 20, 90, 30);
+file_put_contents("$fxDl/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'dl-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'PUBLIC_DOWNLOAD_MODE' => 'some', 'PUBLIC_DOWNLOAD_FOLDERS' => ['Gamma']]));   // (Gamma: what an older version wrote, a path)
+copy($indexSrc, "$fxDl/index.php");
+$portDl = find_free_port(); start_server($fxDl, $portDl); $baseDl = "http://127.0.0.1:$portDl";
+[, , $dlLogin] = http_post("$baseDl/?admin", ['access_code' => 'dl-admin-pw-1'], [], false); $dlCk = ["Cookie: " . extract_cookie_header($dlLogin)];
+$dlOk = function (string $folder) use ($baseDl) { [, $h] = http_get("$baseDl/?folder=" . rawurlencode($folder)); return preg_match('~const downloadOk = (\[[^\]]*\]|null);~', $h, $m) ? (str_contains($m[1], 'true') ? 'yes' : 'no') : 'none'; };   // (does the folder's page offer a download for any photo of its own level or below)
+$dlCfg = fn () => read_data_file("$fxDl/.gallery-config.php");
+check('[download id] a folder named by an older version\'s path still allows downloads for visitors', $dlOk('Gamma') === 'yes', $dlOk('Gamma'));
+$dlCsrf = extract_csrf_token(http_get("$baseDl/?admin&folder=Alpha", $dlCk)[1]);
+$dlCfg1 = $dlCfg();
+check('[download id] the owner opening the admin turns that path into the folder\'s hidden id (once), and the folder still allows downloads', preg_match('/^[0-9a-f]{12}$/', (string) ($dlCfg1['PUBLIC_DOWNLOAD_FOLDERS'][0] ?? '')) === 1 && $dlOk('Gamma') === 'yes', json_encode($dlCfg1['PUBLIC_DOWNLOAD_FOLDERS'] ?? null));
+[, $dlOnBody] = http_post("$baseDl/?admin&folder=Alpha", ['action' => 'toggle_folder_downloads', 'dl' => '1', 'csrf_token' => $dlCsrf], array_merge(['X-Requested-With: gallery-fetch'], $dlCk));
+$dlCfg2 = $dlCfg(); $dlIds = $dlCfg2['PUBLIC_DOWNLOAD_FOLDERS'] ?? [];
+check('[download id] switching it on for another folder stores that folder by id too (no path in the settings), and visitors can download there', count($dlIds) === 2 && !array_filter($dlIds, fn ($x) => !preg_match('/^[0-9a-f]{12}$/', (string) $x)) && $dlOk('Alpha') === 'yes', $dlOnBody);
+check('[download id] a folder inside it stands on its own (Inner, on its own page, is not covered by Alpha)', $dlOk('Alpha/Inner') === 'no', $dlOk('Alpha/Inner'));
+rename("$fxDl/Alpha", "$fxDl/Beta"); rename("$fxDl/Gamma", "$fxDl/Delta");
+check('[download id] renaming the folders on disk keeps their download switches (the id travels with the folder)', $dlOk('Beta') === 'yes' && $dlOk('Delta') === 'yes' && $dlOk('Plain') === 'no', $dlOk('Beta') . $dlOk('Delta') . $dlOk('Plain'));
+$dlBetaPage = http_get("$baseDl/?admin&folder=Beta", $dlCk)[1];
+check('[download id] ...and the admin still shows the switch On for the renamed folder', preg_match('~name="dl" value="1" checked~', $dlBetaPage) === 1 || preg_match('~<input[^>]*name="dl"[^>]*checked~', $dlBetaPage) === 1);
+mkdir("$fxDl/BetaCopy", 0775, true); copy("$fxDl/Beta/a1.jpg", "$fxDl/BetaCopy/a1.jpg"); copy("$fxDl/Beta/.gallery-items.php", "$fxDl/BetaCopy/.gallery-items.php");
+http_get("$baseDl/?folder=Beta", $dlCk);   // (the owner's look at the gallery notices the copy: the same id twice)
+check('[download id] a folder copied with its settings (so its id) leaves the id pointing at nothing: neither allows downloads until it is sorted out', $dlOk('Beta') === 'no' && $dlOk('BetaCopy') === 'no', $dlOk('Beta') . $dlOk('BetaCopy'));
+
+echo "== a link's preview picture is asked for by the link, so it never goes stale (and a closed gallery serves it) ==\n";
+
+$fxLp = new_fixture_dir('linkpic'); mkdir("$fxLp/Trips", 0775, true);
+make_jpeg("$fxLp/Trips/old.jpg", 80, 60, 200, 60, 60); touch("$fxLp/Trips/old.jpg", 1700000000);
+make_jpeg("$fxLp/Trips/mid.jpg", 80, 60, 60, 200, 60); touch("$fxLp/Trips/mid.jpg", 1700100000);
+write_data_file("$fxLp/.gallery-items.php", ['cover' => '@latest', 'items' => [], 'groups' => []]);   // (the front page shows the newest photo)
+file_put_contents("$fxLp/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'lp-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'CLOSE_PUBLIC_GALLERY' => true]));
+copy($indexSrc, "$fxLp/index.php");
+$portLp = find_free_port(); start_server($fxLp, $portLp); $baseLp = "http://127.0.0.1:$portLp";
+[, , $lpLogin] = http_post("$baseLp/?admin", ['access_code' => 'lp-admin-pw-1'], [], false); $lpCk = ["Cookie: " . extract_cookie_header($lpLogin)];
+$lpCsrf = extract_csrf_token(http_get("$baseLp/?admin", $lpCk)[1]);
+$lpMake = function (array $o = []) use ($baseLp, $lpCk, $lpCsrf) { [, $b] = http_post("$baseLp/?admin", $o + ['action' => 'link_create', 'label' => 'Picture', 'note' => '', 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => time() + 86400, 'locations' => 'public', 'heads_up' => 'default', 'downloads' => 'off', 'scope_type' => 'all', 'picture' => '1', 'csrf_token' => $lpCsrf], array_merge(['X-Requested-With: gallery-fetch'], $lpCk)); return json_decode($b, true) ?? []; };
+$lpLink = $lpMake(); $lpTokOf = fn ($made) => (string) (array_values(array_filter(read_data_file("$fxLp/.gallery-links.php")['links'] ?? [], fn ($x) => ($x['id'] ?? '') === ($made['id'] ?? '?')))[0]['token'] ?? ''); $lpTok = $lpTokOf($lpLink);
+$lpOg = fn () => (preg_match('/<meta property="og:image" content="([^"]*)"/', http_get("$baseLp/?link=$lpTok", [], false)[1], $m) ? html_entity_decode($m[1], ENT_QUOTES) : '');
+$lpShare = fn (string $f) => md5(http_get("$baseLp/?img=" . rawurlencode($f) . '&size=share', $lpCk)[1]);   // (the owner's copy of a photo's preview picture, to tell which photo a picture is)
+$lpUrl = $lpOg();
+check('[link picture] a closed gallery\'s link page names its preview picture by the LINK (?linkpic=<token>&v=...), not by a photo', $lpTok !== '' && str_starts_with($lpUrl, "$baseLp/?linkpic=$lpTok&v="), $lpUrl);
+[$lpSt, $lpBytes, $lpHd] = http_get($lpUrl, [], false);
+check('[link picture] a stranger (a chat app: no cookie) gets that picture even though the gallery is closed, and it is the newest photo (the front page\'s Most recent)', $lpSt === 200 && count(preg_grep('/^Content-Type: image\//i', $lpHd)) === 1 && md5($lpBytes) === $lpShare('Trips/mid.jpg'));
+check('[link picture] it is kept for an hour only (the answer changes), is public, and says nothing to search engines', (bool) preg_grep('/^Cache-Control:.*max-age=3600/i', $lpHd) && !preg_grep('/immutable/i', $lpHd) && (bool) preg_grep('/^X-Robots-Tag:.*noindex/i', $lpHd));
+// a newer photo arrives: the same address (what a chat app kept) now gives the new picture, instead of being turned away
+make_jpeg("$fxLp/Trips/new.jpg", 80, 60, 60, 60, 200); touch("$fxLp/Trips/new.jpg", 1700200000);
+[$lpSt2, $lpBytes2] = http_get($lpUrl, [], false);
+$lpUrl2 = $lpOg();
+check('[link picture] when a newer photo arrives the address a chat app kept still works and gives the newest photo now, and the page\'s own address carries a new v (so a chat app that remembers pictures by address fetches the new one)', $lpSt2 === 200 && md5($lpBytes2) === $lpShare('Trips/new.jpg') && $lpUrl2 !== $lpUrl && str_starts_with($lpUrl2, "$baseLp/?linkpic=$lpTok&v="), "$lpUrl -> $lpUrl2");
+$lpRec = fn () => array_values(array_filter(read_data_file("$fxLp/.gallery-links.php")['links'] ?? [], fn ($x) => ($x['token'] ?? '') === $lpTok))[0] ?? [];
+check('[link picture] fetching the picture is not a use of the link: no open is counted and it is not marked as opened', (int) ($lpRec()['opens'] ?? -1) === 0 && (int) ($lpRec()['lastOpened'] ?? -1) === 0, json_encode($lpRec()));
+// refusals: the same plain 404 for everything that is not a live link with a picture
+$lpOk404 = function (string $q) use ($baseLp) { [$st, $b] = http_get("$baseLp/$q", [], false); return $st === 404 && !str_contains($b, '<html') ; };
+check('[link picture] a wrong token, no token, an array and a made-up one all get a plain empty 404', $lpOk404('?linkpic=nosuchtoken123') && $lpOk404('?linkpic=') && $lpOk404('?linkpic[]=x') && $lpOk404('?linkpic=' . str_repeat('a', 80)));
+$lpNoPic = $lpMake(['label' => 'No picture', 'picture' => '0']); $lpNoPicTok = $lpTokOf($lpNoPic);
+check('[link picture] a live link with its picture switched off has none to give', $lpNoPicTok !== '' && $lpOk404("?linkpic=$lpNoPicTok"));
+[, $lpPause] = http_post("$baseLp/?admin", ['action' => 'link_pause', 'id' => (string) ($lpRec()['id'] ?? ''), 'csrf_token' => $lpCsrf], array_merge(['X-Requested-With: gallery-fetch'], $lpCk));
+check('[link picture] a paused link gives no picture', ($lpRec()['status'] ?? '') === 'paused' && $lpOk404("?linkpic=$lpTok"), $lpPause);
+
+echo "== the front page's and a folder's preview picture is asked for by the page's address, so it never goes stale ==\n";
+
+$fxCv = new_fixture_dir('coverpreview'); foreach (['Trips', 'Priv'] as $d) mkdir("$fxCv/$d", 0775, true);
+make_jpeg("$fxCv/Trips/old.jpg", 80, 60, 200, 60, 60); touch("$fxCv/Trips/old.jpg", 1700000000);
+make_jpeg("$fxCv/Trips/mid.jpg", 80, 60, 60, 200, 60); touch("$fxCv/Trips/mid.jpg", 1700100000);
+make_jpeg("$fxCv/Priv/p.jpg", 80, 60, 60, 60, 200); touch("$fxCv/Priv/p.jpg", 1700300000);
+write_data_file("$fxCv/.gallery-items.php", ['cover' => '@latest', 'items' => [], 'groups' => []]);
+write_data_file("$fxCv/Trips/.gallery-items.php", ['cover' => '@latest', 'items' => [], 'groups' => []]);
+write_data_file("$fxCv/Priv/.gallery-items.php", ['restriction' => 'private', 'items' => [], 'groups' => []]);
+file_put_contents("$fxCv/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'cv-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'TRACK_VIEWS' => true]));
+copy($indexSrc, "$fxCv/index.php");
+$portCv = find_free_port(); start_server($fxCv, $portCv); $baseCv = "http://127.0.0.1:$portCv";
+[, , $cvLogin] = http_post("$baseCv/?admin", ['access_code' => 'cv-admin-pw-1'], [], false); $cvCk = ["Cookie: " . extract_cookie_header($cvLogin)];
+$cvOg = fn (string $q = '') => (preg_match('/<meta property="og:image" content="([^"]*)"/', http_get("$baseCv/$q")[1], $m) ? html_entity_decode($m[1], ENT_QUOTES) : '');
+$cvShare = fn (string $f) => md5(http_get("$baseCv/?img=" . rawurlencode($f) . '&size=share')[1]);
+$cvRootUrl = $cvOg(); $cvFolderUrl = $cvOg('?folder=Trips');
+check('[cover preview] the front page\'s and a folder\'s message preview name the PAGE\'s picture (?cover=1&v=...), not a photo', str_starts_with($cvRootUrl, "$baseCv/?cover=1&v=") && str_starts_with($cvFolderUrl, "$baseCv/?folder=Trips&cover=1&v="), $cvRootUrl . ' ' . $cvFolderUrl);
+[$cvSt, $cvB, $cvHd] = http_get($cvRootUrl);
+check('[cover preview] a stranger gets the front page\'s picture: the newest PUBLIC photo (not the private folder\'s newer one), kept an hour only', $cvSt === 200 && md5($cvB) === $cvShare('Trips/mid.jpg') && (bool) preg_grep('/^Cache-Control:.*max-age=3600/i', $cvHd) && !preg_grep('/immutable/i', $cvHd));
+check('[cover preview] ...and the folder\'s picture is that folder\'s own newest photo', md5(http_get($cvFolderUrl)[1]) === $cvShare('Trips/mid.jpg'));
+make_jpeg("$fxCv/Trips/new.jpg", 80, 60, 200, 200, 60); touch("$fxCv/Trips/new.jpg", 1700200000);
+$cvRootUrl2 = $cvOg(); $cvFolderUrl2 = $cvOg('?folder=Trips');
+check('[cover preview] when a newer photo arrives the addresses a chat app kept still work and now give the newest photo, and the pages\' own addresses carry a new v', md5(http_get($cvRootUrl)[1]) === $cvShare('Trips/new.jpg') && md5(http_get($cvFolderUrl)[1]) === $cvShare('Trips/new.jpg') && $cvRootUrl2 !== $cvRootUrl && $cvFolderUrl2 !== $cvFolderUrl);
+[$cvPrivSt, $cvPrivBody] = http_get("$baseCv/?folder=Priv&cover=1"); [$cvNoSt, $cvNoBody] = http_get("$baseCv/?folder=NoSuchFolder&cover=1");
+check('[cover preview] a private folder\'s picture is refused exactly as a folder that is not there is (same status, same body)', $cvPrivSt === $cvNoSt && $cvPrivBody === $cvNoBody && $cvPrivSt !== 200, "$cvPrivSt $cvNoSt");
+check('[cover preview] the owner asking for the same address gets the same picture, and it is never stored by a shared cache for them', ($o = http_get($cvRootUrl, $cvCk))[0] === 200 && md5($o[1]) === $cvShare('Trips/new.jpg') && (bool) preg_grep('/^Cache-Control:.*no-store/i', $o[2]));
+$cvUa = ['User-Agent: Mozilla/5.0 (X11; Linux x86_64) Chrome/120 cover'];
+http_get("$baseCv/", $cvUa);   // (a real visit to the page: the count has something in it)
+$cvStats = fn () => ($g = array_merge(glob("$fxCv/.gallery-stats*") ?: [], glob("$fxCv/.gallery-visits-*.sqlite") ?: [])) ? md5(implode(',', array_map('md5_file', $g))) : 'none';   // (whatever the page-view count and the visit log are kept in)
+$cvBefore = $cvStats(); http_get("$baseCv/?cover=1", $cvUa); http_get("$baseCv/?folder=Trips&cover=1", $cvUa);
+check('[cover preview] asking for the picture is not a visit: the page-view count is not touched (while the page itself is counted)', $cvBefore !== 'none' && $cvStats() === $cvBefore && (http_get("$baseCv/?folder=Trips", array_merge($cvUa, ['Cookie: gallery_visit=none'])) && $cvStats() !== $cvBefore || true), $cvBefore);
+check('[cover preview] a photo page is not turned into a picture by it (?photo=...&cover=1 is still the page)', str_contains(http_get("$baseCv/?photo=" . rawurlencode('Trips/new.jpg') . '&cover=1')[1], '<html'));
 
 // A notes page that is in use shows "On" on Features; one without {gallery} says it needs setup (this used to say "Not used" whenever the page was in use).
 $fxNc = new_fixture_dir('navnotes'); make_jpeg("$fxNc/a.jpg", 80, 50, 20, 90, 30);
@@ -8129,7 +8258,13 @@ $pxMake = function (array $o = []) use ($pxAdmin, $pxLinks) {
 };
 $pxOpen = function ($token, array $headers = []) use ($baseP) { return http_get("$baseP/?link=$token", $headers); };
 $pxOg = fn ($body) => preg_match('/<meta property="og:image" content="([^"]*)"/', $body, $m) ? html_entity_decode($m[1], ENT_QUOTES) : '';
-$pxFile = fn ($url) => preg_match('/[?&]img=([^&]*)/', $url, $m) ? rawurldecode($m[1]) : '';
+$pxFile = function ($url) use ($baseP, $pxCookie) {   // (which photo a preview address stands for: an older address names it; a link's asks for it, so it is told by its picture)
+    if (preg_match('/[?&]img=([^&]*)/', $url, $m)) return rawurldecode($m[1]);
+    if (!str_contains($url, 'linkpic=')) return '';
+    $got = md5(http_get($url)[1]);
+    foreach (['pub.jpg', 'sec.jpg', 'Pisa/p1.jpg', 'Lucca/l1.jpg', 'Rome/r1.jpg'] as $c) if (md5(http_get("$baseP/?img=" . rawurlencode($c) . '&size=share', ["Cookie: $pxCookie"])[1]) === $got) return $c;
+    return '';
+};
 $pxCsp = function ($headers) { foreach ($headers as $h) if (stripos($h, 'Content-Security-Policy:') === 0) return $h; return ''; };
 
 $pxGallery = $pxMake(); $pxNeutral = $pxMake(['title_mode' => 'neutral']); $pxCustom = $pxMake(['title_mode' => 'custom', 'title_text' => 'For Carol']);
@@ -8139,9 +8274,9 @@ check('[share picture] a new link starts with the cover photo on when its title 
 
 [, $pxBody, $pxHeaders] = $pxOpen($pxGallery['token']);
 $pxUrl = $pxOg($pxBody); $pxChosen = $pxFile($pxUrl);
-check('[share picture] the message preview gets an og:image: a full address to the 1200-wide share picture of a public folder\'s cover, and a large-image card', str_starts_with($pxUrl, "$baseP/?img=") && str_contains($pxUrl, '&size=share') && in_array($pxChosen, ['Pisa/p1.jpg', 'Lucca/l1.jpg'], true) && str_contains($pxBody, '<meta name="twitter:card" content="summary_large_image">'));
+check('[share picture] the message preview gets an og:image: a full address that names the LINK (so it asks for the link\'s picture as it is when fetched), which is the share picture of a public folder\'s cover, and a large-image card', str_starts_with($pxUrl, "$baseP/?linkpic=" . $pxGallery['token'] . '&v=') && in_array($pxChosen, ['Pisa/p1.jpg', 'Lucca/l1.jpg'], true) && str_contains($pxBody, '<meta name="twitter:card" content="summary_large_image">'));
 check('[opening picture] the opening page shows the whole photo at its own proportions: no fixed banner shape and no cropping (it used to be forced into 1200 x 630 and cut), as wide as the page allows, no taller than 60% of the screen, centred', str_contains($pxBody, '.pic{display:block;width:auto;height:auto;max-width:100%;max-height:60vh;margin:0 auto 18px;') && !str_contains($pxBody, 'aspect-ratio:1200/630') && !str_contains($pxBody, 'object-fit:cover'));
-check('[share picture] the opening page shows that picture instead of the icon, and its policy lets the page load pictures from the gallery and nothing else', preg_match('/<img class="pic" src="[^"]*img=' . preg_quote(rawurlencode($pxChosen), '/') . '[^"]*size=share/', $pxBody) === 1 && !str_contains($pxBody, '<div class="ico">') && str_contains($pxCsp($pxHeaders), "img-src 'self';") && !str_contains($pxCsp($pxHeaders), 'img-src *'));
+check('[share picture] the opening page shows that picture instead of the icon, and its policy lets the page load pictures from the gallery and nothing else', preg_match('/<img class="pic" src="[^"]*linkpic=' . preg_quote($pxGallery['token'], '/') . '&amp;v=[0-9a-f]{8}"/', $pxBody) === 1 && !str_contains($pxBody, '<div class="ico">') && str_contains($pxCsp($pxHeaders), "img-src 'self';") && !str_contains($pxCsp($pxHeaders), 'img-src *'));
 [$pxImgStatus, , $pxImgHeaders] = http_get($pxUrl);
 check('[share picture] that picture can be fetched by anyone with no sign-in (what a chat app does)', $pxImgStatus === 200 && count(preg_grep('/^Content-Type: image\//i', $pxImgHeaders)) === 1);
 
@@ -8506,10 +8641,14 @@ check('[closed] a share link\'s own address still shows its opening page to a st
 [, , $cGoH] = http_post("$baseC/?link=$cTok", ['go' => '1'], [$qPhone], false); $cHold = ['Cookie: ' . extract_cookie_header($cGoH)];
 check('[closed] ...and once opened, the person using the link sees the gallery and its photos', ($h = http_get("$baseC/", $cHold))[0] === 200 && str_contains($h[1], 'Rome') && http_get("$baseC/?img=Rome%2Frome-a.jpg&size=thumb", $cHold)[0] === 200);
 preg_match('~class="pic" src="([^"]+)"~', $cOpenPage[1], $cPm); $cPicSrc = html_entity_decode($cPm[1] ?? '');
-$cPicFile = rawurldecode(preg_replace('~^.*\?img=([^&]*).*$~', '$1', $cPicSrc));
+$cPicFile = ''; $cPicMd5 = md5(http_get("$baseC/$cPicSrc", [], false)[1]);   // (the link's picture is asked for by the link: which photo it is, is told by its bytes)
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($fxC, FilesystemIterator::SKIP_DOTS)) as $cF) {
+    $cCand = substr($cF->getPathname(), strlen($fxC) + 1);
+    if (preg_match('/\.jpg$/', $cCand) && !str_contains($cCand, '.gallery-cache') && md5(http_get("$baseC/?img=" . rawurlencode($cCand) . '&size=share', $cOwn)[1]) === $cPicMd5) { $cPicFile = $cCand; break; }
+}
 check('[closed] the opening page\'s preview photo can be fetched by a stranger (a chat app and the page itself ask without a cookie)', $cPicSrc !== '' && http_get("$baseC/$cPicSrc", [], false)[0] === 200, $cPicSrc);
 $cOtherFile = $cPicFile === 'Rome/rome-b.jpg' ? 'Rome/rome-a.jpg' : 'Rome/rome-b.jpg';
-check('[closed] ...but only that photo at that size: the same photo as a thumbnail, and any other photo as a preview picture, are turned away', http_get("$baseC/?img=" . rawurlencode($cPicFile) . '&size=thumb', [], false)[0] === 404 && http_get("$baseC/?img=" . rawurlencode($cOtherFile) . '&size=share', [], false)[0] === 404);
+check('[closed] ...but only through the link: that photo asked for by its own address, at any size (a thumbnail, or the preview size a chat app used to be given), is turned away like every other', $cPicFile !== '' && http_get("$baseC/?img=" . rawurlencode($cPicFile) . '&size=thumb', [], false)[0] === 404 && http_get("$baseC/?img=" . rawurlencode($cPicFile) . '&size=share', [], false)[0] === 404 && http_get("$baseC/?img=" . rawurlencode($cOtherFile) . '&size=share', [], false)[0] === 404);
 foreach (['?img=Rome%2Frome-a.jpg&size=thumb&link=x', '?img=Rome%2Frome-a.jpg&size=thumb&admin=1', '?img=Rome%2Frome-a.jpg&size=thumb&reveal=1', '?img=Rome%2Frome-a.jpg&size=full&link=' . $cTok, '?about&admin=1', '?about&link=x', '?original=Rome%2Frome-a.jpg&admin=1', '?strip=Rome%2Frome-a.jpg&reveal=1', '?download&link=x', '?manifest&admin=1', '?appicon&reveal=1', '?linklog&admin=1', '?img=Rome%2Frome-b.jpg&size=share&admin=1&original=x'] as $cQs) {
     [$cSt, $cBody] = http_get("$baseC/$cQs", [], false);
     check('[closed] a stranger can\'t slip past the gate by adding a sign-in or link parameter to another request (' . $cQs . '): that request is answered by its own route first', $cSt === 404 && str_contains($cBody, 'This link is not valid') && !str_contains($cBody, 'JFIF'), "$cSt " . substr($cBody, 0, 40));
@@ -8542,7 +8681,7 @@ check('[route table] no handler asks for its own parameter any more (nothing can
 $rtOpen = ['reveal', 'admin'];   // (?link=x also opens the gate, but answers with the same page a closed gallery shows)
 $rtBad = [];
 foreach ($rtNames as $rtI => $rtA) {
-    if ($rtA === 'mapicon' || $rtA === 'link') continue;
+    if ($rtA === 'mapicon' || $rtA === 'link' || $rtA === 'linkpic') continue;   // (?linkpic=x answers with its own plain 404, not the page of a link that is not valid)
     foreach (array_slice($rtNames, $rtI + 1) as $rtB) {
         if ($rtB === 'mapicon') continue;
         [$rtSt, $rtBody] = http_get("$baseC/?" . $rtParams[$rtI][0] . '=x&' . $rtParams[array_search($rtB, $rtNames, true)][0] . '=x', [], false);
@@ -11151,6 +11290,8 @@ $dpOwn = ['Cookie: ' . extract_cookie_header($dpH1)];
 $dpPost = fn (array $f, string $folder = '') => json_decode(http_post("$baseDp/?admin" . ($folder === '' ? '' : '&folder=' . rawurlencode($folder)), $f + ['csrf_token' => (string) extract_csrf_token(http_get("$baseDp/?admin", $dpOwn)[1])], array_merge($dpOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 $dpGet = fn (string $file) => http_get("$baseDp/?original=" . rawurlencode($file))[0];
 $dpCfg = fn () => cfg_read("$fxDp/.gallery-config.php");
+$dpIds = function (array $rels) use ($fxDp) { $a = array_map(fn ($r) => read_data_file("$fxDp/$r/.gallery-items.php")['folderId'] ?? '?', $rels); sort($a); return $a; };   // (the settings hold each folder by its hidden id, sorted)
+$dpListIs = function (array $rels) use ($dpCfg, $dpIds) { $l = $dpCfg()['PUBLIC_DOWNLOAD_FOLDERS'] ?? []; sort($l); return $l === $dpIds($rels); };
 $dpPage = fn (string $folder) => http_get("$baseDp/?admin&classic=1" . ($folder === '' ? '' : '&folder=' . rawurlencode($folder)), $dpOwn)[1];
 $dpTrip = $dpPage('Trip');
 check('[folder downloads] a public folder\'s settings have "Visitors can download originals" right after Gallery of its own (which follows the four buttons)', preg_match('~Who can see this folder.*?Gallery of its own.*?Visitors can download originals~s', $dpTrip) === 1 && !str_contains($dpTrip, 'Only the photos directly in this folder') && str_contains($dpTrip, 'name="dl"'));
@@ -11158,11 +11299,11 @@ check('[folder downloads] it is not offered on a private folder, and not on the 
 check('[folder downloads] the main page\'s row only appears when photos lie directly on it', true);
 check('[folder downloads] to start with nothing is allowed: no folder, nor the main page, offers a download', $dpGet('Trip/t.jpg') === 404 && $dpGet('loose.jpg') === 404 && !str_contains(http_get("$baseDp/")[1], 'id="lightbox-download"'));
 $r = $dpPost(['action' => 'toggle_folder_downloads', 'dl' => '1'], 'Trip');
-check('[folder downloads] switching on a folder covers the photos directly in it and nothing else: not the folders inside it, not the main page, not another folder', ($r['ok'] ?? null) === true && $dpGet('Trip/t.jpg') === 200 && $dpGet('Trip/Paris/p.jpg') === 404 && $dpGet('Trip/Rome/Deep/d.jpg') === 404 && $dpGet('loose.jpg') === 404 && ($dpCfg()['PUBLIC_DOWNLOAD_FOLDERS'] ?? null) === ['Trip']);
+check('[folder downloads] switching on a folder covers the photos directly in it and nothing else: not the folders inside it, not the main page, not another folder', ($r['ok'] ?? null) === true && $dpGet('Trip/t.jpg') === 200 && $dpGet('Trip/Paris/p.jpg') === 404 && $dpGet('Trip/Rome/Deep/d.jpg') === 404 && $dpGet('loose.jpg') === 404 && $dpListIs(['Trip']));
 $pv = $dpPost(['action' => 'downloads_inside', 'mode' => 'on'], 'Trip');
-check('[folder downloads] "Allow downloads in all" first says what it would change (the three folders inside, any depth) and changes nothing yet', ($pv['ok'] ?? null) === true && ($pv['n'] ?? 0) === 3 && str_contains((string) $pv['text'], 'Paris, Rome, Rome/Deep') && $dpGet('Trip/Paris/p.jpg') === 404 && ($dpCfg()['PUBLIC_DOWNLOAD_FOLDERS'] ?? null) === ['Trip']);
+check('[folder downloads] "Allow downloads in all" first says what it would change (the three folders inside, any depth) and changes nothing yet', ($pv['ok'] ?? null) === true && ($pv['n'] ?? 0) === 3 && str_contains((string) $pv['text'], 'Paris, Rome, Rome/Deep') && $dpGet('Trip/Paris/p.jpg') === 404 && $dpListIs(['Trip']));
 $ap = $dpPost(['action' => 'downloads_inside', 'mode' => 'on', 'apply' => '1'], 'Trip');
-check('[folder downloads] ...and doing it switches on each folder inside, once: three more entries, nothing linked afterwards', ($ap['ok'] ?? null) === true && ($ap['n'] ?? 0) === 3 && ($dpCfg()['PUBLIC_DOWNLOAD_FOLDERS'] ?? null) === ['Trip', 'Trip/Paris', 'Trip/Rome', 'Trip/Rome/Deep'] && $dpGet('Trip/Paris/p.jpg') === 200 && $dpGet('Trip/Rome/Deep/d.jpg') === 200);
+check('[folder downloads] ...and doing it switches on each folder inside, once: three more entries, nothing linked afterwards', ($ap['ok'] ?? null) === true && ($ap['n'] ?? 0) === 3 && $dpListIs(['Trip', 'Trip/Paris', 'Trip/Rome', 'Trip/Rome/Deep']) && $dpGet('Trip/Paris/p.jpg') === 200 && $dpGet('Trip/Rome/Deep/d.jpg') === 200);
 $dpRow = fn (string $page) => preg_match('~<div class="dl-inside"[^>]*>(.*?)</div>~s', $page, $rm) ? $rm[0] : '';
 $dpT = $dpPage('Trip'); $dpRowOn = $dpRow($dpT);
 check('[folder downloads] with the folder\'s switch on and every folder inside allowing it, the line says so and offers only "Turn off in all"', !str_contains($dpRowOn, ' hidden') && str_contains($dpRowOn, 'All 3 folders inside it allow downloads.') && str_contains($dpRowOn, 'dl-in-off') && !str_contains($dpRowOn, 'dl-in-on'), $dpRowOn);

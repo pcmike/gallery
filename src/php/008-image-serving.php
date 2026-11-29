@@ -108,7 +108,7 @@ function serve_image($dir, $filename, $variant, $validFiles, $itemsData = []) {
     if (file_is_quiet($dir, $filename)) header('X-Robots-Tag: noindex, nofollow');   // (an Unlisted folder's pictures are for whoever has its address, not for a search engine's image results)
     // Someone using a share link is sent a private picture: noted in that link's log (their browser reports what was on screen too).
     if ($variant !== 'full' && ($linkNote = visitor_logged_link(link_grants_delivery($dir, $filename, $itemsData))) !== null && file_is_hidden($dir, $filename, $itemsData)) link_queue_delivery($linkNote, 's', $filename);
-    $cacheControl = file_cache_control($dir, $filename, $itemsData);
+    $cacheControl = $GLOBALS['__image_cache_control'] ?? file_cache_control($dir, $filename, $itemsData);   // (a picture whose answer changes, a link's preview, sets its own)
     $maxDim = image_variant_dim($variant);
 
     // No frame extraction (see ENABLE_VIDEO's doc comment) — every size

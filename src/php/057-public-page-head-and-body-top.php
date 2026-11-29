@@ -178,7 +178,7 @@ $ogPool = $ogCovers ?: $ogPhotos;
 // or not there) leaves the automatic pick.
 $ogRootPhoto = ($currentFolderPath === null ? root_cover_choice($dir, $files, $rootMeta['cover'], $itemsData) : null)
     ?? ($ogPool ? $ogPool[crc32(gmdate('Y-m-d') . '|' . $dir) % count($ogPool)] : ($files[0] ?? null));
-$ogImageUrl = $ogRootPhoto !== null ? $baseUrl . '/' . img_url($ogRootPhoto, 'share') : '';
+$ogImageUrl = $ogRootPhoto !== null ? $baseUrl . '/' . cover_preview_href(null, $ogRootPhoto) : '';
 if ($currentFolderPath !== null) {
     // $pageTitle is already folder-prefixed (see the ?folder= validation
     // block above), so $ogTitle below already picked that up — only the
@@ -199,8 +199,18 @@ if ($currentFolderPath !== null) {
         $ogDescription = markdown_to_plaintext($earlyFolderMdScan['contents'][$earlyFolderMdScan['files'][0]]);
     }
     if (!empty($folderMemberFiles)) {
-        $ogImageUrl = $baseUrl . '/' . img_url(pick_folder_cover($folderMemberFiles, $currentFolderMeta['cover'], $currentFolderPath), 'share');
+        $ogFolderPick = pick_folder_cover($folderMemberFiles, $currentFolderMeta['cover'], $currentFolderPath);
+        $ogImageUrl = $baseUrl . '/' . cover_preview_href($currentFolderPath, $ogFolderPick);
     }
+}
+// ?cover (on the front page's or a folder's own address): the picture that page's message preview shows, as it is when asked for, so an address a chat app kept never goes stale. It is the pick for whoever
+// asks: this page's visible files, so nothing the asker may not see is ever chosen, and a folder they may not open is answered as it is for the page itself.
+if (isset($_GET['cover']) && !$requestedPhoto && empty($openMapOnLoad)) {
+    $coverPick = $currentFolderPath !== null ? ($ogFolderPick ?? null) : $ogRootPhoto;
+    if ($coverPick === null || is_video_file($coverPick)) { http_response_code(404); header('Cache-Control: no-store'); exit; }
+    $GLOBALS['__image_cache_control'] = (is_admin_browser() || is_revealed() || link_viewer() !== null) ? 'private, no-store' : 'public, max-age=3600';
+    serve_image($dir, $coverPick, 'share', [$coverPick], items_get_all_for_files($dir, [$coverPick]));
+    exit;
 }
 if ($requestedPhoto) {
     $ogImageUrl = $baseUrl . '/' . img_url($requestedPhoto, 'share');
