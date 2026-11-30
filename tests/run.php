@@ -3050,7 +3050,7 @@ http_post("$basePrivate/?admin", [
 
 [, $afterHideBody] = http_get("$basePrivate/");
 check('a hidden item is omitted from the public page entirely', !str_contains($afterHideBody, 'loose1.jpg'));
-check('[lock] once something is private the gallery still has no lock icon (a visitor is never shown a way to sign in; ?admin and ?reveal are typed), and the old footer link is gone', !str_contains($afterHideBody, 'lock-link') && preg_match('#<h1>(.*?)</h1>#s', $afterHideBody, $lockH1) === 1 && !str_contains($lockH1[1], 'title-admin') && !str_contains($afterHideBody, '>Private view</a>'));
+check('[lock] once something is private the gallery still has no lock icon (a visitor is never shown a way to sign in; ?admin and ?reveal are typed), and the old footer link is gone', !str_contains($afterHideBody, 'lock-link') && preg_match('#<h1>(.*?)</h1>#s', $afterHideBody, $lockH1) === 1 && !str_contains($lockH1[1], '?admin') && !str_contains($afterHideBody, '>Private view</a>'));   // (a visitor's title may be the quiet link to the sign-in, ?reveal; it never leads to the admin)
 [$hiddenImgStatus] = http_get("$basePrivate/?img=loose1.jpg&size=thumb");
 check('?img= refuses a hidden item to an unrevealed visitor', $hiddenImgStatus === 404);
 [$hiddenPhotoStatus, $hiddenPhotoBody] = http_get("$basePrivate/?photo=loose1.jpg");
@@ -4426,7 +4426,7 @@ $lkOwnerCookie = (string) extract_cookie_header($lkAdHd3);   // (Log out ended t
 [, $lkCancelFolder] = http_get("$baseLk2/?reveal&folder=Sub&photo=Sub%2Fb.jpg");
 [, $lkCancelAdmin] = http_get("$baseLk2/?admin&folder=Sub");
 check('[lock] the lock drawing is the way back: it returns to the page the visitor came from (the gallery, the folder and photo, the folder), so a curious visitor with no code is not stuck', str_contains($lkCancelRoot, 'class="mark" id="goback" href="./"') && str_contains($lkCancelFolder, 'class="mark" id="goback" href="./?folder=Sub&amp;photo=Sub%2Fb.jpg"') && str_contains($lkCancelAdmin, 'class="mark" id="goback" href="./?folder=Sub"') && str_contains($lkCancelRoot, 'aria-label="Back to the gallery"'));
-check('[lock] a visitor\'s title is still plain text: it leads to the admin only for the signed-in owner', !str_contains(http_get("$baseLk2/")[1], 'class="title-admin"') && !str_contains(http_get("$baseLk2/?folder=Sub")[1], 'class="title-admin"'));
+check('[lock] a visitor\'s title never leads to the admin (it is the quiet link to the sign-in, ?reveal): only the signed-in owner\'s does', !str_contains(http_get("$baseLk2/")[1], 'href="?admin') && !str_contains(http_get("$baseLk2/?folder=Sub")[1], 'href="?admin'));
 [, $lkOwnerRoot] = http_get("$baseLk2/", ['Cookie: ' . $lkOwnerCookie]);
 check('[lock] ...and it looks and behaves exactly like plain text: no hover, focus or cursor rule, and no tooltip', (bool) preg_match('/header h1 a\\.title-admin \\{ color: inherit; text-decoration: none; cursor: inherit;/', $lkOwnerRoot) && !str_contains($lkOwnerRoot, 'title-admin:hover') && !str_contains($lkOwnerRoot, 'title-admin:focus') && !str_contains($lkOwnerRoot, 'title="Back to the admin"'));
 check('[lock] ...and at the top of the gallery it leads to the admin\'s own front page', str_contains($lkOwnerRoot, '<a class="title-admin" rel="nofollow" href="?admin&amp;shell=1">'));
@@ -4805,7 +4805,7 @@ check('[root identity] before anything is set, the "# Heading" in the notes file
 [, $r] = user_submit("$baseRoot/?admin", $rAdmin, 'value="save_folder_identity"', ['display_name' => 'Summer 2026', 'dates' => 'June 1–9', 'description' => 'Two weeks of nothing but sun.'], $rootHdrs);
 check('[root identity] saving the gallery settings works', str_contains($r, 'class="flash ok"') && str_contains($r, 'Gallery settings saved.'));
 [, $rHome1] = http_get("$baseRoot/");
-check('[root identity] the form\'s title beats the "# Heading" (page title, tab and h1)', str_contains($rHome1, '<title>Summer 2026 — Gallery</title>') && preg_match('#<h1>Summer 2026(<form|<a class="lock-link"|</h1>)#', $rHome1) === 1 && !str_contains($rHome1, 'From The Heading'));
+check('[root identity] the form\'s title beats the "# Heading" (page title, tab and h1)', str_contains($rHome1, '<title>Summer 2026 — Gallery</title>') && preg_match('#<h1>(<a class="title-admin"[^>]*>)?Summer 2026(<form|<a class="lock-link"|</a>|</h1>)#', $rHome1) === 1 && !str_contains($rHome1, 'From The Heading'));
 check('[root identity] the dates show under the title, like a folder\'s', str_contains($rHome1, '<p class="folder-dates">June 1–9</p>'));
 check('[root identity] the description is a centered note box above the notes box, like a folder\'s', (bool) preg_match('#</header>\s*<main id="content">\s*<div class="notes">\s*<div class="note-box folder-description"><p>Two weeks of nothing but sun\.</p></div>.*?Some longer notes\.#s', $rHome1));
 check('[root identity] shared-link previews use the title and the description', str_contains($rHome1, 'property="og:title" content="Summer 2026"') && str_contains($rHome1, 'property="og:description" content="Two weeks of nothing but sun."'));
@@ -5091,7 +5091,7 @@ check('[stale password] the source never sends a WWW-Authenticate header at all 
 
 // The gallery title is the (unmarked) way to the admin.
 [, $homeLogin] = http_get("$baseLogin/");
-check('[login] to a visitor the gallery title is plain text and there is no lock icon (the admin is reached by its own address)', str_contains($homeLogin, '<h1>Summer in Lisbon</h1>') && !str_contains($homeLogin, 'lock-link') && !str_contains($homeLogin, 'class="title-admin"'));
+check('[login] to a visitor the gallery title is plain text and there is no lock icon (the admin is reached by its own address)', preg_match('#<h1>(<a class="title-admin" rel="nofollow" href="\?reveal">)?Summer in Lisbon(</a>)?</h1>#', $homeLogin) === 1 && !str_contains($homeLogin, 'lock-link') && !str_contains($homeLogin, 'href="?admin'));
 [, $subLogin] = http_get("$baseLogin/?folder=Sub");
 check('[login] a folder page has no lock icon either', !str_contains($subLogin, 'lock-link'));
 $fxPlainTitle = new_fixture_dir('plaintitle'); make_jpeg("$fxPlainTitle/a.jpg", 60, 60, 1, 2, 3); copy(__DIR__ . '/../index.php', "$fxPlainTitle/index.php");
@@ -7458,6 +7458,30 @@ $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'pin', 'file' => 'Open3/o.jp
 $cfNi2 = read_data_file("$fxCm/Nest2/.gallery-items.php");
 check('[follow, folder] pinning a photo afterwards replaces the follow (no id left beside the photo)', !isset($cfNi2['coverFollowId']) && !isset($cfNi2['coverFollow']), json_encode($cfNi2));
 $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'auto'], '&folder=Nest2');
+
+echo "== the title is the quiet way to the sign-in for someone who is not signed in ==\n";
+
+$fxTt = new_fixture_dir('titlesignin'); mkdir("$fxTt/Trips", 0775, true); make_jpeg("$fxTt/Trips/a.jpg", 70, 50, 20, 90, 30); make_jpeg("$fxTt/b.jpg", 71, 50, 20, 90, 30);
+file_put_contents("$fxTt/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'tt-admin-pw-1', 'PRIVATE_VIEW_PASSWORD' => 'tt-view-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
+copy($indexSrc, "$fxTt/index.php");
+$portTt = find_free_port(); start_server($fxTt, $portTt); $baseTt = "http://127.0.0.1:$portTt";
+$ttH1 = function (string $html) { return preg_match('~<header>\s*(<h1>.*?</h1>)~s', $html, $m) ? $m[1] : ''; };
+$ttHome = http_get("$baseTt/")[1]; $ttTrips = http_get("$baseTt/?folder=Trips")[1];
+check('[title sign-in] someone not signed in: the front page\'s title is a link to the sign-in (?reveal), marked nofollow', preg_match('~^<h1><a class="title-admin" rel="nofollow" href="\?reveal">[^<]+</a></h1>$~', $ttH1($ttHome)) === 1, $ttH1($ttHome));
+check('[title sign-in] ...and on a folder\'s page it brings you back to that folder', preg_match('~^<h1><a class="title-admin" rel="nofollow" href="\?reveal&amp;folder=Trips">~', $ttH1($ttTrips)) === 1, $ttH1($ttTrips));
+[$ttSt, $ttForm] = http_get("$baseTt/?reveal&folder=Trips");
+check('[title sign-in] following it opens the one sign-in box', $ttSt === 200 && str_contains($ttForm, '<form') && str_contains($ttForm, 'name="lens"'), (string) $ttSt);
+$ttCss = (string) file_get_contents($indexSrc);
+check('[title sign-in] the link looks like the plain title: the colour of the text, no underline, no pointer, no highlight on a phone', preg_match('~header h1 a\.title-admin \{ color: inherit; text-decoration: none; cursor: inherit; -webkit-tap-highlight-color: transparent; \}~', $ttCss) === 1);
+[, , $ttRv] = http_post("$baseTt/?reveal", ['lens' => 'tt-view-pw-1'], [], false); $ttViewCk = extract_cookie_header($ttRv);
+$ttHomeV = http_get("$baseTt/", ["Cookie: $ttViewCk"])[1];
+check('[title sign-in] after signing in with the private-view password the title is plain text again', $ttViewCk !== '' && preg_match('~^<h1>[^<]+</h1>$~', $ttH1($ttHomeV)) === 1, $ttH1($ttHomeV));
+[, , $ttAd] = http_post("$baseTt/?admin", ['access_code' => 'tt-admin-pw-1'], [], false); $ttAdCk = extract_cookie_header($ttAd);
+$ttHomeA = http_get("$baseTt/?folder=Trips", ["Cookie: $ttAdCk"])[1];
+check('[title sign-in] signed in as the owner the title is still the link into the admin, as before', preg_match('~^<h1><a class="title-admin" rel="nofollow" href="\?admin&amp;shell=1&amp;folder=Trips">~', $ttH1($ttHomeA)) === 1, $ttH1($ttHomeA));
+$fxTn = new_fixture_dir('titlenopw'); make_jpeg("$fxTn/b.jpg", 72, 50, 20, 90, 30); file_put_contents("$fxTn/.gallery-config.php", cfg_text([])); copy($indexSrc, "$fxTn/index.php");
+$portTn = find_free_port(); start_server($fxTn, $portTn);
+check('[title sign-in] a gallery with no password at all has no link (the title is plain text)', preg_match('~^<h1>[^<]+</h1>$~', $ttH1(http_get("http://127.0.0.1:$portTn/")[1])) === 1, $ttH1(http_get("http://127.0.0.1:$portTn/")[1]));
 
 echo "== renamed photos keep their settings; a private photo that can't be matched holds back what might be it ==\n";
 

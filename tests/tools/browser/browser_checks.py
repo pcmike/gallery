@@ -1569,7 +1569,9 @@ try:
     print("== logging in (a real person: press the lock, type the password)")
     b.viewport(1280, 900); b.goto(B + "/", 1.5)
     st = True
-    ok(b.js("document.querySelector('.lock-link') === null && !document.querySelector('header h1 a.title-admin')"), "the gallery title is plain text and there is no lock: the sign-in is its own address (?reveal)")
+    ok(b.js("document.querySelector('.lock-link') === null"), "there is no lock icon: the sign-in is its own address (?reveal) or the title")
+    tq = b.js("(() => { const a = document.querySelector('header h1 a.title-admin'); if (!a) return null; const c = getComputedStyle(a), h = getComputedStyle(a.parentElement); return {href: a.getAttribute('href'), color: c.color === h.color, deco: c.textDecorationLine, cursor: c.cursor, weight: c.fontWeight === h.fontWeight}; })()")
+    ok(tq and tq["href"] == "?reveal" and tq["color"] and tq["deco"] == "none" and tq["cursor"] in ("auto", "default", "text") and tq["weight"], "[title sign-in] a visitor's title is a link to the sign-in that looks exactly like plain text (same colour and weight, no underline, no pointer)", str(tq))
     if st:
         b.goto(B + "/?reveal", 1.2)
         ok("?reveal" in b.js("location.href"), "?reveal goes to the sign-in", b.js("location.href"))

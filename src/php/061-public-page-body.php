@@ -67,6 +67,9 @@ if ((ADMIN_PASSWORD !== '' || (PRIVATE_VIEW_PASSWORD !== '' && $hasPrivateItems)
   <?php if (ADMIN_PASSWORD !== '' && is_admin_browser() && !$shellInframe): ?>
     <?php // Signed in as the owner: the title opens the admin (the shell) on wherever you are (a folder's own settings on its page); a phone gets the admin page. ?>
     <h1><a class="title-admin" rel="nofollow" href="?admin&amp;shell=1<?= $currentFolderPath !== null ? '&amp;folder=' . htmlspecialchars(rawurlencode($currentFolderPath), ENT_QUOTES, 'UTF-8') : '' ?>"><?= htmlspecialchars($pageTitle) ?></a></h1>
+  <?php elseif ((ADMIN_PASSWORD !== '' || PRIVATE_VIEW_PASSWORD !== '') && !$shellInframe && !is_revealed() && (($titleOwner = browser_lookup()) === null || $titleOwner['kind'] !== 'owner')): ?>
+    <?php // Not signed in: the title looks like plain text and is the quiet way to the one sign-in (it brings you back to this folder). Nothing marks it, so a visitor who isn't looking for it never sees it. The owner (even with a preview open) and a private-view visitor have plain text or the admin link. ?>
+    <h1><a class="title-admin" rel="nofollow" href="?reveal<?= $currentFolderPath !== null ? '&amp;folder=' . htmlspecialchars(rawurlencode($currentFolderPath), ENT_QUOTES, 'UTF-8') : '' ?>"><?= htmlspecialchars($pageTitle) ?></a></h1>
   <?php else: ?>
     <h1><?= htmlspecialchars($pageTitle) ?></h1>
   <?php endif; ?>
