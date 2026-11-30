@@ -51,10 +51,13 @@ function passkeys_read() {
     $d = json_file_read(passkeys_path(), []);
     if (!is_array($d)) $d = [];
     $keys = [];
-    foreach (is_array($d['keys'] ?? null) ? $d['keys'] : [] as $id => $k) {
-        if (is_string($id) && preg_match('/^[A-Za-z0-9_-]{16,1400}$/', $id) && is_array($k) && is_string($k['pk'] ?? null) && in_array($k['alg'] ?? null, [-7, -257], true)) $keys[$id] = $k;
-    }
+    foreach (is_array($d['keys'] ?? null) ? $d['keys'] : [] as $id => $k) if (passkey_entry_valid($id, $k)) $keys[$id] = $k;
     return ['uid' => is_string($d['uid'] ?? null) && preg_match('/^[A-Za-z0-9_-]{22,64}$/', $d['uid']) ? $d['uid'] : '', 'keys' => $keys];
+}
+
+/** Whether a stored passkey record is one that can sign in (the shape this gallery writes). */
+function passkey_entry_valid($id, $k) {
+    return is_string($id) && preg_match('/^[A-Za-z0-9_-]{16,1400}$/', $id) === 1 && is_array($k) && is_string($k['pk'] ?? null) && in_array($k['alg'] ?? null, [-7, -257], true);
 }
 
 function passkeys_count() {
@@ -146,7 +149,8 @@ function cose_key_to_pem($m) {
         $der = hex2bin('3059301306072a8648ce3d020106082a8648ce3d030107034200') . "\x04" . $x . $y;
     } elseif ($kty === 3 && $alg === -257) {
         $n = cbor_bytes($m[-1] ?? null); $e = cbor_bytes($m[-2] ?? null);
-        if ($n === null || $e === null || strlen(ltrim($n, "\0")) < 256 || strlen($e) < 1 || strlen($e) > 8) return null;
+        $eb = ltrim((string) $e, "\0");
+        if ($n === null || $e === null || strlen(ltrim($n, "\0")) < 256 || $eb === '' || strlen($eb) > 8 || !(ord($eb[strlen($eb) - 1]) & 1) || (strlen($eb) === 1 && ord($eb) < 3)) return null;   // (an odd exponent of 3 or more, as every real key has)
         $rsa = der_int($n) . der_int($e); $rsa = "\x30" . der_len(strlen($rsa)) . $rsa;
         $bits = "\x03" . der_len(strlen($rsa) + 1) . "\0" . $rsa;
         $algId = hex2bin('300d06092a864886f70d0101010500');
@@ -200,6 +204,35 @@ function passkey_take_challenge($slot) {
     unset($_SESSION['pk_' . $slot]);
     if (!is_array($v) || !is_string($v[0] ?? null) || !is_int($v[1] ?? null) || time() - $v[1] > 300 || time() < $v[1]) return '';
     return (string) b64url_dec($v[0]);
+}
+
+/** A sign-in challenge that needs no session (so a visitor to the sign-in page makes nothing on the server): the time, 16 random bytes and a
+ *  keyed MAC over both and this site's name, with the install's secret. Any number can be open at once (two tabs work), each is good for five
+ *  minutes, and each is used once (passkey_challenge_use). */
+function passkey_signin_challenge() {
+    $t = pack('J', time()); $r = random_bytes(16);
+    return $t . $r . substr(hash_hmac('sha256', 'pk-signin|' . passkey_rp_id() . '|' . $t . $r, install_secret(true), true), 0, 16);
+}
+/** Whether $c is a sign-in challenge this gallery made for this site in the last five minutes (not yet looked at for use). */
+function passkey_signin_challenge_ok($c) {
+    if (!is_string($c) || strlen($c) !== 40 || install_secret() === '') return false;
+    $t = substr($c, 0, 8); $r = substr($c, 8, 16);
+    if (!hash_equals(substr(hash_hmac('sha256', 'pk-signin|' . passkey_rp_id() . '|' . $t . $r, install_secret(), true), 0, 16), substr($c, 24, 16))) return false;
+    $age = time() - unpack('J', $t)[1];
+    return $age >= -5 && $age <= 300;
+}
+function passkey_used_path() { return __DIR__ . '/.gallery-passkeys-used.php'; }
+/** Marks a sign-in challenge used; false when it already was (or the list is full of live ones: then nothing more is accepted for a few minutes,
+ *  which fails closed). Kept for five minutes each, at most 2000. */
+function passkey_challenge_use($c) {
+    $h = substr(hash('sha256', $c), 0, 32); $now = time(); $fresh = false;
+    json_file_update(passkey_used_path(), [], function (&$d) use ($h, $now, &$fresh) {
+        if (!is_array($d)) $d = [];
+        foreach ($d as $k => $exp) if (!is_int($exp) || $exp < $now) unset($d[$k]);
+        if (isset($d[$h]) || count($d) >= 2000) return;
+        $d[$h] = $now + 310; $fresh = true;
+    });
+    return $fresh && empty($GLOBALS['__data_write_failed']);
 }
 
 /** Where a passkey is kept, from its maker's id (AAGUID), for the list: only well-known ones; '' when it doesn't say or isn't known. */
@@ -279,10 +312,13 @@ function passkey_register($clientDataB64, $attObjB64) {
 /** Checks a sign-in answer from the browser against the kept passkeys. Returns the passkey's id, or '' when it doesn't check out. Never says why to
  *  the visitor (the page answers as for a wrong password); the reason is left in $why for the tests. */
 function passkey_verify_assertion($idB64, $clientDataB64, $authDataB64, $sigB64, &$why = null) {
-    $challenge = passkey_take_challenge('auth');
-    if ($challenge === '') { $why = 'no challenge'; return ''; }
     $cd = b64url_dec($clientDataB64); $ad = b64url_dec($authDataB64); $sig = b64url_dec($sigB64);
     if (!is_string($idB64) || $cd === null || $ad === null || $sig === null || strlen($cd) > 4096 || strlen($ad) > 4096 || strlen($sig) > 1024) { $why = 'unreadable'; return ''; }
+    // The challenge the browser signed: one this gallery made for this site in the last five minutes, used once. A stale or used one is no
+    // guess at anything (a page left open, a second tab): $why 'challenge', which the route does not count against the lockout.
+    $cj = json_decode((string) $cd, true);
+    $challenge = is_array($cj) ? b64url_dec($cj['challenge'] ?? null) : null;
+    if (!passkey_signin_challenge_ok($challenge) || !passkey_challenge_use($challenge)) { $why = 'challenge'; return ''; }
     $keys = passkeys_read()['keys'];
     if (!isset($keys[$idB64])) { $why = 'unknown passkey'; return ''; }
     $k = $keys[$idB64];
@@ -314,9 +350,8 @@ function passkey_signin_route($dir) {
     $step = (string) ($_GET['pk'] ?? '');
     if (ADMIN_PASSWORD === '' || passkeys_unusable_reason() !== '') { echo json_encode(['ok' => false]); return; }
     $ip = client_ip();
-    if ($step === 'challenge' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET') {
-        admin_start_session();
-        echo json_encode(['ok' => true, 'challenge' => b64url_enc(passkey_new_challenge('auth')), 'rpId' => passkey_rp_id()]);
+    if ($step === 'challenge' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET') {   // (no session: nothing is made on the server for a visitor)
+        echo json_encode(['ok' => true, 'challenge' => b64url_enc(passkey_signin_challenge()), 'rpId' => passkey_rp_id()]);
         return;
     }
     if ($step !== 'signin' || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(400); echo json_encode(['ok' => false]); return; }
@@ -324,12 +359,12 @@ function passkey_signin_route($dir) {
     $site = $_SERVER['HTTP_SEC_FETCH_SITE'] ?? null;
     if ($site !== null && $site !== 'same-origin') { http_response_code(403); echo json_encode(['ok' => false]); return; }
     if (!login_throttle_allows($dir, 'admin', $ip)) { http_response_code(429); echo json_encode(['ok' => false, 'wait' => login_throttle_wait($dir, 'admin', $ip)]); return; }
-    admin_start_session();
     $in = json_decode((string) file_get_contents('php://input', false, null, 0, 65536), true);
-    $id = is_array($in) ? passkey_verify_assertion($in['id'] ?? null, $in['clientDataJSON'] ?? null, $in['authenticatorData'] ?? null, $in['signature'] ?? null) : '';
+    $why = '';
+    $id = is_array($in) ? passkey_verify_assertion($in['id'] ?? null, $in['clientDataJSON'] ?? null, $in['authenticatorData'] ?? null, $in['signature'] ?? null, $why) : '';
     if ($id === '') {
-        login_throttle_record_failure($dir, 'admin', $ip);
-        echo json_encode(['ok' => false]);
+        if ($why !== 'challenge') login_throttle_record_failure($dir, 'admin', $ip);   // (a stale or used challenge is no guess: a page left open, a second tab)
+        echo json_encode(['ok' => false, 'again' => $why === 'challenge']);
         return;
     }
     owner_signin_complete($dir);
@@ -381,10 +416,12 @@ function passkey_admin_action($action) {
         admin_json_exit(['ok' => $found, 'text' => $found ? 'Renamed.' : 'That passkey is no longer in the list.', 'list' => passkeys_for_page()]);
     }
     if ($action === 'passkey_remove') {
+        if (!owner_signin_is_fresh()) admin_json_exit(['ok' => false, 'text' => 'For safety, removing a passkey needs a sign-in in the last 15 minutes. Sign out, sign in again, then remove it.', 'list' => passkeys_for_page()]);
         $gone = null; $refused = false;
         json_file_update(passkeys_path(), [], function (&$d) use ($id, &$gone, &$refused) {
             if (!isset($d['keys'][$id])) return;
-            if (PASSKEYS_ONLY === true && count($d['keys']) <= 1) { $refused = true; return; }   // (the last way in while the password is refused)
+            $valid = 0; foreach ((array) ($d['keys'] ?? []) as $kid => $k) if (passkey_entry_valid($kid, $k)) $valid++;
+            if (PASSKEYS_ONLY === true && $valid <= 1 && passkey_entry_valid($id, $d['keys'][$id])) { $refused = true; return; }   // (the last way in while the password is refused)
             $gone = $d['keys'][$id]; unset($d['keys'][$id]);
         });
         if ($refused) admin_json_exit(['ok' => false, 'text' => 'This is your only passkey and Sign in with passkeys only is on, so it can\'t be removed: turn that off first, or add another passkey.', 'list' => passkeys_for_page()]);
@@ -394,9 +431,11 @@ function passkey_admin_action($action) {
     if ($action === 'passkeys_only') {
         $on = ($_POST['on'] ?? '') === '1';
         if ($on && ($why !== '' || count(passkeys_read()['keys']) < 1)) admin_json_exit(['ok' => false, 'text' => $why !== '' ? $why : 'Add a passkey first: this can only be turned on while you have one.']);
-        if (!$on && !owner_signin_is_fresh()) admin_json_exit(['ok' => false, 'text' => 'For safety, letting the password back in needs a sign-in in the last 15 minutes. Sign out, sign in again with your passkey, then turn this off.']);
+        if (!owner_signin_is_fresh()) admin_json_exit(['ok' => false, 'text' => $on ? 'For safety, turning this on needs a sign-in in the last 15 minutes. Sign out, sign in again, then turn it on.' : 'For safety, letting the password back in needs a sign-in in the last 15 minutes. Sign out, sign in again with your passkey, then turn this off.']);
         $err = gallery_config_merge(['PASSKEYS_ONLY' => $on ? true : null]);
         if ($err !== '') admin_json_exit(['ok' => false, 'text' => $err]);
+        // A script that sent the admin password keeps a one-hour token: it ends now, as the password no longer gets in.
+        if ($on && is_file(browsers_path())) json_file_update(browsers_path(), [], function (&$d) { foreach ((array) $d as $h => $r) if (is_array($r) && ($r['via'] ?? '') === 'script' && ($r['kind'] ?? '') === 'owner') unset($d[$h]); });
         admin_json_exit(['ok' => true, 'on' => $on, 'hash' => md5(is_file(gallery_config_path()) ? (string) file_get_contents(gallery_config_path()) : ''), 'only' => passkey_only_text($on, count(passkeys_read()['keys'])), 'text' => $on ? 'On: the admin password is refused at the sign-in box.' : 'Off: the admin password works again.']);
     }
     admin_json_exit(['ok' => false, 'text' => 'Unknown choice.']);

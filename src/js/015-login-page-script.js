@@ -22,16 +22,21 @@
     if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.get || !window.fetch || !window.AbortController) return;
     var box = document.getElementById('lens'); if (!box) return;
     var q = new URLSearchParams(location.search), toAdmin = q.has('admin'); q.delete('admin'); q.delete('reveal'); q.delete('pk');
-    var extra = q.toString(), ctl = null, busy = false;
+    var extra = q.toString(), ctl = null, busy = false, condOk = false, modal = false, key = document.getElementById('pk-key');
+    function showKey() { if (key && key.hidden) { key.hidden = false; box.form.classList.add('has-key'); } }
     function url(step) { return '?reveal' + (extra ? '&' + extra : '') + '&pk=' + step; }   // (relative to this page, never built from the page's path: a page served under //other.example/ would turn that into another site)
     function b64u(buf) { var b = new Uint8Array(buf), s = ''; for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
     function unb64u(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var bin = atob(s), b = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b.buffer; }
     function miss() { var m = document.querySelector('.miss'); if (!m) { m = document.createElement('div'); m.className = 'miss'; box.form.parentNode.insertBefore(m, box.form); } m.textContent = 'Out of focus.'; }
     function run(conditional) {
+      if (conditional && modal) return;   // (the device's prompt is open: leave it be)
       if (ctl) ctl.abort();
+      if (!conditional) modal = true;
       ctl = new AbortController(); var mine = ctl;
       return fetch(url('challenge'), { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (c) {
-        if (!c || !c.ok || mine.signal.aborted) return;
+        if (!c || !c.ok) return;
+        showKey();
+        if (mine.signal.aborted) return;
         var opts = { publicKey: { challenge: unb64u(c.challenge), rpId: c.rpId, userVerification: 'required', allowCredentials: [], timeout: 120000 }, signal: mine.signal };
         if (conditional) opts.mediation = 'conditional';
         return navigator.credentials.get(opts).then(function (cred) {
@@ -42,18 +47,27 @@
             .then(function (r) { return r.json(); }).then(function (j) {
               busy = false;
               if (j && j.ok) { location.replace(toAdmin ? location.href : j.to); return; }
-              miss(); if (!conditional) run(true);
+              if (!(j && j.again)) miss();   // (a stale challenge is not a wrong passkey: the page simply asks again)
+              if (j && j.again && !conditional) { modal = false; run(false); return; }
+              if (conditional) run(true);
             });
         });
-      }).catch(function () { busy = false; });
+      }).catch(function () { busy = false; }).then(function () {
+        if (!conditional && ctl === mine) { modal = false; if (condOk && !busy) run(true); }   // (the device's prompt is closed: the box's own suggestions come back)
+      });
+    }
+    function probe() {   // (no suggestions in this browser: only ask whether the server takes passkeys, to show the key)
+      fetch(url('challenge'), { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (c) { if (c && c.ok) showKey(); }).catch(function () {});
     }
     if (PublicKeyCredential.isConditionalMediationAvailable) {
       PublicKeyCredential.isConditionalMediationAvailable().then(function (yes) {
-        if (!yes) return;
+        if (!yes) { probe(); return; }
         box.setAttribute('autocomplete', 'webauthn');   // (passkeys only: no "username", which would bring a manager's saved passwords back to this box)
-        run(true);
-      }).catch(function () {});
-    }
+        condOk = true; run(true);
+        setInterval(function () { if (!busy && document.visibilityState === 'visible') run(true); }, 240000);   // (a challenge lasts five minutes: a page left open asks for a fresh one)
+      }).catch(probe);
+    } else probe();
+    if (key) key.addEventListener('click', function () { if (!busy) run(false); });
     box.addEventListener('keydown', function (e) {
       if (e.key !== 'Enter' || box.value !== '' || busy) return;
       e.preventDefault(); run(false);

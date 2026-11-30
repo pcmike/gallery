@@ -199,7 +199,7 @@ function run_reveal_route($dir) {
         render_lockout_page('Out of focus for a moment', 'Too many tries from your connection. Hold still for a moment.', max(login_throttle_wait($dir, 'reveal', $ip), login_throttle_wait($dir, 'admin', $ip)));
         return;
     }
-    $asAdmin = is_string($supplied) && ADMIN_PASSWORD !== '' && !passkeys_only_active() && password_matches(ADMIN_PASSWORD, $supplied);   // (with Sign in with passkeys only on, the admin password is refused like a wrong one)
+    $asAdmin = is_string($supplied) && ADMIN_PASSWORD !== '' && password_matches(ADMIN_PASSWORD, $supplied) && !passkeys_only_active();   // (the password is checked first either way, so the time taken says nothing about the switch)   // (with Sign in with passkeys only on, the admin password is refused like a wrong one)
     $asViewer = !$asAdmin && is_string($supplied) && PRIVATE_VIEW_PASSWORD !== '' && password_matches(PRIVATE_VIEW_PASSWORD, $supplied);
     if (!$asAdmin && !$asViewer) {
         if (isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']) || $formPass !== null) {

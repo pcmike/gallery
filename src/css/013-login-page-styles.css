@@ -10,4 +10,11 @@
   .lens:focus { outline:2px solid #5865f2; outline-offset:1px; }
   /* Safari's own key / contacts Autofill button inside a field */
   .lens::-webkit-credentials-auto-fill-button, .lens::-webkit-contacts-auto-fill-button, .lens::-webkit-autofill-button { display:none !important; visibility:hidden !important; pointer-events:none !important; }
+  /* The passkey key: a small line drawing inside the box, on the left (shown by the page's script only where passkeys can be used) */
+  form { position:relative; }
+  form.has-key .lens { padding-left:46px; padding-right:46px; }
+  .pk-key { position:absolute; left:6px; top:50%; transform:translateY(-50%); width:36px; height:36px; padding:7px; margin:0; border:0; background:none; color:#7c7c85; cursor:pointer; border-radius:8px; -webkit-tap-highlight-color:transparent; }
+  .pk-key:hover, .pk-key:focus-visible { color:#eaeaea; outline:none; }
+  .pk-key svg { display:block; width:100%; height:100%; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+  .pk-key[hidden] { display:none; }
   .miss { background:rgba(237,66,69,0.15); color:#ff8a8c; padding:8px 12px; border-radius:8px; font-size:0.9rem; margin-bottom:14px; text-align:center; }

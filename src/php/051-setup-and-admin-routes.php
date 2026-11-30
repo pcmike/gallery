@@ -122,13 +122,13 @@ function run_admin_route($dir, $files, $groups, $folderGroupKeys, $explicitGroup
         $basicSupplied = isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']);
         $formPass = !isset($_POST['action']) ? login_form_password() : null;
         if ($basicSupplied && $formPass === null) {
-            if (passkeys_only_active() || !admin_credentials_valid()) {   // (with Sign in with passkeys only on, the password is refused like a wrong one)
+            if (!admin_credentials_valid() | passkeys_only_active()) {   // (the password is checked either way, so the time taken says nothing about the switch)   // (with Sign in with passkeys only on, the password is refused like a wrong one)
                 login_throttle_record_failure($dir, 'admin', $ip);
                 admin_reject_saved_credentials();
                 return;
             }
         } elseif ($formPass !== null) {
-            if (passkeys_only_active() || !password_matches(ADMIN_PASSWORD, $formPass)) {
+            if (!password_matches(ADMIN_PASSWORD, $formPass) | passkeys_only_active()) {   // (checked either way: the time taken says nothing about the switch)
                 login_throttle_record_failure($dir, 'admin', $ip);
                 render_login_page('Enter your access code', '', 'Out of focus.');
                 return;

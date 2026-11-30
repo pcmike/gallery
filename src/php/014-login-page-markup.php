@@ -14,6 +14,9 @@
           // An audit will flag it; it is not to be "fixed". ?>
     <input type="text" class="lens" id="lens" name="lens" readonly onfocus="this.removeAttribute('readonly');" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" autofocus required
            data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
+    <?php // The passkey: a key drawn in the box's left edge, shown by the script only where this browser and this server can use passkeys (the owner's
+          // choice, 2026-11-29: a browser that offers no suggestions, such as a car's, needs something to press). Nothing else on the page changes. ?>
+    <button type="button" class="pk-key" id="pk-key" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="12" r="4"/><path d="M11.5 12H21M17.5 12v3M20.5 12v2.5"/></svg></button>
   </form>
 </div>
 <script>

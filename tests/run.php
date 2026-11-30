@@ -4393,7 +4393,7 @@ $lkHome = http_get("$baseLk/")[1];
 check('[lock] ...and once a photo is private it is hidden and still there is no lock icon', !str_contains($lkHome, 'lock-link') && !str_contains($lkHome, 'alt="b.jpg"'));
 [, $lkForm] = http_get("$baseLk/?reveal");
 $lkFormText = preg_replace('#<(script|style)\b.*?</\1>#s', '', $lkForm);
-check('[lock] the sign-in page is bare: one large lock drawing and one box, with no heading, no button and no words about passwords or signing in', substr_count($lkFormText, '<h1') === 0 && !str_contains($lkForm, '<button') && !str_contains($lkFormText, 'Continue') && !str_contains($lkFormText, 'Go Back') && str_contains($lkForm, 'class="mark" id="goback"') && str_contains($lkForm, 'name="lens"') && !preg_match('/password|sign in|admin|private-view/i', trim(strip_tags($lkFormText))));
+check('[lock] the sign-in page is bare: one large lock drawing and one box, with no heading, no button but the passkey key (hidden until the page\'s script shows it, where passkeys can be used), and no words about passwords or signing in', substr_count($lkFormText, '<h1') === 0 && substr_count($lkForm, '<button') === 1 && preg_match('~<button type="button" class="pk-key" id="pk-key" hidden>~', $lkForm) === 1 && !str_contains($lkFormText, 'Continue') && !str_contains($lkFormText, 'Go Back') && str_contains($lkForm, 'class="mark" id="goback"') && str_contains($lkForm, 'name="lens"') && !preg_match('/password|sign in|admin|private-view/i', trim(strip_tags($lkFormText))));
 [$lkBadSt, $lkBad] = http_post("$baseLk/?reveal", ['login_password' => 'nope'], [], false);
 check('[lock] a wrong password is refused with a message', $lkBadSt === 200 && str_contains($lkBad, 'Out of focus.') || str_contains($lkBad, 'isn&#039;t right'));
 $fxLk2 = new_fixture_dir('lockboth');
@@ -7548,7 +7548,7 @@ $pkPw = function (string $pw, string $where = 'admin') use ($basePk, $pkHost) { 
 $pkPage = http_get("$basePk/?admin", ["Cookie: $pkCk", $pkHost])[1];
 [, $pkCh0] = http_get("$basePk/?reveal&pk=challenge", [$pkHost]); $pkCh0 = json_decode($pkCh0, true) ?? [];
 check('[passkeys] Settings has a Passkeys row under the admin password: None yet, Add a passkey, and the passkeys-only switch greyed out until there is one', str_contains($pkPage, 'id="pk-row"') && str_contains($pkPage, 'None yet.') && str_contains($pkPage, 'data-pk="add"') && preg_match('~data-pk="only"[^>]*disabled~', $pkPage) === 1 && strpos($pkPage, '<div class="name">Admin password') < strpos($pkPage, 'id="pk-row"') && strpos($pkPage, 'id="pk-row"') < strpos($pkPage, '<div class="name">Private-view password'), json_encode([str_contains($pkPage, 'id="pk-row"'), str_contains($pkPage, 'None yet.'), str_contains($pkPage, 'data-pk="add"'), preg_match('~data-pk="only"[^>]*disabled~', $pkPage), strpos($pkPage, '>Admin password'), strpos($pkPage, 'id="pk-row"'), strpos($pkPage, '>Private-view password')]));
-check('[passkeys] the sign-in page\'s challenge says nothing about whether a passkey exists (a fresh challenge and the site name, with none kept)', ($pkCh0['ok'] ?? false) === true && strlen((string) ($pkCh0['challenge'] ?? '')) === 43 && ($pkCh0['rpId'] ?? '') === 'localhost', json_encode($pkCh0));
+check('[passkeys] the sign-in page\'s challenge says nothing about whether a passkey exists (a fresh challenge and the site name, with none kept)', ($pkCh0['ok'] ?? false) === true && strlen((string) ($pkCh0['challenge'] ?? '')) === 54 && ($pkCh0['rpId'] ?? '') === 'localhost', json_encode($pkCh0));
 [, $pkIpCh] = http_get("$basePk/?reveal&pk=challenge"); 
 check('[passkeys] on a bare IP address (browsers refuse passkeys there) the challenge is refused', (json_decode($pkIpCh, true)['ok'] ?? null) === false);
 
@@ -7586,6 +7586,22 @@ check('[passkeys] a sign-in is refused, with no session, when it is signed by an
 @unlink("$fxPk/.gallery-login-attempts.php");
 $pkXs = $pkAssert($pkDev, [], ['Sec-Fetch-Site: cross-site']);
 check('[passkeys] a sign-in posted from another site is refused before anything is looked at', ($pkXs['status'] ?? 0) === 403 && !$pkIsOwner($pkXs['cookie']));
+// From the independent review: the sign-in page makes nothing on the server, two tabs both work, a stale challenge is not counted as a wrong try.
+[, , $pkChH] = http_get("$basePk/?reveal&pk=challenge", [$pkHost]);
+check('[passkeys, review] asking for a sign-in challenge makes no session (no cookie is set): a visitor to the sign-in page leaves nothing on the server', extract_cookie_header($pkChH) === null);
+$pkTab = function () use ($basePk, $pkHost) { return json_decode(http_get("$basePk/?reveal&pk=challenge", [$pkHost])[1], true)['challenge'] ?? ''; };
+$pkT1 = $pkTab(); $pkT2 = $pkTab();
+$pkTab1 = $pkAssert($pkDev, ['challenge' => $pkT1]); $pkTab2 = $pkAssert($pkDev, ['challenge' => $pkT2]);
+check('[passkeys, review] two tabs: a challenge asked for first still works after a second one was asked for, and so does the second', ($pkTab1['ok'] ?? false) === true && ($pkTab2['ok'] ?? false) === true, json_encode([$pkTab1['body'] ?? '', $pkTab2['body'] ?? '']));
+$pkSecret = preg_match('/^[0-9a-f]{64}$/m', (string) @file_get_contents("$fxPk/.gallery-secret.php"), $pkSm) ? $pkSm[0] : '';
+$pkOldT = pack('J', time() - 400); $pkOldR = random_bytes(16);
+$pkStale = $pkB64($pkOldT . $pkOldR . substr(hash_hmac('sha256', 'pk-signin|localhost|' . $pkOldT . $pkOldR, $pkSecret, true), 0, 16));
+$pkThrBefore = (string) @file_get_contents("$fxPk/.gallery-login-attempts.php");
+$pkSt = $pkAssert($pkDev, ['challenge' => $pkStale]);
+check('[passkeys, review] a challenge older than five minutes (a page left open) is refused, the page is told to ask again, and it is not counted as a wrong try', $pkSecret !== '' && ($pkSt['ok'] ?? null) === false && str_contains($pkSt['body'] ?? '', '"again":true') && (string) @file_get_contents("$fxPk/.gallery-login-attempts.php") === $pkThrBefore, (string) ($pkSt['body'] ?? ''));
+$pkOtherT = pack('J', time()); $pkOtherR = random_bytes(16);
+$pkOtherSite = $pkB64($pkOtherT . $pkOtherR . substr(hash_hmac('sha256', 'pk-signin|other.example|' . $pkOtherT . $pkOtherR, $pkSecret, true), 0, 16));
+check('[passkeys, review] a challenge the gallery made for another site name is refused', ($pkAssert($pkDev, ['challenge' => $pkOtherSite])['ok'] ?? null) === false);
 $pkC1 = $pkAssert($pkDev, ['count' => 7]); $pkC2 = $pkAssert($pkDev, ['count' => 7]); $pkC3 = $pkAssert($pkDev, ['count' => 8]);
 check('[passkeys] a device that counts its uses: a count that does not go up is refused (a copy of the key), a higher one is fine', ($pkC1['ok'] ?? false) === true && ($pkC2['ok'] ?? null) === false && ($pkC3['ok'] ?? false) === true);
 $pkPage2 = http_get("$basePk/?admin", ["Cookie: $pkCk", $pkHost])[1];
@@ -7595,6 +7611,9 @@ check('[passkeys] the list shows it: its name, added, and last used', str_contai
 $pkTokOnly = implode('; ', array_filter(explode('; ', (string) $pkCk), fn ($c) => !str_starts_with($c, 'gallery_admin_')));
 $pkResumed = http_get("$basePk/?admin", ["Cookie: $pkTokOnly", $pkHost], false); $pkResCk = trim($pkTokOnly . '; ' . (string) extract_cookie_header($pkResumed[2]), '; ');
 $pkNotFresh = $pkAct(['action' => 'passkey_reg_begin'], $pkResCk, (string) extract_csrf_token($pkResumed[1]));
+$pkNfRm = $pkAct(['action' => 'passkey_remove', 'id' => array_keys(read_data_file("$fxPk/.gallery-passkeys.php")['keys'])[0]], $pkResCk, (string) extract_csrf_token($pkResumed[1]));
+$pkNfOn = $pkAct(['action' => 'passkeys_only', 'on' => '1'], $pkResCk, (string) extract_csrf_token($pkResumed[1]));
+check('[passkeys, review] from a resumed session, removing a passkey and turning passkeys only on are refused too (and nothing changes)', ($pkNfRm['ok'] ?? null) === false && ($pkNfOn['ok'] ?? null) === false && count(read_data_file("$fxPk/.gallery-passkeys.php")['keys'] ?? []) === 1 && !array_key_exists('PASSKEYS_ONLY', read_data_file("$fxPk/.gallery-config.php")), json_encode([$pkNfRm['text'] ?? '', $pkNfOn['text'] ?? '']));
 check('[passkeys] adding a passkey from a session that was only resumed (no sign-in in the last 15 minutes) is refused, and says why', ($pkNotFresh['ok'] ?? null) === false && str_contains((string) ($pkNotFresh['text'] ?? ''), '15 minutes') && extract_csrf_token($pkResumed[1]) !== null, json_encode($pkNotFresh));
 
 // Rename, then Sign in with passkeys only.
@@ -7602,6 +7621,10 @@ $pkId = array_keys(read_data_file("$fxPk/.gallery-passkeys.php")['keys'])[0];
 $pkRn = $pkAct(['action' => 'passkey_rename', 'id' => $pkId, 'name' => '  My   iPhone ']);
 $pkRnBad = $pkAct(['action' => 'passkey_rename', 'id' => $pkId, 'name' => str_repeat('x', 61)]);
 check('[passkeys] Rename keeps a tidy name (1 to 60 characters)', ($pkRn['ok'] ?? false) === true && ($pkRn['list'][0]['name'] ?? '') === 'My iPhone' && ($pkRnBad['ok'] ?? null) === false, json_encode([$pkRn, $pkRnBad]));
+[, , $pkScriptH] = http_get("$basePk/?admin", ['Authorization: Basic ' . base64_encode('x:pk-admin-pw-1'), $pkHost], false); $pkScriptCk = (string) extract_cookie_header($pkScriptH);
+$pkScriptTok = implode('; ', array_filter(explode('; ', $pkScriptCk), fn ($c) => !str_starts_with($c, 'gallery_admin_')));
+$pkTime = function (string $where) use ($basePk, $pkHost) { $t = []; for ($i = 0; $i < 3; $i++) { $a = microtime(true); http_post("$basePk/?$where", ['lens' => 'wrong-pw-' . $i], [$pkHost], false); $t[] = microtime(true) - $a; } sort($t); return $t[1]; };
+@unlink("$fxPk/.gallery-login-attempts.php"); $pkTimeOff = $pkTime('admin'); @unlink("$fxPk/.gallery-login-attempts.php");
 $pkOn = $pkAct(['action' => 'passkeys_only', 'on' => '1']);
 $pkCfg = read_data_file("$fxPk/.gallery-config.php");
 check('[passkeys only] turning it on writes PASSKEYS_ONLY in the settings file, and hands the page the file\'s new fingerprint (so Settings still saves)', ($pkOn['ok'] ?? false) === true && ($pkCfg['PASSKEYS_ONLY'] ?? null) === true && ($pkOn['hash'] ?? '') === md5((string) file_get_contents("$fxPk/.gallery-config.php")), json_encode($pkOn));
@@ -7611,6 +7634,9 @@ check('[passkeys only] turning it on writes PASSKEYS_ONLY in the settings file, 
 check('[passkeys only] then the admin password is refused like a wrong one, in both boxes and as a script\'s password: no session', str_contains($pkPwB1, 'Out of focus.') && !$pkIsOwner($pkPwCk1) && !$pkIsOwner($pkPwCk2) && !$pkIsOwner(extract_cookie_header($pkBasicH)));
 @unlink("$fxPk/.gallery-login-attempts.php");
 [$pkVSt, $pkVCk] = $pkPw('pk-view-pw-1', 'reveal');
+check('[passkeys, review] a script that sent the admin password before the switch went on loses its sign-in when it does', $pkScriptTok !== '' && $pkIsOwner($pkScriptTok) === false, $pkScriptTok);
+@unlink("$fxPk/.gallery-login-attempts.php"); $pkTimeOn = $pkTime('admin'); @unlink("$fxPk/.gallery-login-attempts.php");
+check('[passkeys, review] a wrong code takes as long with passkeys only on as off (the password is checked either way), so timing says nothing about the switch', $pkTimeOn > $pkTimeOff * 0.5, sprintf('off %.0f ms, on %.0f ms', $pkTimeOff * 1000, $pkTimeOn * 1000));
 check('[passkeys only] the private-view password still works', $pkVSt === 302 && (string) $pkVCk !== '' && !$pkIsOwner($pkVCk));
 $pkStill = $pkAssert($pkDev, ['count' => 9]);   // (this device counts its uses: it was at 8)
 check('[passkeys only] and a passkey still signs in', ($pkStill['ok'] ?? false) === true, json_encode(array_diff_key($pkStill, ['replay' => 1])));
@@ -7630,7 +7656,18 @@ check('[passkeys only] turning it off (from a fresh sign-in) lets the password i
 $pkAct(['action' => 'passkey_remove', 'id' => array_keys(read_data_file("$fxPk/.gallery-passkeys.php")['keys'])[0]]);
 $pkOn0 = $pkAct(['action' => 'passkeys_only', 'on' => '1']);
 check('[passkeys only] with no passkey it can\'t be turned on', ($pkOn0['ok'] ?? null) === false && !array_key_exists('PASSKEYS_ONLY', read_data_file("$fxPk/.gallery-config.php")));
+// RS256 keys: a real one is added and signs in; one with a weak exponent is refused (from the review).
+[$pkCk, $pkCsrf] = $pkSignIn();
+$pkRsa = function ($expBytes = null) use ($pkCbor) { $k = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]); $d = openssl_pkey_get_details($k); return ['key' => $k, 'id' => random_bytes(20), 'cose' => $pkCbor(['__map' => [[1, 3], [3, -257], [-1, ['__b' => $d['rsa']['n']]], [-2, ['__b' => $expBytes ?? $d['rsa']['e']]]]])]; };
+$pkR3 = $pkRsa(); $pkRsaAdd = $pkRegister($pkR3, ['cose' => $pkR3['cose']]);
+$pkRsaIn = $pkAssert($pkR3);
+$pkR4 = $pkRsa("\x01"); $pkRsaWeak = $pkRegister($pkR4, ['cose' => $pkR4['cose']]);
+check('[passkeys, review] an RSA (RS256) passkey is added and signs in; one with a weak exponent (1) is refused', ($pkRsaAdd['ok'] ?? false) === true && ($pkRsaIn['ok'] ?? false) === true && ($pkRsaWeak['ok'] ?? null) === false, json_encode([$pkRsaAdd['text'] ?? 'ok', $pkRsaIn['body'] ?? '', $pkRsaWeak['text'] ?? 'ok']));
 $pkSrc = (string) file_get_contents($indexSrc);
+$pkOtA = strpos($pkSrc, 'function owned_top_names() {'); $pkOt = [1 => $pkOtA === false ? '' : substr($pkSrc, $pkOtA, (int) strpos($pkSrc, "\n}", $pkOtA) - $pkOtA)];
+$pkOrdA = strpos($pkSrc, '$order = [\'thumbs\''); $pkOrd = [1 => $pkOrdA === false ? '' : substr($pkSrc, $pkOrdA, (int) strpos($pkSrc, '];', $pkOrdA) - $pkOrdA)];
+$pkKinds = array_unique(preg_match_all("~=> '([a-z]+)'~", $pkOt[1] ?? '', $pkKm) ? $pkKm[1] : []); $pkOrder = preg_match_all("~'([a-z]+)'~", $pkOrd[1] ?? '', $pkOm) ? $pkOm[1] : [];
+check('[files, review] every kind of file the gallery makes beside index.php is in the Delete list\'s order (the passkeys file was left behind, so an old passkey signed in to a gallery set up again)', count($pkKinds) > 5 && in_array('passkeys', $pkKinds, true) && !array_diff($pkKinds, $pkOrder), json_encode(array_values(array_diff($pkKinds, $pkOrder))));
 check('[passkeys] the sign-in page asks the browser for passkeys only (autocomplete "webauthn", never "username"), and an empty box with Return opens the device\'s prompt', str_contains($pkSrc, "box.setAttribute('autocomplete', 'webauthn')") && !str_contains($pkSrc, "'username webauthn'") && str_contains($pkSrc, "e.key !== 'Enter' || box.value !== ''"));
 
 echo "== renamed photos keep their settings; a private photo that can't be matched holds back what might be it ==\n";
@@ -14652,7 +14689,7 @@ echo "== audit group 14: a folder that can't be read and a damaged secret are na
     check('[install secret] with the key back there is no such row', !str_contains($panel(), 'The install secret file is damaged'));
     $files = $adm(['action' => 'files_list'])['rows'] ?? [];
     $secretRow = array_values(array_filter($files, fn ($r) => ($r['kind'] ?? '') === 'secret'))[0] ?? [];
-    check('[files made] the install secret is described as what it does: thumbnail names, share-link cookies, Only me addresses (and says sign-ins do not use it), and what deleting it does', str_contains((string) ($secretRow['what'] ?? ''), 'Only me') && str_contains((string) ($secretRow['what'] ?? ''), 'Sign-ins do not use it') && str_contains((string) ($secretRow['ifgone'] ?? ''), 'address') && !str_contains((string) ($secretRow['what'] ?? '') . ($secretRow['ifgone'] ?? ''), 'signed out'), json_encode($secretRow));
+    check('[files made] the install secret is described as what it does: thumbnail names, share-link cookies, Only me addresses (and says passwords do not use it, only the one-time challenge of a passkey sign-in), and what deleting it does', str_contains((string) ($secretRow['what'] ?? ''), 'Only me') && str_contains((string) ($secretRow['what'] ?? ''), 'Passwords do not use it') && str_contains((string) ($secretRow['what'] ?? ''), 'passkey sign-in') && str_contains((string) ($secretRow['ifgone'] ?? ''), 'address') && !str_contains((string) ($secretRow['what'] ?? '') . ($secretRow['ifgone'] ?? ''), 'signed out'), json_encode($secretRow));
 }
 
 /* --------------------------------------------------------------------- */
@@ -14819,7 +14856,7 @@ echo "== audit group 15: the sign-in page, addresses, the Delete question ==\n";
     $forms = ['?admin' => http_get("$base/?admin")[1], '?reveal' => http_get("$base/?reveal")[1]];
     foreach ($forms as $label => $html) {
         $visible = strip_tags(preg_replace('#<(script|style)\b.*?</\1>#s', '', $html));
-        check("[sign-in page] $label: the box is called lens (nothing like password or code), is not type=password, has no label, heading, button or aria- name, and every manager is still told to leave it alone", str_contains($html, '<input type="text" class="lens" id="lens" name="lens"') && !str_contains($html, 'type="password"') && !str_contains($html, 'access_code') && !preg_match('/<(label|h[1-6]|button)\b/i', $html) && !preg_match('/aria-(label|labelledby|describedby|invalid)="[^"]*"[^>]*id="lens"|id="lens"[^>]*aria-/', $html) && str_contains($html, 'data-lpignore="true"') && str_contains($html, 'data-1p-ignore="true"') && str_contains($html, 'autocomplete="off"'));
+        check("[sign-in page] $label: the box is called lens (nothing like password or code), is not type=password, has no label, heading, button (but the passkey key, hidden until the script shows it) or aria- name, and every manager is still told to leave it alone", str_contains($html, '<input type="text" class="lens" id="lens" name="lens"') && !str_contains($html, 'type="password"') && !str_contains($html, 'access_code') && !preg_match('/<(label|h[1-6])\b/i', $html) && preg_match_all('/<button\b/i', $html) === 1 && str_contains($html, '<button type="button" class="pk-key" id="pk-key" hidden>') && !preg_match('/aria-(label|labelledby|describedby|invalid)="[^"]*"[^>]*id="lens"|id="lens"[^>]*aria-/', $html) && str_contains($html, 'data-lpignore="true"') && str_contains($html, 'data-1p-ignore="true"') && str_contains($html, 'autocomplete="off"'));
         $frontTitle = preg_match('#<title>(.*?) — Gallery</title>#s', http_get("$base/")[1], $tm) ? html_entity_decode($tm[1], ENT_QUOTES) : '(none)';
         $loginTitle = preg_match('#<title>(.*?)</title>#s', $html, $tl) ? html_entity_decode($tl[1], ENT_QUOTES) : '(none)';
         check("[sign-in page] $label: the picture above the box is the gallery's own icon (the frame with a sun and mountains), 160 px, still the way back; the page title is the gallery's own, as its front page has it", str_contains($html, '<a class="mark" id="goback"') && str_contains($html, '<circle cx="9" cy="10" r="1.6"/>') && !str_contains($html, '<rect x="5" y="11" width="14" height="9.5"') && str_contains($html, 'width:160px') && $loginTitle === $frontTitle && $loginTitle !== 'Access' && $loginTitle !== '(none)', json_encode([$loginTitle, $frontTitle]));
