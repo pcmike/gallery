@@ -3176,6 +3176,7 @@
             b.disabled = false;
             if (!r.ok) { say(r.text, 'err'); return; }
             draw(r.list, r.only); say('Added', 'ok'); newId = r.id;
+            try { localStorage.setItem('galleryPasskeyHere', '1'); } catch (e) {}   // (the sign-in page on this device then tries the passkey by itself)
             nameInput.value = r.name || ''; nameBox.hidden = false; nameInput.focus(); nameInput.select();
           }, function (e) { b.disabled = false; say(e && e.name === 'InvalidStateError' ? 'This device already has a passkey for this gallery.' : (e && e.name === 'NotAllowedError' ? 'Cancelled: nothing was added.' : 'Nothing was added (' + ((e && e.name) || 'error') + ').'), 'err'); });
         }).catch(function (e) { b.disabled = false; fail(e); });

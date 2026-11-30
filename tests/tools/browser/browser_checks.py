@@ -5927,47 +5927,66 @@ try:
     srvPK = subprocess.Popen([os.environ.get("PHP_SERVER", "php"), "-S", f"127.0.0.1:{PPK}", "-t", SITE_PK], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
     pk_auth = None; pk_script = None
-    def pk_signout():
+    def pk_signout(keep_flag=True):
         for c in b.call("Network.getAllCookies").get("cookies", []): b.call("Network.deleteCookies", {"name": c["name"], "domain": c["domain"], "path": c["path"]})
+    def pk_flag(on):   # the device's memory that a passkey worked here (the sign-in page's localStorage)
+        b.goto(BPK + "/?folder=Trips", 1.2); b.js("try { localStorage." + ("setItem('galleryPasskeyHere', '1')" if on else "removeItem('galleryPasskeyHere')") + "; } catch (e) {}")
     def pk_enter():
         b.js("document.getElementById('lens').focus()")
         b.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
         b.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
     def pk_password(pw):
-        b.goto(BPK + "/?admin", 1.5); b.js("document.getElementById('lens').focus()"); b.call("Input.insertText", {"text": pw}); b.js("document.querySelector('form').requestSubmit()"); b.drain(1.8)
+        pk_flag(False); b.goto(BPK + "/?admin", 1.5); b.js("document.getElementById('lens').focus()"); b.call("Input.insertText", {"text": pw}); b.js("document.querySelector('form').requestSubmit()"); b.drain(1.8)
     def pk_owner():
         return b.js("!document.getElementById('lens') && /Admin/.test(document.title)")
+    def pk_new_device():
+        return b.call("WebAuthn.addVirtualAuthenticator", {"options": {"protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True, "isUserVerified": True, "automaticPresenceSimulation": True}})["authenticatorId"]
     try:
         b.call("Network.setExtraHTTPHeaders", {"headers": {}}); b.viewport(1280, 900)
-        # the device says it never offers autofill here: each sign-in below is the one asked for (the autofill path gets its own check)
-        pk_script = b.call("Page.addScriptToEvaluateOnNewDocument", {"source": "if (window.PublicKeyCredential) PublicKeyCredential.isConditionalMediationAvailable = function () { return Promise.resolve(false); };"})["identifier"]
         b.call("WebAuthn.enable", {"enableUI": False})
-        pk_auth = b.call("WebAuthn.addVirtualAuthenticator", {"options": {"protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True, "isUserVerified": True, "automaticPresenceSimulation": True}})["authenticatorId"]
+        pk_auth = pk_new_device()
         pk_signout(); pk_password("pk-admin-pw")
         b.goto(BPK + "/?admin&classic=1#settings", 2.0)
         b.js("document.querySelector('[data-pk=add]').click()"); b.drain(3.0)
-        st_ = b.js("({state: document.querySelector('#pk-row .rowstate').textContent, nameOpen: !document.querySelector('.pk-name').hidden})")
-        ok(st_["state"] == "Added" and st_["nameOpen"] and len(b.call("WebAuthn.getCredentials", {"authenticatorId": pk_auth})["credentials"]) == 1, "[passkeys] Add a passkey on this device: the device makes one, the row says Added and asks for a name", str(st_))
+        st_ = b.js("({state: document.querySelector('#pk-row .rowstate').textContent, nameOpen: !document.querySelector('.pk-name').hidden, here: localStorage.getItem('galleryPasskeyHere')})")
+        ok(st_["state"] == "Added" and st_["nameOpen"] and st_["here"] == "1" and len(b.call("WebAuthn.getCredentials", {"authenticatorId": pk_auth})["credentials"]) == 1, "[passkeys] Add a passkey on this device: the device makes one, the row says Added and asks for a name, and this device remembers a passkey works here", str(st_))
         b.js("document.querySelector('.pk-name input').value = 'Test laptop'; document.querySelector('[data-pk=name-save]').click()"); b.drain(1.5)
         ok(b.js("[...document.querySelectorAll('.pk-item .pk-title')].map(e => e.textContent)") == ["Test laptop"] and b.js("document.querySelector('.pk-name').hidden") and not b.js("document.querySelector('input[data-pk=only]').disabled"), "[passkeys] ...it is listed under its name, and the passkeys-only switch can now be turned on")
-        # signing in: an empty box and Return opens the device's prompt
-        pk_signout(); b.goto(BPK + "/?admin", 1.5)
-        ok(b.js("!!document.getElementById('lens')"), "[passkeys] signed out, the sign-in page is the same bare box")
+        # on this device the sign-in page tries the passkey by itself, and brings you back where you were
+        pk_signout(); b.goto(BPK + "/?reveal&folder=Trips", 3.5)
+        ok(b.js("location.search") == "?folder=Trips" and b.js("!!document.querySelector('header h1 a.title-admin[href*=admin]')"), "[passkeys] on a device that has used a passkey here, the sign-in page signs in with it by itself and brings you back to the folder you were on", b.js("location.href"))
+        # a device that hasn't: nothing happens by itself; the key and Return in the empty box do it, and the box is as before
+        pk_flag(False); pk_signout(); b.goto(BPK + "/?admin", 2.5)
+        nb_ = b.js("({box: !!document.getElementById('lens'), ac: document.getElementById('lens').getAttribute('autocomplete'), key: !document.getElementById('pk-key').hidden})")
+        ok(nb_["box"] and nb_["ac"] == "off" and nb_["key"], "[passkeys] on a device that hasn't used one here, nothing happens by itself: the box is as before (autocomplete off, no suggestions asked for) with the key in it", str(nb_))
         pk_enter(); b.drain(3.0)
         ok(pk_owner(), "[passkeys] an empty box and Return signs in with the passkey (the admin opens)", b.js("location.href"))
-        # the key in the box: shown where passkeys work, and pressing it signs in (a browser with no suggestions, such as a car's, needs it)
-        pk_signout(); b.goto(BPK + "/?admin", 2.0)
+        pk_flag(False); pk_signout(); b.goto(BPK + "/?admin", 2.0)
         ky_ = b.js("(() => { const k = document.getElementById('pk-key'), l = document.getElementById('lens'); if (!k || k.hidden) return null; const r = k.getBoundingClientRect(), q = l.getBoundingClientRect(); return {inside: r.left >= q.left && r.right <= q.left + 60 && r.top >= q.top && r.bottom <= q.bottom, w: Math.round(r.width), bg: getComputedStyle(k).backgroundColor}; })()")
         ok(ky_ and ky_["inside"] and ky_["w"] >= 32 and ky_["bg"] in ("rgba(0, 0, 0, 0)", "transparent"), "[passkeys] a small key, a line drawing with no background, sits inside the left of the box", str(ky_))
         b.js("document.getElementById('pk-key').click()"); b.drain(3.0)
-        ok(pk_owner(), "[passkeys] pressing the key signs in with the passkey", b.js("location.href"))
+        ok(pk_owner() and b.js("localStorage.getItem('galleryPasskeyHere')") == "1", "[passkeys] pressing the key signs in with the passkey, and from then on this device tries it by itself", b.js("location.href"))
+        # it fails (this device's passkey is gone): the box is ready for the password, and the device stops trying by itself
+        b.call("WebAuthn.removeVirtualAuthenticator", {"authenticatorId": pk_auth}); pk_auth = b.call("WebAuthn.addVirtualAuthenticator", {"options": {"protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True, "isUserVerified": True, "automaticPresenceSimulation": True}})["authenticatorId"]
+        pk_flag(True); pk_signout(); b.goto(BPK + "/?admin", 1.0); b.drain(4.0)
+        fl_ = b.js("({box: !!document.getElementById('lens'), focus: document.activeElement === document.getElementById('lens'), here: localStorage.getItem('galleryPasskeyHere')})")
+        ok(fl_["box"] and fl_["focus"] and fl_["here"] is None, "[passkeys] when the try by itself fails (no passkey on this device any more), the box is focused for the password and the device stops trying by itself", str(fl_))
+        # a browser that can only take a USB key (a car's): no key, nothing by itself
+        car_ = b.call("Page.addScriptToEvaluateOnNewDocument", {"source": "if (window.PublicKeyCredential) { PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = function () { return Promise.resolve(false); }; PublicKeyCredential.getClientCapabilities = function () { return Promise.resolve({ hybridTransport: false }); }; }"})["identifier"]
+        pk_flag(True); pk_signout(); b.goto(BPK + "/?admin", 2.5)
+        cr_ = b.js("({box: !!document.getElementById('lens'), key: !document.getElementById('pk-key').hidden})")
+        b.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": car_})
+        ok(cr_["box"] and not cr_["key"], "[passkeys] a browser that can only use a USB security key (a car's) gets no key and no prompt: just the password box", str(cr_))
+        pk_flag(False)
         pk_signout(); b.goto(BPK.replace("localhost", "127.0.0.1") + "/?admin", 2.0)
         ok(b.js("document.getElementById('pk-key').hidden") and b.js("!document.querySelector('form').classList.contains('has-key')"), "[passkeys] where passkeys can't be used (a bare IP address) there is no key, and the box is as before")
-        # autofill: a browser that offers passkeys in the box's suggestions (the virtual device answers by itself; a person taps the suggestion)
-        b.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": pk_script}); pk_script = None
-        pk_signout(); b.goto(BPK + "/?reveal&folder=Trips", 3.0)
-        ok(b.js("location.search") == "?folder=Trips" and b.js("!!document.querySelector('header h1 a.title-admin[href*=admin]')"), "[passkeys] the box's own suggestions (autofill) sign in too, and bring you back to the folder you were on, as the owner", b.js("location.href"))
-        pk_script = b.call("Page.addScriptToEvaluateOnNewDocument", {"source": "if (window.PublicKeyCredential) PublicKeyCredential.isConditionalMediationAvailable = function () { return Promise.resolve(false); };"})["identifier"]
+        # the device for the rest: a new passkey made on it
+        b.call("WebAuthn.removeVirtualAuthenticator", {"authenticatorId": pk_auth}); pk_auth = pk_new_device()
+        pk_signout(); pk_password("pk-admin-pw"); b.goto(BPK + "/?admin&classic=1&r=1#settings", 2.0)
+        b.js("document.querySelector('[data-pk=add]').click()"); b.drain(3.0)
+        b.js("document.querySelector('.pk-name input').value = 'Phone'; document.querySelector('[data-pk=name-save]').click()"); b.drain(1.5)
+        b.js("[...document.querySelectorAll('.pk-item')].find(i => i.querySelector('.pk-title').textContent === 'Test laptop').querySelector('[data-pk=remove]').click()"); b.drain(0.3); b.js("document.querySelector('[data-pk=remove-yes]').click()"); b.drain(1.5)   # (the old one, whose device is gone)
+        ok(b.js("[...document.querySelectorAll('.pk-item .pk-title')].map(e => e.textContent)") == ["Phone"], "[passkeys] the passkey of a device that is gone is removed (asked first); the new one stays", b.js("document.querySelector('[data-pk-list]').innerText"))
         # Sign in with passkeys only: asked first, then the password is refused at the box
         pk_signout(); pk_password("pk-admin-pw"); b.goto(BPK + "/?admin&classic=1&r=2#settings", 2.0)
         b.js("document.querySelector('input[data-pk=only]').click()"); b.drain(0.4)
