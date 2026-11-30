@@ -156,6 +156,7 @@ function render_admin_password_rows($fromFile) {
           <div>
             <div class="name">Admin password <?php if (isset($fromFile['ADMIN_PASSWORD'])): ?><span class="src">your setting</span><?php endif; ?></div>
             <div class="help">Set. Leave blank to keep it; to change it, type the current one first, then a new one of 8+ characters with a letter and a number. It can't be removed here.</div>
+            <div class="warn-note pk-pw-note"<?= passkeys_only_active() ? '' : ' hidden' ?>>Refused at the sign-in box while Sign in with passkeys only is on (below). You can still change it here.</div>
           </div>
           <div class="ctl col">
             <input type="password" name="pw_admin_current" autocomplete="current-password" placeholder="Current admin password" aria-label="Current admin password">
@@ -164,6 +165,7 @@ function render_admin_password_rows($fromFile) {
             <span class="pwline"><button type="button" class="pw-btn secondary" data-pw="admin">Change admin password</button><span class="rowstate" role="status" aria-live="polite"></span></span>
           </div>
         </div>
+<?php render_admin_passkey_row(); ?>
         <div class="site-row">
           <div>
             <div class="name">Private-view password <?php if (isset($fromFile['PRIVATE_VIEW_PASSWORD'])): ?><span class="src">your setting</span><?php endif; ?></div>
@@ -180,6 +182,56 @@ function render_admin_password_rows($fromFile) {
         </div>
 
 <?php
+}
+
+/** Settings > Signing in and passwords: the Passkeys row (under the admin password): what they are, the list (name, where kept, added, last used),
+ *  Add, Rename, Remove (asked first, in place) and the Sign in with passkeys only switch (asked first when turned on). The page's script does each one. */
+function render_admin_passkey_row() {
+    $e = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
+    $why = passkeys_unusable_reason(); $list = passkeys_for_page(); $only = PASSKEYS_ONLY === true;
+?>
+        <div class="site-row pk-row" id="pk-row" data-csrf="<?= $e(admin_csrf_token()) ?>" data-only="<?= $only ? '1' : '' ?>" data-unusable="<?= $why !== '' ? '1' : '' ?>">
+          <div>
+            <div class="name">Passkeys</div>
+            <div class="help">Sign in to the admin with your fingerprint, face or the device's PIN instead of typing the password. On the sign-in page your browser offers it in the box (nothing there tells a visitor it exists). Your admin password keeps working too, unless you turn on <b>Sign in with passkeys only</b> below.</div>
+            <?php if ($why !== ''): ?><div class="warn-note pk-why"><?= $e($why) ?> Your password works as before.</div><?php endif; ?>
+            <div class="pk-list" data-pk-list><?php render_admin_passkey_items($list, $only); ?></div>
+            <div class="pk-name" hidden><b>Name this passkey</b><span class="pk-name-line"><input type="text" maxlength="60" aria-label="Name of the new passkey"><button type="button" data-pk="name-save">Save</button></span><small class="help">So you can tell them apart later.</small></div>
+            <div class="pk-only<?= $only ? ' on' : '' ?>">
+              <div class="pk-only-head"><label class="switch"><input type="checkbox" data-pk="only"<?= $only ? ' checked' : '' ?><?= (!$list && !$only) || $why !== '' ? ' disabled' : '' ?> aria-label="Sign in with passkeys only"><span class="slider"></span></label><b>Sign in with passkeys only</b></div>
+              <div class="help pk-only-text"><?= $e(passkey_only_text($only, count($list), $why)) ?></div>
+              <div class="pk-only-ask" hidden><div class="warn-note"></div><span class="pk-btns"><button type="button" data-pk="only-yes">Turn on</button><button type="button" class="secondary" data-pk="only-no">Cancel</button></span></div>
+            </div>
+          </div>
+          <div class="ctl col">
+            <span class="pwline"><button type="button" class="secondary" data-pk="add"<?= $why !== '' ? ' disabled' : '' ?>>Add a passkey on this device</button><span class="rowstate" role="status" aria-live="polite"></span></span>
+          </div>
+        </div>
+<?php
+}
+
+/** What the switch's line says, for its state. */
+function passkey_only_text($on, $count, $why = '') {
+    if ($on) return 'On: the admin password is refused at the sign-in box.' . ($count <= 1 ? ' Your only passkey can\'t be removed while this is on; adding a second one, on another device, is recommended.' : '') . ' Lost every passkey? Set PASSKEYS_ONLY to false in .gallery-config.php on the server.';
+    if ($why !== '') return 'Not available here: ' . $why;
+    if ($count < 1) return 'Add a passkey first: this can only be turned on while you have one.';
+    return 'The admin password is then refused at the sign-in box, so a stolen or guessed password gets nobody in. It stays stored: turn this off and it works again. Lost every passkey? Set PASSKEYS_ONLY to false in .gallery-config.php on the server.';
+}
+
+/** The list of passkeys, one card each (also built by the page's script from the same fields after a change). */
+function render_admin_passkey_items($list, $only) {
+    $e = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
+    if (!$list) { echo '<div class="help pk-none">None yet.</div>'; return; }
+    foreach ($list as $k) {
+        $last = count($list) === 1 && $only;
+?>
+              <div class="pk-item" data-id="<?= $e($k['id']) ?>">
+                <div class="pk-main"><b class="pk-title"><?= $e($k['name']) ?></b><small class="help"><?= $e($k['sub']) ?></small></div>
+                <span class="pk-btns"><button type="button" class="secondary" data-pk="rename">Rename</button><button type="button" class="secondary" data-pk="remove"<?= $last ? ' disabled title="Your only passkey: turn off Sign in with passkeys only first"' : '' ?>>Remove…</button></span>
+              </div>
+<?php
+    }
+    if (count($list) === 1 && $only) echo '<div class="help pk-lastnote">This is your only passkey, so it can\'t be removed while Sign in with passkeys only is on. Adding a second one, on another device, is recommended.</div>';
 }
 
 /** The option that says which country each address is in (the country file), as one row of the Signing in group: what it is, what it needs, and its buttons. */

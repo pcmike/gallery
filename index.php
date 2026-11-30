@@ -584,6 +584,10 @@ define('INFO_COMMENTS', gallery_setting('INFO_COMMENTS', false));
 // logged, whose page needs one press of a button before it counts as used, so a link-preview bot can't use one up.)
 define('PRIVATE_VIEW_PASSWORD', gallery_setting('PRIVATE_VIEW_PASSWORD', ''));
 
+// Sign in with passkeys only: the admin password is refused at the sign-in box while at least one passkey is kept (Settings > Signing in and
+// passwords). It stays stored, and turning this off lets it in again. Lost every passkey? Set this to false here, on the server.
+define('PASSKEYS_ONLY', gallery_setting('PASSKEYS_ONLY', false) === true);
+
 // Share links: temporary addresses (https://example.com/gallery/k7QpR2mXv9LwTb4e) that sign a person in as a private viewer,
 // limited by number of opens and by time, and optionally to chosen folders or photos. Off by default. Made and managed in
 // the admin's Shares tab. A link is a secret in an address, so the page it opens asks for one press of a button
@@ -1252,7 +1256,7 @@ function request_route($reset = false) {
 /** The words a bare query (?word, nothing else) means for the gallery itself. Any other single word is an address someone typed: a share link's or a
  *  Only me photo's (see bare_query_as_address). */
 function reserved_query_words() {
-    $words = ['cover', 'index.php', 'map', 'archive', 'all', 'csv', 'file', 'folder', 'hidden', 'name', 'photo', 'size', 'sort', 'tab', 'what', 'warm', 'shell', 'item', 'exact', 'prefix', 'inframe', 'csrf', 'k',
+    $words = ['cover', 'pk', 'index.php', 'map', 'archive', 'all', 'csv', 'file', 'folder', 'hidden', 'name', 'photo', 'size', 'sort', 'tab', 'what', 'warm', 'shell', 'item', 'exact', 'prefix', 'inframe', 'csrf', 'k',
         'view', 'accelcheck', 'browserhist', 'filesdownload', 'backupdownload', 'linkcover', 'linkphotos', 'linkpreview', 'q', 'visits', 'visitsexport', 'tz', 'linkspanel', 'browserspanel', 'changed', 'changes_list', 'changes_entry', 'changes_find', 'since', 'after', 'pbcounts', 'privcounts', 'scope_type',
         'shellcounts', 'shellmeta', 'shelltree'];
     foreach (request_routes() as $r) foreach ($r['params'] as $p) $words[] = $p;
@@ -5874,6 +5878,422 @@ function update_admin_action($action) {
     admin_json_exit(['ok' => false, 'text' => 'Unknown action.']);
 }
 /* -----------------------------------------------------------------------
+ * Passkeys: the owner signs in to the admin with a fingerprint, a face or a device's PIN (WebAuthn), as well as with the admin password,
+ * or instead of it (PASSKEYS_ONLY). Checked here by hand, with no library: the browser's answer is read (CBOR), its site, challenge and
+ * origin are compared, the person must have been verified on the device (not only present), and the signature is checked with the public
+ * key kept when the passkey was added (openssl). Only ES256 and RS256 keys are asked for and accepted. A passkey sign-in ends in the very
+ * same step as a password sign-in (owner_signin_complete), so the session, the list of signed-in browsers (and each one's history), and the lockouts are the same.
+ * The passkeys are kept in .gallery-passkeys.php beside index.php (a data file: unreadable from the web): their public keys, names and use.
+ * ----------------------------------------------------------------------- */
+
+function passkeys_path() {
+    return __DIR__ . '/.gallery-passkeys.php';
+}
+
+/** Whether this server can check passkeys at all (openssl, and the hash functions it needs). */
+function passkeys_supported() {
+    return function_exists('openssl_verify') && function_exists('openssl_pkey_get_public') && in_array('sha256', hash_algos(), true);
+}
+
+/** Why passkeys can't be used on this request ('' when they can): browsers allow them only on HTTPS (or on localhost). */
+function passkeys_unusable_reason() {
+    if (!passkeys_supported()) return 'This server\'s PHP has no openssl extension, which checking a passkey needs.';
+    if (!is_https_request() && !passkey_host_is_localhost()) return 'Passkeys need the gallery on HTTPS: browsers refuse them on a plain http:// address.';
+    if (passkey_rp_id() === '') return 'This address is a bare IP address; browsers allow passkeys only on a name (example.com).';
+    return '';
+}
+
+function passkey_host_is_localhost() {
+    $h = strtolower((string) parse_url('//' . (string) ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST));
+    return $h === 'localhost' || substr($h, -10) === '.localhost';
+}
+
+/** The site name a passkey belongs to: the host this page was asked for, without its port. '' for an IP address (browsers refuse those). */
+function passkey_rp_id() {
+    $h = strtolower((string) parse_url('//' . (string) ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST));
+    if ($h === '' || filter_var(trim($h, '[]'), FILTER_VALIDATE_IP) !== false || preg_match('/^[a-z0-9.-]+$/', $h) !== 1) return '';
+    return $h;
+}
+
+/** The origin a browser reports for this page: scheme, host and (when not the default) port, exactly as the browser forms it. */
+function passkey_expected_origin() {
+    $https = is_https_request();
+    $host = strtolower((string) parse_url('//' . (string) ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST));
+    $port = parse_url('//' . (string) ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_PORT);
+    $o = ($https ? 'https' : 'http') . '://' . $host;
+    if ($port !== null && $port !== false && !(($https && (int) $port === 443) || (!$https && (int) $port === 80))) $o .= ':' . (int) $port;
+    return $o;
+}
+
+/** The stored record: ['uid' => the owner's random handle (base64url), 'keys' => [credential id (base64url) => [...]]]. */
+function passkeys_read() {
+    $d = json_file_read(passkeys_path(), []);
+    if (!is_array($d)) $d = [];
+    $keys = [];
+    foreach (is_array($d['keys'] ?? null) ? $d['keys'] : [] as $id => $k) {
+        if (is_string($id) && preg_match('/^[A-Za-z0-9_-]{16,1400}$/', $id) && is_array($k) && is_string($k['pk'] ?? null) && in_array($k['alg'] ?? null, [-7, -257], true)) $keys[$id] = $k;
+    }
+    return ['uid' => is_string($d['uid'] ?? null) && preg_match('/^[A-Za-z0-9_-]{22,64}$/', $d['uid']) ? $d['uid'] : '', 'keys' => $keys];
+}
+
+function passkeys_count() {
+    static $n = null;
+    if ($n === null) $n = is_file(passkeys_path()) ? count(passkeys_read()['keys']) : 0;
+    return $n;
+}
+
+/** Whether the admin password is refused at the sign-in box now: PASSKEYS_ONLY is on, there is at least one passkey, and this server can
+ *  check passkeys. (Without a passkey, or where none can be checked, the password works: the switch never locks the owner out by itself.) */
+function passkeys_only_active() {
+    return PASSKEYS_ONLY === true && ADMIN_PASSWORD !== '' && passkeys_supported() && passkeys_count() > 0;
+}
+
+function b64url_enc($bin) { return rtrim(strtr(base64_encode($bin), '+/', '-_'), '='); }
+function b64url_dec($s) {
+    if (!is_string($s) || preg_match('/^[A-Za-z0-9_-]*$/', $s) !== 1) return null;
+    $r = base64_decode(strtr($s, '-_', '+/') . str_repeat('=', (4 - strlen($s) % 4) % 4), true);
+    return $r === false ? null : $r;
+}
+
+/** A small CBOR reader (RFC 8949): unsigned and negative integers, byte and text strings, arrays, maps, true, false, null. Nothing else
+ *  (no floats, tags or indefinite lengths) appears in what WebAuthn sends, so anything else is refused. $pos moves past what was read.
+ *  Throws on anything malformed. Depth is limited. */
+function cbor_read($s, &$pos, $depth = 0) {
+    if ($depth > 8) throw new RuntimeException('too deep');
+    $len = strlen($s);
+    if ($pos >= $len) throw new RuntimeException('short');
+    $ib = ord($s[$pos++]); $mt = $ib >> 5; $ai = $ib & 31;
+    if ($mt === 7) {
+        if ($ai === 20) return false; if ($ai === 21) return true; if ($ai === 22) return null;
+        throw new RuntimeException('simple');
+    }
+    if ($ai < 24) $val = $ai;
+    elseif ($ai <= 27) {
+        $n = 1 << ($ai - 24);
+        if ($pos + $n > $len) throw new RuntimeException('short');
+        $val = 0;
+        for ($i = 0; $i < $n; $i++) { $val = $val * 256 + ord($s[$pos + $i]); }
+        $pos += $n;
+        if (!is_int($val) || $val < 0) throw new RuntimeException('big');
+    } else throw new RuntimeException('indefinite');
+    switch ($mt) {
+        case 0: return $val;
+        case 1: return -1 - $val;
+        case 2: case 3:
+            if ($val > $len - $pos) throw new RuntimeException('short');
+            $str = substr($s, $pos, $val); $pos += $val;
+            return $mt === 2 ? ['__bytes' => $str] : $str;
+        case 4:
+            if ($val > 1000) throw new RuntimeException('long');
+            $a = []; for ($i = 0; $i < $val; $i++) $a[] = cbor_read($s, $pos, $depth + 1);
+            return $a;
+        case 5:
+            if ($val > 1000) throw new RuntimeException('long');
+            $m = [];
+            for ($i = 0; $i < $val; $i++) {
+                $k = cbor_read($s, $pos, $depth + 1);
+                if (!is_int($k) && !is_string($k)) throw new RuntimeException('key');
+                if (array_key_exists($k, $m)) throw new RuntimeException('dup');
+                $m[$k] = cbor_read($s, $pos, $depth + 1);
+            }
+            return $m;
+    }
+    throw new RuntimeException('type');
+}
+
+function cbor_bytes($v) { return is_array($v) && count($v) === 1 && isset($v['__bytes']) && is_string($v['__bytes']) ? $v['__bytes'] : null; }
+
+function der_len($n) {
+    if ($n < 128) return chr($n);
+    $b = ''; while ($n > 0) { $b = chr($n & 255) . $b; $n >>= 8; }
+    return chr(0x80 | strlen($b)) . $b;
+}
+function der_int($bin) {
+    $bin = ltrim($bin, "\0"); if ($bin === '') $bin = "\0";
+    if (ord($bin[0]) & 0x80) $bin = "\0" . $bin;
+    return "\x02" . der_len(strlen($bin)) . $bin;
+}
+
+/** A COSE public key (as a CBOR map) as PEM, with its algorithm: [pem, alg], or null when it isn't a key this gallery accepts
+ *  (ES256 on P-256, or RS256 with a modulus of at least 2048 bits). */
+function cose_key_to_pem($m) {
+    if (!is_array($m)) return null;
+    $kty = $m[1] ?? null; $alg = $m[3] ?? null;
+    if ($kty === 2 && $alg === -7 && ($m[-1] ?? null) === 1) {
+        $x = cbor_bytes($m[-2] ?? null); $y = cbor_bytes($m[-3] ?? null);
+        if ($x === null || $y === null || strlen($x) !== 32 || strlen($y) !== 32) return null;
+        $der = hex2bin('3059301306072a8648ce3d020106082a8648ce3d030107034200') . "\x04" . $x . $y;
+    } elseif ($kty === 3 && $alg === -257) {
+        $n = cbor_bytes($m[-1] ?? null); $e = cbor_bytes($m[-2] ?? null);
+        if ($n === null || $e === null || strlen(ltrim($n, "\0")) < 256 || strlen($e) < 1 || strlen($e) > 8) return null;
+        $rsa = der_int($n) . der_int($e); $rsa = "\x30" . der_len(strlen($rsa)) . $rsa;
+        $bits = "\x03" . der_len(strlen($rsa) + 1) . "\0" . $rsa;
+        $algId = hex2bin('300d06092a864886f70d0101010500');
+        $der = "\x30" . der_len(strlen($algId) + strlen($bits)) . $algId . $bits;
+    } else return null;
+    $pem = "-----BEGIN PUBLIC KEY-----\n" . chunk_split(base64_encode($der), 64, "\n") . "-----END PUBLIC KEY-----\n";
+    $k = @openssl_pkey_get_public($pem);
+    if ($k === false) return null;
+    $det = openssl_pkey_get_details($k);
+    if ($alg === -7 && (($det['type'] ?? -1) !== OPENSSL_KEYTYPE_EC || ($det['ec']['curve_name'] ?? '') !== 'prime256v1')) return null;
+    if ($alg === -257 && (($det['type'] ?? -1) !== OPENSSL_KEYTYPE_RSA || ($det['bits'] ?? 0) < 2048)) return null;
+    return [$pem, $alg];
+}
+
+/** The browser's clientDataJSON, checked: it must be of $type, carry exactly $challenge and come from this page's origin. Returns '' or why not. */
+function passkey_check_client_data($json, $type, $challenge) {
+    $c = json_decode((string) $json, true);
+    if (!is_array($c)) return 'unreadable client data';
+    if (($c['type'] ?? null) !== $type) return 'wrong type';
+    $got = b64url_dec($c['challenge'] ?? null);
+    if ($got === null || !is_string($challenge) || $challenge === '' || !hash_equals($challenge, $got)) return 'wrong challenge';
+    if (!is_string($c['origin'] ?? null) || !hash_equals(passkey_expected_origin(), $c['origin'])) return 'wrong origin';
+    if (($c['crossOrigin'] ?? false) === true) return 'cross-origin';
+    return '';
+}
+
+/** authenticatorData, read: ['rp' => rpIdHash, 'flags' => int, 'count' => int, 'rest' => what follows], or null when too short. */
+function passkey_auth_data($ad) {
+    if (!is_string($ad) || strlen($ad) < 37) return null;
+    return ['rp' => substr($ad, 0, 32), 'flags' => ord($ad[32]), 'count' => unpack('N', substr($ad, 33, 4))[1], 'rest' => substr($ad, 37)];
+}
+
+/** The common checks on authenticatorData: this site, the person present (UP) and verified on the device (UV). Returns '' or why not. */
+function passkey_check_auth_data($a) {
+    if ($a === null) return 'short authenticator data';
+    $rp = passkey_rp_id();
+    if ($rp === '' || !hash_equals(hash('sha256', $rp, true), $a['rp'])) return 'another site';
+    if (!($a['flags'] & 0x01)) return 'not present';
+    if (!($a['flags'] & 0x04)) return 'not verified';
+    return '';
+}
+
+/** A fresh one-time challenge, kept in the session under $slot with the time; it is used once (taken out on the first answer) and only for five minutes. */
+function passkey_new_challenge($slot) {
+    $c = random_bytes(32);
+    $_SESSION['pk_' . $slot] = [b64url_enc($c), time()];
+    return $c;
+}
+function passkey_take_challenge($slot) {
+    $v = $_SESSION['pk_' . $slot] ?? null;
+    unset($_SESSION['pk_' . $slot]);
+    if (!is_array($v) || !is_string($v[0] ?? null) || !is_int($v[1] ?? null) || time() - $v[1] > 300 || time() < $v[1]) return '';
+    return (string) b64url_dec($v[0]);
+}
+
+/** Where a passkey is kept, from its maker's id (AAGUID), for the list: only well-known ones; '' when it doesn't say or isn't known. */
+function passkey_provider_name($aaguidHex) {
+    return [
+        'fbfc3007154e4ecc8c0b6e020557d7bd' => 'iCloud Keychain', 'dd4ec289e01d41c9bb8970fa845d4bf2' => 'iCloud Keychain',
+        'ea9b8d664d011d213ce4b6b48cb575d4' => 'Google Password Manager', 'adce000235bcc60a648b0b25f1f05503' => 'Chrome on Mac',
+        'bada5566a7aa401fbd9645619a55120d' => '1Password', 'd548826e79b4db40a3d811116f7e8349' => 'Bitwarden',
+        '531126d6e717415c93203d9aa6981239' => 'Dashlane', '53414d53554e47000000000000000000' => 'Samsung Pass',
+        '08987058cadc4b81b6e130de50dcbe96' => 'Windows Hello', '9ddd1817af5a4672a2b93e3dd95000a9' => 'Windows Hello', '6028b017b1d44c02b4b3afcdafc96bb2' => 'Windows Hello',
+    ][strtolower((string) $aaguidHex)] ?? '';
+}
+
+/** What the browser needs to make a passkey (navigator.credentials.create), for the signed-in owner. Makes the owner's handle on first use. */
+function passkey_registration_options() {
+    $uid = passkeys_read()['uid'];
+    if ($uid === '') {
+        $new = b64url_enc(random_bytes(32));
+        json_file_update(passkeys_path(), [], function (&$d) use ($new, &$uid) {
+            if (!is_array($d)) $d = [];
+            if (!is_string($d['uid'] ?? null) || $d['uid'] === '') $d['uid'] = $new;
+            $uid = $d['uid'];
+            if (!is_array($d['keys'] ?? null)) $d['keys'] = [];
+        });
+        if (!empty($GLOBALS['__data_write_failed'])) return null;
+    }
+    $title = function_exists('gallery_title_early') ? gallery_title_early(__DIR__) : '';
+    return [
+        'challenge' => b64url_enc(passkey_new_challenge('reg')),
+        'rp' => ['id' => passkey_rp_id(), 'name' => $title !== '' ? text_clip($title, 60) : 'Gallery'],
+        'user' => ['id' => $uid, 'name' => 'owner@' . passkey_rp_id(), 'displayName' => 'Gallery owner (' . passkey_rp_id() . ')'],
+        'pubKeyCredParams' => [['type' => 'public-key', 'alg' => -7], ['type' => 'public-key', 'alg' => -257]],
+        'authenticatorSelection' => ['residentKey' => 'required', 'requireResidentKey' => true, 'userVerification' => 'required'],
+        'attestation' => 'none',
+        'timeout' => 120000,
+        'excludeCredentials' => array_map(fn ($id) => ['type' => 'public-key', 'id' => $id], array_keys(passkeys_read()['keys'])),
+    ];
+}
+
+/** Checks a new passkey from the browser (its clientDataJSON and attestationObject, base64url) and keeps it. Returns ['ok' => true, 'id' => ...]
+ *  or ['ok' => false, 'text' => why]. The attestation statement is not looked at (none was asked for): the key is the one in the
+ *  authenticator data, which the browser made for this site and this challenge. */
+function passkey_register($clientDataB64, $attObjB64) {
+    $challenge = passkey_take_challenge('reg');
+    if ($challenge === '') return ['ok' => false, 'text' => 'That took too long or was already used: press Add again.'];
+    $cd = b64url_dec($clientDataB64); $ao = b64url_dec($attObjB64);
+    if ($cd === null || $ao === null || strlen($cd) > 4096 || strlen($ao) > 16384) return ['ok' => false, 'text' => 'The browser\'s answer couldn\'t be read.'];
+    if (($why = passkey_check_client_data($cd, 'webauthn.create', $challenge)) !== '') return ['ok' => false, 'text' => 'The browser\'s answer doesn\'t match this page (' . $why . ').'];
+    try { $p = 0; $att = cbor_read($ao, $p); } catch (Throwable $e) { return ['ok' => false, 'text' => 'The browser\'s answer couldn\'t be read.']; }
+    $ad = is_array($att) ? cbor_bytes($att['authData'] ?? null) : null;
+    $a = passkey_auth_data($ad);
+    if (($why = passkey_check_auth_data($a)) !== '') return ['ok' => false, 'text' => $why === 'not verified' ? 'The device didn\'t check that it was you (a fingerprint, a face or its PIN): passkeys here need that.' : 'The browser\'s answer doesn\'t match this page (' . $why . ').'];
+    if (!($a['flags'] & 0x40) || strlen($a['rest']) < 18) return ['ok' => false, 'text' => 'The browser\'s answer holds no new passkey.'];
+    $aaguid = bin2hex(substr($a['rest'], 0, 16));
+    $idLen = unpack('n', substr($a['rest'], 16, 2))[1];
+    if ($idLen < 16 || $idLen > 1023 || strlen($a['rest']) < 18 + $idLen + 1) return ['ok' => false, 'text' => 'The browser\'s answer couldn\'t be read.'];
+    $credId = substr($a['rest'], 18, $idLen);
+    $kp = 0; $keyBytes = substr($a['rest'], 18 + $idLen);
+    try { $cose = cbor_read($keyBytes, $kp); } catch (Throwable $e) { return ['ok' => false, 'text' => 'The browser\'s answer couldn\'t be read.']; }
+    $pk = cose_key_to_pem($cose);
+    if ($pk === null) return ['ok' => false, 'text' => 'That device offered a kind of key this gallery doesn\'t accept.'];
+    $id = b64url_enc($credId); $now = time(); $ip = client_ip();
+    $provider = passkey_provider_name($aaguid);
+    $exists = false;
+    json_file_update(passkeys_path(), [], function (&$d) use ($id, $pk, $a, $aaguid, $now, $ip, $provider, &$exists) {
+        if (!is_array($d)) $d = [];
+        if (!is_array($d['keys'] ?? null)) $d['keys'] = [];
+        if (isset($d['keys'][$id])) { $exists = true; return; }
+        if (count($d['keys']) >= 20) { $exists = true; return; }
+        $d['keys'][$id] = ['pk' => $pk[0], 'alg' => $pk[1], 'count' => $a['count'], 'aaguid' => $aaguid, 'name' => $provider !== '' ? $provider : 'Passkey', 'made' => $now, 'madeIp' => $ip, 'used' => 0];
+    });
+    if (!empty($GLOBALS['__data_write_failed'])) return ['ok' => false, 'text' => data_write_failure_text('the gallery\'s folder')];
+    if ($exists) return ['ok' => false, 'text' => count(passkeys_read()['keys']) >= 20 ? 'Twenty passkeys is the most the gallery keeps: remove one first.' : 'That passkey is already in the list.'];
+    return ['ok' => true, 'id' => $id, 'name' => $provider !== '' ? $provider : 'Passkey', 'provider' => $provider];
+}
+
+/** Checks a sign-in answer from the browser against the kept passkeys. Returns the passkey's id, or '' when it doesn't check out. Never says why to
+ *  the visitor (the page answers as for a wrong password); the reason is left in $why for the tests. */
+function passkey_verify_assertion($idB64, $clientDataB64, $authDataB64, $sigB64, &$why = null) {
+    $challenge = passkey_take_challenge('auth');
+    if ($challenge === '') { $why = 'no challenge'; return ''; }
+    $cd = b64url_dec($clientDataB64); $ad = b64url_dec($authDataB64); $sig = b64url_dec($sigB64);
+    if (!is_string($idB64) || $cd === null || $ad === null || $sig === null || strlen($cd) > 4096 || strlen($ad) > 4096 || strlen($sig) > 1024) { $why = 'unreadable'; return ''; }
+    $keys = passkeys_read()['keys'];
+    if (!isset($keys[$idB64])) { $why = 'unknown passkey'; return ''; }
+    $k = $keys[$idB64];
+    if (($why = passkey_check_client_data($cd, 'webauthn.get', $challenge)) !== '') return '';
+    $a = passkey_auth_data($ad);
+    if (($why = passkey_check_auth_data($a)) !== '') return '';
+    $pub = @openssl_pkey_get_public($k['pk']);
+    if ($pub === false || openssl_verify($ad . hash('sha256', $cd, true), $sig, $pub, OPENSSL_ALGO_SHA256) !== 1) { $why = 'bad signature'; return ''; }
+    // A counter that went backwards means a copy of the key is in use somewhere: refused. (Passkeys that sync between devices always say 0.)
+    $was = (int) ($k['count'] ?? 0);
+    if ($a['count'] !== 0 || $was !== 0) {
+        if ($a['count'] <= $was) { $why = 'counter'; return ''; }
+    }
+    $now = time(); $ip = client_ip(); $cc = function_exists('geo_country') ? geo_country($ip) : '';
+    json_file_update(passkeys_path(), [], function (&$d) use ($idB64, $a, $now, $ip, $cc) {
+        if (!isset($d['keys'][$idB64]) || !is_array($d['keys'][$idB64])) return;
+        $d['keys'][$idB64]['count'] = max((int) ($d['keys'][$idB64]['count'] ?? 0), $a['count']);
+        $d['keys'][$idB64]['used'] = $now; $d['keys'][$idB64]['usedIp'] = $ip; $d['keys'][$idB64]['usedCc'] = $cc;
+    });
+    $why = '';
+    return $idB64;
+}
+
+/** The ?reveal&pk=… requests of the sign-in page: 'challenge' (GET: a fresh challenge, the same answer whether or not any passkey exists, so the
+ *  page says nothing about it) and 'signin' (POST: the browser's answer; signed in as the owner, or the same refusal as a wrong password). JSON. */
+function passkey_signin_route($dir) {
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store');
+    $step = (string) ($_GET['pk'] ?? '');
+    if (ADMIN_PASSWORD === '' || passkeys_unusable_reason() !== '') { echo json_encode(['ok' => false]); return; }
+    $ip = client_ip();
+    if ($step === 'challenge' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET') {
+        admin_start_session();
+        echo json_encode(['ok' => true, 'challenge' => b64url_enc(passkey_new_challenge('auth')), 'rpId' => passkey_rp_id()]);
+        return;
+    }
+    if ($step !== 'signin' || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(400); echo json_encode(['ok' => false]); return; }
+    // Only the gallery's own page may send a sign-in (a form or script on another site is refused before anything is looked at).
+    $site = $_SERVER['HTTP_SEC_FETCH_SITE'] ?? null;
+    if ($site !== null && $site !== 'same-origin') { http_response_code(403); echo json_encode(['ok' => false]); return; }
+    if (!login_throttle_allows($dir, 'admin', $ip)) { http_response_code(429); echo json_encode(['ok' => false, 'wait' => login_throttle_wait($dir, 'admin', $ip)]); return; }
+    admin_start_session();
+    $in = json_decode((string) file_get_contents('php://input', false, null, 0, 65536), true);
+    $id = is_array($in) ? passkey_verify_assertion($in['id'] ?? null, $in['clientDataJSON'] ?? null, $in['authenticatorData'] ?? null, $in['signature'] ?? null) : '';
+    if ($id === '') {
+        login_throttle_record_failure($dir, 'admin', $ip);
+        echo json_encode(['ok' => false]);
+        return;
+    }
+    owner_signin_complete($dir);
+    echo json_encode(['ok' => true, 'to' => './' . login_return_query()]);
+}
+
+/** The passkeys of Settings > Signing in, for the page: newest first. */
+function passkeys_for_page() {
+    $out = [];
+    foreach (passkeys_read()['keys'] as $id => $k) {
+        $prov = passkey_provider_name((string) ($k['aaguid'] ?? '')); $made = (int) ($k['made'] ?? 0); $used = (int) ($k['used'] ?? 0); $cc = (string) ($k['usedCc'] ?? '');
+        $sub = ($prov !== '' && $prov !== ($k['name'] ?? '') ? $prov . ' · ' : '') . 'added ' . date('M j, Y', $made) . ' · '
+             . ($used ? 'last used ' . date('M j, Y, H:i', $used) . ($cc !== '' ? ' from ' . visit_country_name($cc) : '') : 'never used');
+        $out[] = ['id' => $id, 'name' => text_clip((string) ($k['name'] ?? 'Passkey'), 60), 'provider' => $prov, 'made' => $made, 'sub' => $sub];
+    }
+    usort($out, fn ($x, $y) => $y['made'] <=> $x['made']);
+    return $out;
+}
+
+/** True when this admin session signed in with a password or a passkey in the last fifteen minutes (not a browser that was only remembered):
+ *  adding a passkey and letting the password back in need that, so a session taken from an unattended browser can't do either. */
+function owner_signin_is_fresh() {
+    return is_int($_SESSION['signin_fresh'] ?? null) && time() - $_SESSION['signin_fresh'] <= 900 && $_SESSION['signin_fresh'] <= time();
+}
+
+/** Settings > Signing in: the passkey buttons (answer JSON and end the request). */
+function passkey_admin_action($action) {
+    $why = passkeys_unusable_reason();
+    if ($action === 'passkey_reg_begin') {
+        if ($why !== '') admin_json_exit(['ok' => false, 'text' => $why]);
+        if (!owner_signin_is_fresh()) admin_json_exit(['ok' => false, 'fresh' => false, 'text' => 'For safety, adding a passkey needs a sign-in in the last 15 minutes. Sign out, sign in again, then press Add.']);
+        $o = passkey_registration_options();
+        if ($o === null) admin_json_exit(['ok' => false, 'text' => data_write_failure_text('the gallery\'s folder')]);
+        admin_json_exit(['ok' => true, 'options' => $o]);
+    }
+    if ($action === 'passkey_reg_finish') {
+        if ($why !== '') admin_json_exit(['ok' => false, 'text' => $why]);
+        if (!owner_signin_is_fresh()) admin_json_exit(['ok' => false, 'text' => 'For safety, adding a passkey needs a sign-in in the last 15 minutes. Sign out, sign in again, then press Add.']);
+        $r = passkey_register($_POST['clientDataJSON'] ?? null, $_POST['attestationObject'] ?? null);
+        admin_json_exit($r + ['list' => passkeys_for_page(), 'only' => passkey_only_text(PASSKEYS_ONLY === true, count(passkeys_read()['keys']))]);
+    }
+    $id = (string) ($_POST['id'] ?? '');
+    if ($action === 'passkey_rename') {
+        $name = trim(preg_replace('/\s+/u', ' ', (string) ($_POST['name'] ?? '')));
+        if (preg_match('/^.{1,60}$/u', $name) !== 1) admin_json_exit(['ok' => false, 'text' => 'A name of 1 to 60 characters, please.']);
+        $found = false;
+        json_file_update(passkeys_path(), [], function (&$d) use ($id, $name, &$found) { if (isset($d['keys'][$id]) && is_array($d['keys'][$id])) { $d['keys'][$id]['name'] = $name; $found = true; } });
+        if (!empty($GLOBALS['__data_write_failed'])) admin_json_exit(['ok' => false, 'text' => data_write_failure_text('the gallery\'s folder')]);
+        admin_json_exit(['ok' => $found, 'text' => $found ? 'Renamed.' : 'That passkey is no longer in the list.', 'list' => passkeys_for_page()]);
+    }
+    if ($action === 'passkey_remove') {
+        $gone = null; $refused = false;
+        json_file_update(passkeys_path(), [], function (&$d) use ($id, &$gone, &$refused) {
+            if (!isset($d['keys'][$id])) return;
+            if (PASSKEYS_ONLY === true && count($d['keys']) <= 1) { $refused = true; return; }   // (the last way in while the password is refused)
+            $gone = $d['keys'][$id]; unset($d['keys'][$id]);
+        });
+        if ($refused) admin_json_exit(['ok' => false, 'text' => 'This is your only passkey and Sign in with passkeys only is on, so it can\'t be removed: turn that off first, or add another passkey.', 'list' => passkeys_for_page()]);
+        if (!empty($GLOBALS['__data_write_failed'])) admin_json_exit(['ok' => false, 'text' => data_write_failure_text('the gallery\'s folder')]);
+            admin_json_exit(['ok' => true, 'text' => is_array($gone) ? 'Removed.' : 'It was already gone.', 'list' => passkeys_for_page(), 'only' => passkey_only_text(PASSKEYS_ONLY === true, count(passkeys_read()['keys']))]);
+    }
+    if ($action === 'passkeys_only') {
+        $on = ($_POST['on'] ?? '') === '1';
+        if ($on && ($why !== '' || count(passkeys_read()['keys']) < 1)) admin_json_exit(['ok' => false, 'text' => $why !== '' ? $why : 'Add a passkey first: this can only be turned on while you have one.']);
+        if (!$on && !owner_signin_is_fresh()) admin_json_exit(['ok' => false, 'text' => 'For safety, letting the password back in needs a sign-in in the last 15 minutes. Sign out, sign in again with your passkey, then turn this off.']);
+        $err = gallery_config_merge(['PASSKEYS_ONLY' => $on ? true : null]);
+        if ($err !== '') admin_json_exit(['ok' => false, 'text' => $err]);
+        admin_json_exit(['ok' => true, 'on' => $on, 'hash' => md5(is_file(gallery_config_path()) ? (string) file_get_contents(gallery_config_path()) : ''), 'only' => passkey_only_text($on, count(passkeys_read()['keys'])), 'text' => $on ? 'On: the admin password is refused at the sign-in box.' : 'Off: the admin password works again.']);
+    }
+    admin_json_exit(['ok' => false, 'text' => 'Unknown choice.']);
+}
+
+/** The one step every owner sign-in ends in (the admin password at ?admin or at ?reveal, or a passkey): a fresh admin session (a new id), the
+ *  browser's token, the lockout cleared, and the time of the sign-in (owner_signin_is_fresh). */
+function owner_signin_complete($dir, ?array $upgraded = null) {   // ($upgraded: what upgrade_plaintext_passwords() already answered in this request; it can only make the change once)
+    admin_start_session();
+    session_regenerate_id(true);
+    if ($upgraded === null) $upgraded = upgrade_plaintext_passwords();
+    $_SESSION['admin_auth'] = admin_session_marker($upgraded['ADMIN_PASSWORD'] ?? null);
+    $_SESSION['signin_fresh'] = time();
+    login_throttle_record_success($dir, 'admin', client_ip());
+    set_admin_reveal_cookie($upgraded['ADMIN_PASSWORD'] ?? null);
+    admin_session_bind(true);
+}
+/* -----------------------------------------------------------------------
  * Passwords at rest. The settings file keeps each password as a bcrypt hash
  * (password_hash), so a copy of that file — a backup, a zip, a repository, a
  * server that sends .php files as text — does not hand over the password
@@ -6359,6 +6779,50 @@ function render_login_page($heading, $blurb, $error = '') {
       if (ref && ref.origin === location.origin && history.length > 1 && !/[?&](reveal|admin)\b/.test(ref.search)) { e.preventDefault(); history.back(); }
     } catch (x) {}
   });
+  // Passkeys (the owner's): a browser that holds one for this site offers it in the box's own suggestions (nothing on the page shows it), and
+  // Return in an empty box opens the device's passkey prompt (which also offers "use a phone"). Either way the answer goes to ?reveal&pk=signin;
+  // a refusal looks exactly like a wrong password. A browser without passkeys, or a server that can't check them, sees no difference at all.
+  (function () {
+    if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.get || !window.fetch || !window.AbortController) return;
+    var box = document.getElementById('lens'); if (!box) return;
+    var q = new URLSearchParams(location.search), toAdmin = q.has('admin'); q.delete('admin'); q.delete('reveal'); q.delete('pk');
+    var extra = q.toString(), ctl = null, busy = false;
+    function url(step) { return '?reveal' + (extra ? '&' + extra : '') + '&pk=' + step; }   // (relative to this page, never built from the page's path: a page served under //other.example/ would turn that into another site)
+    function b64u(buf) { var b = new Uint8Array(buf), s = ''; for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+    function unb64u(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var bin = atob(s), b = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b.buffer; }
+    function miss() { var m = document.querySelector('.miss'); if (!m) { m = document.createElement('div'); m.className = 'miss'; box.form.parentNode.insertBefore(m, box.form); } m.textContent = 'Out of focus.'; }
+    function run(conditional) {
+      if (ctl) ctl.abort();
+      ctl = new AbortController(); var mine = ctl;
+      return fetch(url('challenge'), { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (c) {
+        if (!c || !c.ok || mine.signal.aborted) return;
+        var opts = { publicKey: { challenge: unb64u(c.challenge), rpId: c.rpId, userVerification: 'required', allowCredentials: [], timeout: 120000 }, signal: mine.signal };
+        if (conditional) opts.mediation = 'conditional';
+        return navigator.credentials.get(opts).then(function (cred) {
+          if (!cred) return;
+          busy = true;
+          return fetch(url('signin'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: cred.id, clientDataJSON: b64u(cred.response.clientDataJSON), authenticatorData: b64u(cred.response.authenticatorData), signature: b64u(cred.response.signature) }) })
+            .then(function (r) { return r.json(); }).then(function (j) {
+              busy = false;
+              if (j && j.ok) { location.replace(toAdmin ? location.href : j.to); return; }
+              miss(); if (!conditional) run(true);
+            });
+        });
+      }).catch(function () { busy = false; });
+    }
+    if (PublicKeyCredential.isConditionalMediationAvailable) {
+      PublicKeyCredential.isConditionalMediationAvailable().then(function (yes) {
+        if (!yes) return;
+        box.setAttribute('autocomplete', 'webauthn');   // (passkeys only: no "username", which would bring a manager's saved passwords back to this box)
+        run(true);
+      }).catch(function () {});
+    }
+    box.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || box.value !== '' || busy) return;
+      e.preventDefault(); run(false);
+    });
+  })();
 </script>
 </body>
 </html>
@@ -8338,6 +8802,7 @@ function run_reveal_route($dir) {
         render_https_required_page();
         return;
     }
+    if (isset($_GET['pk'])) { passkey_signin_route($dir); return; }   // (the sign-in page's passkey: a challenge, then the browser's answer)
     $ip = client_ip();
     // One plain prompt, whichever password it turns out to be.
     $heading = 'Enter your access code';
@@ -8357,7 +8822,7 @@ function run_reveal_route($dir) {
         render_lockout_page('Out of focus for a moment', 'Too many tries from your connection. Hold still for a moment.', max(login_throttle_wait($dir, 'reveal', $ip), login_throttle_wait($dir, 'admin', $ip)));
         return;
     }
-    $asAdmin = is_string($supplied) && ADMIN_PASSWORD !== '' && password_matches(ADMIN_PASSWORD, $supplied);
+    $asAdmin = is_string($supplied) && ADMIN_PASSWORD !== '' && !passkeys_only_active() && password_matches(ADMIN_PASSWORD, $supplied);   // (with Sign in with passkeys only on, the admin password is refused like a wrong one)
     $asViewer = !$asAdmin && is_string($supplied) && PRIVATE_VIEW_PASSWORD !== '' && password_matches(PRIVATE_VIEW_PASSWORD, $supplied);
     if (!$asAdmin && !$asViewer) {
         if (isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']) || $formPass !== null) {
@@ -8379,12 +8844,7 @@ function run_reveal_route($dir) {
     if ($asAdmin) {
         // The owner: a fresh admin session, exactly as the admin's own sign-in makes one, then back to the very page they
         // were on (the title leads on to the admin).
-        admin_start_session();
-        session_regenerate_id(true);
-        $_SESSION['admin_auth'] = admin_session_marker($upgraded['ADMIN_PASSWORD'] ?? null);
-        login_throttle_record_success($dir, 'admin', $ip);
-        set_admin_reveal_cookie($upgraded['ADMIN_PASSWORD'] ?? null);
-        admin_session_bind(true);
+        owner_signin_complete($dir, $upgraded);
         header('Location: ./' . $backPage, true, 303);
         return;
     }
@@ -11426,7 +11886,8 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
     }
     if (strncmp($action, 'collection_', 11) === 0 || $action === 'toggle_collection_flag' || ($action === 'save_folder_identity' && $adminFolderPath !== null && collection_at($dir, $adminFolderPath, $files) !== null)) collections_admin_action($action, $dir, $adminFolderPath, $files);   // (collections: a record in one file; answers JSON and ends the request)
     if (strncmp($action, 'update_', 7) === 0) update_admin_action($action);   // the Health check's new-version buttons (answers JSON and ends the request)
-    if (strncmp($action, 'geo_', 4) === 0) geo_admin_action($action);   // Settings > Signing in: the country file (answers JSON and ends the request)
+    if (strncmp($action, 'geo_', 4) === 0) geo_admin_action($action);
+    if (strncmp($action, 'passkey', 7) === 0) passkey_admin_action($action);   // Settings > Signing in: passkeys and Sign in with passkeys only (answers JSON and ends the request)   // Settings > Signing in: the country file (answers JSON and ends the request)
     if ($action === 'browser_ack') {   // "Looks fine": that flag is cleared until something new raises it
         $bid = (string) ($_POST['id'] ?? ''); $bflag = (string) ($_POST['flag'] ?? '');
         if (!preg_match('/^[0-9a-f]{12}$/', $bid) || !in_array($bflag, ['device', 'family', 'country', 'networks'], true)) admin_json_exit(['ok' => false, 'text' => 'Unknown flag.']);
@@ -15329,7 +15790,7 @@ function link_capability_text_html($l, $cap, $report, $map, $index, $dir, $rootF
 /** The files the gallery makes beside index.php, by exact name: name => kind. */
 function owned_top_names() {
     return ['.gallery-config.php' => 'settings', '.gallery-links.php' => 'links', '.gallery-collections.php' => 'collections', '.gallery-secret.php' => 'secret', '.gallery-stay.php' => 'signin', '.gallery-browsers.php' => 'signin', '.gallery-browsers-log.php' => 'signin',
-            '.gallery-login-attempts.php' => 'signin', '.gallery-lockouts.php' => 'lockouts', '.gallery-health.php' => 'health', '.gallery-backup.php' => 'backup', '.gallery-health-cache.php' => 'health', '.gallery-update.php' => 'update', '.gallery-previous.php' => 'previous', '.gallery-geo.php' => 'geo', '.gallery-geo-state.php' => 'geo', '.gallery-geo-state.php.lock' => 'geo', '.gallery-backup.lock' => 'backup',
+            '.gallery-login-attempts.php' => 'signin', '.gallery-passkeys.php' => 'passkeys', '.gallery-lockouts.php' => 'lockouts', '.gallery-health.php' => 'health', '.gallery-backup.php' => 'backup', '.gallery-health-cache.php' => 'health', '.gallery-update.php' => 'update', '.gallery-previous.php' => 'previous', '.gallery-geo.php' => 'geo', '.gallery-geo-state.php' => 'geo', '.gallery-geo-state.php.lock' => 'geo', '.gallery-backup.lock' => 'backup',
             '.gallery-ffmpeg.php' => 'work', '.gallery-ffmpeg.lock' => 'work', '.gallery-archive-1.lock' => 'work', '.gallery-archive-2.lock' => 'work'];
 }
 
@@ -15369,6 +15830,7 @@ function owned_kind_info() {
         'oldlogs' => ['Older visitor logs', 'beside index.php', 'The logs that versions before 2.6.6 kept in these files. Nothing reads them any more, and the backup holds them until you remove them.', 'They are gone; nothing else changes.'],
         'collections' => ['Collections', 'beside index.php', 'The collections you made: where each one lives and which folders and photos it holds.', 'Every collection is gone; the folders and photos in them are untouched.'],
         'secret' => ['Install secret', 'beside index.php', 'The key behind the names of thumbnails, the cookies of people on a share link, every Only me photo\'s own address and the mark on Tidy up\'s backups. (Sign-ins do not use it.)', 'Every Only me photo\'s address stops working (a new key is made, and the addresses are different), people on a share link have to open their link again, and thumbnails are made again under new names. The backup keeps the key.'],
+        'passkeys' => ['Passkeys', 'beside index.php', 'The passkeys that can sign in to the admin: the public half of each (never anything secret), its name, and when and from where it was last used.', 'Every passkey stops working (the password still signs in, even with Sign in with passkeys only on); add them again in Settings.'],
         'signin' => ['Sign-in records', 'beside index.php', 'Who is signed in (one token each), the address history of each browser, and the wrong-password throttle.', 'Everyone is signed out and the histories are gone; the throttle starts again.'],
         'lockouts' => ['Lockout counts', 'beside index.php', 'How many times a connection was paused for too many wrong codes or addresses, per day and kind (no addresses), for the Health check.', 'The count starts again from nothing.'],
         'geo' => ['Country file', 'beside index.php', 'The list of address ranges per country (from DB-IP) that says which country an address is in, and when it was fetched.', 'Countries are no longer looked up; turning the option on again fetches it again.'],
@@ -17408,7 +17870,7 @@ function backup_folders($dir, $files) {
 
 /** What goes in: [{rel, path, kind, mtime, sqlite}], the names as the Files-this-gallery-made list gives them (a mapped folder under its name in the gallery). */
 function backup_parts($dir, $files) {
-    $keep = ['settings', 'links', 'collections', 'secret', 'lockouts', 'items', 'stats', 'oldlogs'];
+    $keep = ['settings', 'links', 'collections', 'secret', 'passkeys', 'lockouts', 'items', 'stats', 'oldlogs'];
     $parts = [];
     foreach (owned_plan($dir, $files)['entries'] as $e) {
         if (!in_array($e['kind'], $keep, true)) continue;
@@ -19842,6 +20304,7 @@ function render_admin_password_rows($fromFile) {
           <div>
             <div class="name">Admin password <?php if (isset($fromFile['ADMIN_PASSWORD'])): ?><span class="src">your setting</span><?php endif; ?></div>
             <div class="help">Set. Leave blank to keep it; to change it, type the current one first, then a new one of 8+ characters with a letter and a number. It can't be removed here.</div>
+            <div class="warn-note pk-pw-note"<?= passkeys_only_active() ? '' : ' hidden' ?>>Refused at the sign-in box while Sign in with passkeys only is on (below). You can still change it here.</div>
           </div>
           <div class="ctl col">
             <input type="password" name="pw_admin_current" autocomplete="current-password" placeholder="Current admin password" aria-label="Current admin password">
@@ -19850,6 +20313,7 @@ function render_admin_password_rows($fromFile) {
             <span class="pwline"><button type="button" class="pw-btn secondary" data-pw="admin">Change admin password</button><span class="rowstate" role="status" aria-live="polite"></span></span>
           </div>
         </div>
+<?php render_admin_passkey_row(); ?>
         <div class="site-row">
           <div>
             <div class="name">Private-view password <?php if (isset($fromFile['PRIVATE_VIEW_PASSWORD'])): ?><span class="src">your setting</span><?php endif; ?></div>
@@ -19866,6 +20330,56 @@ function render_admin_password_rows($fromFile) {
         </div>
 
 <?php
+}
+
+/** Settings > Signing in and passwords: the Passkeys row (under the admin password): what they are, the list (name, where kept, added, last used),
+ *  Add, Rename, Remove (asked first, in place) and the Sign in with passkeys only switch (asked first when turned on). The page's script does each one. */
+function render_admin_passkey_row() {
+    $e = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
+    $why = passkeys_unusable_reason(); $list = passkeys_for_page(); $only = PASSKEYS_ONLY === true;
+?>
+        <div class="site-row pk-row" id="pk-row" data-csrf="<?= $e(admin_csrf_token()) ?>" data-only="<?= $only ? '1' : '' ?>" data-unusable="<?= $why !== '' ? '1' : '' ?>">
+          <div>
+            <div class="name">Passkeys</div>
+            <div class="help">Sign in to the admin with your fingerprint, face or the device's PIN instead of typing the password. On the sign-in page your browser offers it in the box (nothing there tells a visitor it exists). Your admin password keeps working too, unless you turn on <b>Sign in with passkeys only</b> below.</div>
+            <?php if ($why !== ''): ?><div class="warn-note pk-why"><?= $e($why) ?> Your password works as before.</div><?php endif; ?>
+            <div class="pk-list" data-pk-list><?php render_admin_passkey_items($list, $only); ?></div>
+            <div class="pk-name" hidden><b>Name this passkey</b><span class="pk-name-line"><input type="text" maxlength="60" aria-label="Name of the new passkey"><button type="button" data-pk="name-save">Save</button></span><small class="help">So you can tell them apart later.</small></div>
+            <div class="pk-only<?= $only ? ' on' : '' ?>">
+              <div class="pk-only-head"><label class="switch"><input type="checkbox" data-pk="only"<?= $only ? ' checked' : '' ?><?= (!$list && !$only) || $why !== '' ? ' disabled' : '' ?> aria-label="Sign in with passkeys only"><span class="slider"></span></label><b>Sign in with passkeys only</b></div>
+              <div class="help pk-only-text"><?= $e(passkey_only_text($only, count($list), $why)) ?></div>
+              <div class="pk-only-ask" hidden><div class="warn-note"></div><span class="pk-btns"><button type="button" data-pk="only-yes">Turn on</button><button type="button" class="secondary" data-pk="only-no">Cancel</button></span></div>
+            </div>
+          </div>
+          <div class="ctl col">
+            <span class="pwline"><button type="button" class="secondary" data-pk="add"<?= $why !== '' ? ' disabled' : '' ?>>Add a passkey on this device</button><span class="rowstate" role="status" aria-live="polite"></span></span>
+          </div>
+        </div>
+<?php
+}
+
+/** What the switch's line says, for its state. */
+function passkey_only_text($on, $count, $why = '') {
+    if ($on) return 'On: the admin password is refused at the sign-in box.' . ($count <= 1 ? ' Your only passkey can\'t be removed while this is on; adding a second one, on another device, is recommended.' : '') . ' Lost every passkey? Set PASSKEYS_ONLY to false in .gallery-config.php on the server.';
+    if ($why !== '') return 'Not available here: ' . $why;
+    if ($count < 1) return 'Add a passkey first: this can only be turned on while you have one.';
+    return 'The admin password is then refused at the sign-in box, so a stolen or guessed password gets nobody in. It stays stored: turn this off and it works again. Lost every passkey? Set PASSKEYS_ONLY to false in .gallery-config.php on the server.';
+}
+
+/** The list of passkeys, one card each (also built by the page's script from the same fields after a change). */
+function render_admin_passkey_items($list, $only) {
+    $e = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
+    if (!$list) { echo '<div class="help pk-none">None yet.</div>'; return; }
+    foreach ($list as $k) {
+        $last = count($list) === 1 && $only;
+?>
+              <div class="pk-item" data-id="<?= $e($k['id']) ?>">
+                <div class="pk-main"><b class="pk-title"><?= $e($k['name']) ?></b><small class="help"><?= $e($k['sub']) ?></small></div>
+                <span class="pk-btns"><button type="button" class="secondary" data-pk="rename">Rename</button><button type="button" class="secondary" data-pk="remove"<?= $last ? ' disabled title="Your only passkey: turn off Sign in with passkeys only first"' : '' ?>>Remove…</button></span>
+              </div>
+<?php
+    }
+    if (count($list) === 1 && $only) echo '<div class="help pk-lastnote">This is your only passkey, so it can\'t be removed while Sign in with passkeys only is on. Adding a second one, on another device, is recommended.</div>';
 }
 
 /** The option that says which country each address is in (the country file), as one row of the Signing in group: what it is, what it needs, and its buttons. */
@@ -21857,6 +22371,30 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
   .side-link.active .count.warn, .side-link.active .count.bad, .side-link.active .count.new { background:rgba(0,0,0,0.3); color:#fff; }
   .side-link .count { margin-left:auto; font-size:0.72rem; font-weight:600; background:rgba(255,255,255,0.09); color:#b0b0b6; padding:1px 7px; border-radius:10px; }
   .side-link.active .count { background:rgba(0,0,0,0.3); color:#fff; }
+  /* Settings > Signing in: passkeys */
+  .pk-list { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+  .pk-item { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px 10px; padding:9px 11px; border:1px solid #2c2c33; border-radius:9px; background:#141418; }
+  .pk-main { min-width:0; flex:1 1 240px; display:flex; flex-direction:column; gap:2px; }
+  .pk-title { color:#e8e8ee; overflow-wrap:anywhere; }
+  .pk-main .help { margin:0; }
+  .pk-btns { display:flex; flex-wrap:wrap; gap:6px; flex:none; }
+  .pk-btns button[disabled] { opacity:.4; cursor:not-allowed; }
+  .pk-confirm, .pk-rename { flex-basis:100%; display:flex; flex-direction:column; gap:6px; }
+  .pk-rename { flex-direction:row; flex-wrap:wrap; }
+  .pk-rename input { flex:1 1 180px; min-width:0; }
+  .pk-danger { border-color:#7a2f35; color:#ff9da4; }
+  .pk-lastnote { color:#f2c86b; }
+  .pk-name { display:flex; flex-direction:column; gap:6px; margin-top:8px; padding:10px 11px; border:1px solid #4a4fd0; border-radius:9px; background:#15162a; }
+  .pk-name-line { display:flex; gap:8px; }
+  .pk-name-line input { flex:1; min-width:0; }
+  .pk-only { margin-top:12px; padding:10px 11px; border:1px solid #2c2c33; border-radius:9px; background:#141418; display:flex; flex-direction:column; gap:6px; }
+  .pk-only.on { border-color:#6b5a1e; }
+  .pk-only-head { display:flex; gap:10px; align-items:center; }
+  .pk-only-head b { color:#e8e8ee; }
+  .pk-only-text { margin:0; }
+  .pk-only.on .pk-only-text { color:#f2c86b; }
+  .pk-only-ask { display:flex; flex-direction:column; gap:8px; }
+  .pk-only-ask[hidden], .pk-name[hidden] { display:none; }
   .site-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(190px,260px); gap:6px 22px; padding:12px 0; border-top:1px solid #26262a; align-items:start; }
   .site-settings h3.subhead + .site-row, .site-settings .muted + .site-row { border-top:0; }
   .rules-help details { border:1px solid #2c2c30; border-radius:8px; padding:8px 12px; margin:8px 0; background:#18181b; }
@@ -25825,6 +26363,121 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
       if (tab) loadPhotos(tab);
     });
   });
+  // Settings > Signing in: passkeys. Add (the browser makes one; then it is named), Rename, Remove (asked first, in place), and the Sign in with
+  // passkeys only switch (asked first when turned on). Every answer carries the list again, which is drawn from it with textContent only.
+  (function () {
+    var row = document.getElementById('pk-row');
+    if (!row) return;
+    var csrf = row.getAttribute('data-csrf'), note = row.querySelector('.rowstate'), listBox = row.querySelector('[data-pk-list]');
+    var nameBox = row.querySelector('.pk-name'), nameInput = nameBox.querySelector('input'), sw = row.querySelector('input[data-pk=only]');
+    var ask = row.querySelector('.pk-only-ask'), onlyText = row.querySelector('.pk-only-text'), pwNote = document.querySelector('.pk-pw-note');
+    var only = row.getAttribute('data-only') === '1', count = row.querySelectorAll('.pk-item').length, newId = '';
+    function say(t, kind) { note.textContent = t || ''; note.className = 'rowstate ' + (kind || ''); }
+    function post(fields) {
+      var body = new URLSearchParams(); body.set('csrf_token', csrf); Object.keys(fields).forEach(function (k) { body.set(k, fields[k]); });
+      return fetch(location.href, { method: 'POST', credentials: 'same-origin', body: body.toString(), headers: { 'X-Requested-With': 'gallery-fetch', 'Content-Type': 'application/x-www-form-urlencoded' } })
+        .then(function (r) { if ((r.headers.get('content-type') || '').indexOf('json') < 0) throw new Error('session'); return r.json(); });
+    }
+    function fail(e) { say(e && e.message === 'session' ? 'Your session ended: reload the page and sign in again.' : 'Couldn\'t save: check your connection.', 'err'); }
+    function b64u(buf) { var b = new Uint8Array(buf), s = ''; for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+    function unb64u(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var bin = atob(s), b = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b.buffer; }
+    function draw(list, onlyLine) {
+      count = list.length; listBox.textContent = '';
+      if (!list.length) { var n = document.createElement('div'); n.className = 'help pk-none'; n.textContent = 'None yet.'; listBox.appendChild(n); }
+      list.forEach(function (k) {
+        var it = document.createElement('div'); it.className = 'pk-item'; it.setAttribute('data-id', k.id);
+        var main = document.createElement('div'); main.className = 'pk-main';
+        var t = document.createElement('b'); t.className = 'pk-title'; t.textContent = k.name; var sm = document.createElement('small'); sm.className = 'help'; sm.textContent = k.sub;
+        main.appendChild(t); main.appendChild(sm); it.appendChild(main);
+        var btns = document.createElement('span'); btns.className = 'pk-btns';
+        [['rename', 'Rename'], ['remove', 'Remove…']].forEach(function (b) { var x = document.createElement('button'); x.type = 'button'; x.className = 'secondary'; x.setAttribute('data-pk', b[0]); x.textContent = b[1]; btns.appendChild(x); });
+        if (only && list.length === 1) { var rm = btns.lastChild; rm.disabled = true; rm.title = 'Your only passkey: turn off Sign in with passkeys only first'; }
+        it.appendChild(btns); listBox.appendChild(it);
+      });
+      if (only && list.length === 1) { var ln = document.createElement('div'); ln.className = 'help pk-lastnote'; ln.textContent = 'This is your only passkey, so it can\'t be removed while Sign in with passkeys only is on. Adding a second one, on another device, is recommended.'; listBox.appendChild(ln); }
+      if (onlyLine) onlyText.textContent = onlyLine;
+      sw.disabled = row.getAttribute('data-unusable') === '1' || (!only && !count);
+    }
+    function closeConfirms() { [].forEach.call(listBox.querySelectorAll('.pk-confirm, .pk-rename'), function (c) { c.remove(); }); }
+    row.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('[data-pk]') : null;
+      if (!b || b === sw) return;
+      var what = b.getAttribute('data-pk'), item = b.closest('.pk-item'), id = item ? item.getAttribute('data-id') : '';
+      if (what === 'add') {
+        if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.create) { say('This browser can\'t make passkeys.', 'err'); return; }
+        say('Asking the server…', 'busy'); b.disabled = true;
+        post({ action: 'passkey_reg_begin' }).then(function (j) {
+          if (!j.ok) { say(j.text, 'err'); b.disabled = false; return; }
+          var o = j.options; say('Follow your device\'s prompt…', 'busy');
+          o.challenge = unb64u(o.challenge); o.user.id = unb64u(o.user.id);
+          o.excludeCredentials = (o.excludeCredentials || []).map(function (c) { return { type: c.type, id: unb64u(c.id) }; });
+          return navigator.credentials.create({ publicKey: o }).then(function (cred) {
+            return post({ action: 'passkey_reg_finish', clientDataJSON: b64u(cred.response.clientDataJSON), attestationObject: b64u(cred.response.attestationObject) });
+          }).then(function (r) {
+            b.disabled = false;
+            if (!r.ok) { say(r.text, 'err'); return; }
+            draw(r.list, r.only); say('Added', 'ok'); newId = r.id;
+            nameInput.value = r.name || ''; nameBox.hidden = false; nameInput.focus(); nameInput.select();
+          }, function (e) { b.disabled = false; say(e && e.name === 'InvalidStateError' ? 'This device already has a passkey for this gallery.' : (e && e.name === 'NotAllowedError' ? 'Cancelled: nothing was added.' : 'Nothing was added (' + ((e && e.name) || 'error') + ').'), 'err'); });
+        }).catch(function (e) { b.disabled = false; fail(e); });
+        return;
+      }
+      if (what === 'name-save') {
+        if (!newId) { nameBox.hidden = true; return; }
+        post({ action: 'passkey_rename', id: newId, name: nameInput.value }).then(function (j) { if (!j.ok) { say(j.text, 'err'); return; } draw(j.list, j.only); nameBox.hidden = true; newId = ''; say('Saved', 'ok'); }).catch(fail);
+        return;
+      }
+      if (what === 'rename') {
+        closeConfirms();
+        var box = document.createElement('div'); box.className = 'pk-rename';
+        var inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 60; inp.value = item.querySelector('.pk-title').textContent; inp.setAttribute('aria-label', 'New name');
+        var ok = document.createElement('button'); ok.type = 'button'; ok.textContent = 'Save'; ok.setAttribute('data-pk', 'rename-save');
+        var no = document.createElement('button'); no.type = 'button'; no.className = 'secondary'; no.textContent = 'Cancel'; no.setAttribute('data-pk', 'cancel');
+        box.appendChild(inp); box.appendChild(ok); box.appendChild(no); item.appendChild(box); inp.focus(); inp.select();
+        return;
+      }
+      if (what === 'rename-save') {
+        post({ action: 'passkey_rename', id: id, name: item.querySelector('.pk-rename input').value }).then(function (j) { if (!j.ok) { say(j.text, 'err'); return; } draw(j.list, j.only); say('Renamed', 'ok'); }).catch(fail);
+        return;
+      }
+      if (what === 'remove') {
+        closeConfirms();
+        var c = document.createElement('div'); c.className = 'pk-confirm';
+        var w = document.createElement('div'); w.className = 'warn-note'; w.textContent = 'Remove “' + item.querySelector('.pk-title').textContent + '”? That device can no longer sign in with it (its copy stays on the device, unused). Your password and any other passkeys still work.';
+        var yes = document.createElement('button'); yes.type = 'button'; yes.className = 'secondary pk-danger'; yes.textContent = 'Remove'; yes.setAttribute('data-pk', 'remove-yes');
+        var cn = document.createElement('button'); cn.type = 'button'; cn.className = 'secondary'; cn.textContent = 'Cancel'; cn.setAttribute('data-pk', 'cancel');
+        var line = document.createElement('span'); line.className = 'pk-btns'; line.appendChild(yes); line.appendChild(cn);
+        c.appendChild(w); c.appendChild(line); item.appendChild(c);
+        return;
+      }
+      if (what === 'remove-yes') { post({ action: 'passkey_remove', id: id }).then(function (j) { if (j.list) draw(j.list, j.only); say(j.ok ? 'Removed' : j.text, j.ok ? 'ok' : 'err'); }).catch(fail); return; }
+      if (what === 'cancel') { closeConfirms(); return; }
+      if (what === 'only-no') { ask.hidden = true; sw.checked = only; return; }
+      if (what === 'only-yes') { setOnly(true); return; }
+    });
+    function setOnly(on) {
+      say('Saving…', 'busy');
+      post({ action: 'passkeys_only', on: on ? '1' : '' }).then(function (j) {
+        ask.hidden = true;
+        if (!j.ok) { sw.checked = only; say(j.text, 'err'); return; }
+        only = j.on; sw.checked = only; row.setAttribute('data-only', only ? '1' : ''); row.querySelector('.pk-only').classList.toggle('on', only);
+        if (pwNote) pwNote.hidden = !only;
+        var h = document.querySelector('input[name=config_hash]'); if (h && j.hash) h.value = j.hash;   // (the settings file changed: the Settings form saves against the new one)
+        onlyText.textContent = j.only;
+        var items = [].map.call(listBox.querySelectorAll('.pk-item'), function (it) { return { id: it.getAttribute('data-id'), name: it.querySelector('.pk-title').textContent, sub: it.querySelector('small').textContent }; });
+        draw(items, j.only); say(j.text, 'ok');
+      }).catch(function (e) { sw.checked = only; fail(e); });
+    }
+    sw.addEventListener('change', function () {
+      if (sw.checked && !only) {
+        sw.checked = false;
+        ask.querySelector('.warn-note').textContent = 'Turn it on? From now on only ' + (count === 1 ? 'this passkey signs' : 'these ' + count + ' passkeys sign') + ' in to the admin; the password is refused. If you change the gallery\'s domain, or it is ever reached over plain http://, passkeys stop working there and you would need the server file to get back in. Using a passkey on this device first is a good check.';
+        ask.hidden = false;
+        return;
+      }
+      if (!sw.checked && only) setOnly(false);
+    });
+  })();
   // Collections, the owner's side: make one from a name, delete one, and look after a collection's members. Each press is one request to the page's own
   // address; nothing here touches a folder or a photo.
   (function () {
@@ -26664,26 +27317,20 @@ function run_admin_route($dir, $files, $groups, $folderGroupKeys, $explicitGroup
         $basicSupplied = isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']);
         $formPass = !isset($_POST['action']) ? login_form_password() : null;
         if ($basicSupplied && $formPass === null) {
-            if (!admin_credentials_valid()) {
+            if (passkeys_only_active() || !admin_credentials_valid()) {   // (with Sign in with passkeys only on, the password is refused like a wrong one)
                 login_throttle_record_failure($dir, 'admin', $ip);
                 admin_reject_saved_credentials();
                 return;
             }
         } elseif ($formPass !== null) {
-            if (!password_matches(ADMIN_PASSWORD, $formPass)) {
+            if (passkeys_only_active() || !password_matches(ADMIN_PASSWORD, $formPass)) {
                 login_throttle_record_failure($dir, 'admin', $ip);
                 render_login_page('Enter your access code', '', 'Out of focus.');
                 return;
             }
             // A fresh session id at the moment of login, so nothing issued
-            // before it can ever be a logged-in session.
-            admin_start_session();
-            session_regenerate_id(true);
-            $upgraded = upgrade_plaintext_passwords();
-            $_SESSION['admin_auth'] = admin_session_marker($upgraded['ADMIN_PASSWORD'] ?? null);
-            login_throttle_record_success($dir, 'admin', $ip);
-            set_admin_reveal_cookie($upgraded['ADMIN_PASSWORD'] ?? null);
-            admin_session_bind(true);
+            // before it can ever be a logged-in session (the same step a passkey sign-in ends in).
+            owner_signin_complete($dir);
             header('Location: ?' . (($_SERVER['QUERY_STRING'] ?? '') !== '' ? $_SERVER['QUERY_STRING'] : 'admin'), true, 303);
             return;
         } else {

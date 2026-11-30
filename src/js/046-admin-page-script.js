@@ -3122,6 +3122,121 @@
       if (tab) loadPhotos(tab);
     });
   });
+  // Settings > Signing in: passkeys. Add (the browser makes one; then it is named), Rename, Remove (asked first, in place), and the Sign in with
+  // passkeys only switch (asked first when turned on). Every answer carries the list again, which is drawn from it with textContent only.
+  (function () {
+    var row = document.getElementById('pk-row');
+    if (!row) return;
+    var csrf = row.getAttribute('data-csrf'), note = row.querySelector('.rowstate'), listBox = row.querySelector('[data-pk-list]');
+    var nameBox = row.querySelector('.pk-name'), nameInput = nameBox.querySelector('input'), sw = row.querySelector('input[data-pk=only]');
+    var ask = row.querySelector('.pk-only-ask'), onlyText = row.querySelector('.pk-only-text'), pwNote = document.querySelector('.pk-pw-note');
+    var only = row.getAttribute('data-only') === '1', count = row.querySelectorAll('.pk-item').length, newId = '';
+    function say(t, kind) { note.textContent = t || ''; note.className = 'rowstate ' + (kind || ''); }
+    function post(fields) {
+      var body = new URLSearchParams(); body.set('csrf_token', csrf); Object.keys(fields).forEach(function (k) { body.set(k, fields[k]); });
+      return fetch(location.href, { method: 'POST', credentials: 'same-origin', body: body.toString(), headers: { 'X-Requested-With': 'gallery-fetch', 'Content-Type': 'application/x-www-form-urlencoded' } })
+        .then(function (r) { if ((r.headers.get('content-type') || '').indexOf('json') < 0) throw new Error('session'); return r.json(); });
+    }
+    function fail(e) { say(e && e.message === 'session' ? 'Your session ended: reload the page and sign in again.' : 'Couldn\'t save: check your connection.', 'err'); }
+    function b64u(buf) { var b = new Uint8Array(buf), s = ''; for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+    function unb64u(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var bin = atob(s), b = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b.buffer; }
+    function draw(list, onlyLine) {
+      count = list.length; listBox.textContent = '';
+      if (!list.length) { var n = document.createElement('div'); n.className = 'help pk-none'; n.textContent = 'None yet.'; listBox.appendChild(n); }
+      list.forEach(function (k) {
+        var it = document.createElement('div'); it.className = 'pk-item'; it.setAttribute('data-id', k.id);
+        var main = document.createElement('div'); main.className = 'pk-main';
+        var t = document.createElement('b'); t.className = 'pk-title'; t.textContent = k.name; var sm = document.createElement('small'); sm.className = 'help'; sm.textContent = k.sub;
+        main.appendChild(t); main.appendChild(sm); it.appendChild(main);
+        var btns = document.createElement('span'); btns.className = 'pk-btns';
+        [['rename', 'Rename'], ['remove', 'Remove…']].forEach(function (b) { var x = document.createElement('button'); x.type = 'button'; x.className = 'secondary'; x.setAttribute('data-pk', b[0]); x.textContent = b[1]; btns.appendChild(x); });
+        if (only && list.length === 1) { var rm = btns.lastChild; rm.disabled = true; rm.title = 'Your only passkey: turn off Sign in with passkeys only first'; }
+        it.appendChild(btns); listBox.appendChild(it);
+      });
+      if (only && list.length === 1) { var ln = document.createElement('div'); ln.className = 'help pk-lastnote'; ln.textContent = 'This is your only passkey, so it can\'t be removed while Sign in with passkeys only is on. Adding a second one, on another device, is recommended.'; listBox.appendChild(ln); }
+      if (onlyLine) onlyText.textContent = onlyLine;
+      sw.disabled = row.getAttribute('data-unusable') === '1' || (!only && !count);
+    }
+    function closeConfirms() { [].forEach.call(listBox.querySelectorAll('.pk-confirm, .pk-rename'), function (c) { c.remove(); }); }
+    row.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('[data-pk]') : null;
+      if (!b || b === sw) return;
+      var what = b.getAttribute('data-pk'), item = b.closest('.pk-item'), id = item ? item.getAttribute('data-id') : '';
+      if (what === 'add') {
+        if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.create) { say('This browser can\'t make passkeys.', 'err'); return; }
+        say('Asking the server…', 'busy'); b.disabled = true;
+        post({ action: 'passkey_reg_begin' }).then(function (j) {
+          if (!j.ok) { say(j.text, 'err'); b.disabled = false; return; }
+          var o = j.options; say('Follow your device\'s prompt…', 'busy');
+          o.challenge = unb64u(o.challenge); o.user.id = unb64u(o.user.id);
+          o.excludeCredentials = (o.excludeCredentials || []).map(function (c) { return { type: c.type, id: unb64u(c.id) }; });
+          return navigator.credentials.create({ publicKey: o }).then(function (cred) {
+            return post({ action: 'passkey_reg_finish', clientDataJSON: b64u(cred.response.clientDataJSON), attestationObject: b64u(cred.response.attestationObject) });
+          }).then(function (r) {
+            b.disabled = false;
+            if (!r.ok) { say(r.text, 'err'); return; }
+            draw(r.list, r.only); say('Added', 'ok'); newId = r.id;
+            nameInput.value = r.name || ''; nameBox.hidden = false; nameInput.focus(); nameInput.select();
+          }, function (e) { b.disabled = false; say(e && e.name === 'InvalidStateError' ? 'This device already has a passkey for this gallery.' : (e && e.name === 'NotAllowedError' ? 'Cancelled: nothing was added.' : 'Nothing was added (' + ((e && e.name) || 'error') + ').'), 'err'); });
+        }).catch(function (e) { b.disabled = false; fail(e); });
+        return;
+      }
+      if (what === 'name-save') {
+        if (!newId) { nameBox.hidden = true; return; }
+        post({ action: 'passkey_rename', id: newId, name: nameInput.value }).then(function (j) { if (!j.ok) { say(j.text, 'err'); return; } draw(j.list, j.only); nameBox.hidden = true; newId = ''; say('Saved', 'ok'); }).catch(fail);
+        return;
+      }
+      if (what === 'rename') {
+        closeConfirms();
+        var box = document.createElement('div'); box.className = 'pk-rename';
+        var inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 60; inp.value = item.querySelector('.pk-title').textContent; inp.setAttribute('aria-label', 'New name');
+        var ok = document.createElement('button'); ok.type = 'button'; ok.textContent = 'Save'; ok.setAttribute('data-pk', 'rename-save');
+        var no = document.createElement('button'); no.type = 'button'; no.className = 'secondary'; no.textContent = 'Cancel'; no.setAttribute('data-pk', 'cancel');
+        box.appendChild(inp); box.appendChild(ok); box.appendChild(no); item.appendChild(box); inp.focus(); inp.select();
+        return;
+      }
+      if (what === 'rename-save') {
+        post({ action: 'passkey_rename', id: id, name: item.querySelector('.pk-rename input').value }).then(function (j) { if (!j.ok) { say(j.text, 'err'); return; } draw(j.list, j.only); say('Renamed', 'ok'); }).catch(fail);
+        return;
+      }
+      if (what === 'remove') {
+        closeConfirms();
+        var c = document.createElement('div'); c.className = 'pk-confirm';
+        var w = document.createElement('div'); w.className = 'warn-note'; w.textContent = 'Remove “' + item.querySelector('.pk-title').textContent + '”? That device can no longer sign in with it (its copy stays on the device, unused). Your password and any other passkeys still work.';
+        var yes = document.createElement('button'); yes.type = 'button'; yes.className = 'secondary pk-danger'; yes.textContent = 'Remove'; yes.setAttribute('data-pk', 'remove-yes');
+        var cn = document.createElement('button'); cn.type = 'button'; cn.className = 'secondary'; cn.textContent = 'Cancel'; cn.setAttribute('data-pk', 'cancel');
+        var line = document.createElement('span'); line.className = 'pk-btns'; line.appendChild(yes); line.appendChild(cn);
+        c.appendChild(w); c.appendChild(line); item.appendChild(c);
+        return;
+      }
+      if (what === 'remove-yes') { post({ action: 'passkey_remove', id: id }).then(function (j) { if (j.list) draw(j.list, j.only); say(j.ok ? 'Removed' : j.text, j.ok ? 'ok' : 'err'); }).catch(fail); return; }
+      if (what === 'cancel') { closeConfirms(); return; }
+      if (what === 'only-no') { ask.hidden = true; sw.checked = only; return; }
+      if (what === 'only-yes') { setOnly(true); return; }
+    });
+    function setOnly(on) {
+      say('Saving…', 'busy');
+      post({ action: 'passkeys_only', on: on ? '1' : '' }).then(function (j) {
+        ask.hidden = true;
+        if (!j.ok) { sw.checked = only; say(j.text, 'err'); return; }
+        only = j.on; sw.checked = only; row.setAttribute('data-only', only ? '1' : ''); row.querySelector('.pk-only').classList.toggle('on', only);
+        if (pwNote) pwNote.hidden = !only;
+        var h = document.querySelector('input[name=config_hash]'); if (h && j.hash) h.value = j.hash;   // (the settings file changed: the Settings form saves against the new one)
+        onlyText.textContent = j.only;
+        var items = [].map.call(listBox.querySelectorAll('.pk-item'), function (it) { return { id: it.getAttribute('data-id'), name: it.querySelector('.pk-title').textContent, sub: it.querySelector('small').textContent }; });
+        draw(items, j.only); say(j.text, 'ok');
+      }).catch(function (e) { sw.checked = only; fail(e); });
+    }
+    sw.addEventListener('change', function () {
+      if (sw.checked && !only) {
+        sw.checked = false;
+        ask.querySelector('.warn-note').textContent = 'Turn it on? From now on only ' + (count === 1 ? 'this passkey signs' : 'these ' + count + ' passkeys sign') + ' in to the admin; the password is refused. If you change the gallery\'s domain, or it is ever reached over plain http://, passkeys stop working there and you would need the server file to get back in. Using a passkey on this device first is a good check.';
+        ask.hidden = false;
+        return;
+      }
+      if (!sw.checked && only) setOnly(false);
+    });
+  })();
   // Collections, the owner's side: make one from a name, delete one, and look after a collection's members. Each press is one request to the page's own
   // address; nothing here touches a folder or a photo.
   (function () {

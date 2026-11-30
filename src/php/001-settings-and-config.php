@@ -584,6 +584,10 @@ define('INFO_COMMENTS', gallery_setting('INFO_COMMENTS', false));
 // logged, whose page needs one press of a button before it counts as used, so a link-preview bot can't use one up.)
 define('PRIVATE_VIEW_PASSWORD', gallery_setting('PRIVATE_VIEW_PASSWORD', ''));
 
+// Sign in with passkeys only: the admin password is refused at the sign-in box while at least one passkey is kept (Settings > Signing in and
+// passwords). It stays stored, and turning this off lets it in again. Lost every passkey? Set this to false here, on the server.
+define('PASSKEYS_ONLY', gallery_setting('PASSKEYS_ONLY', false) === true);
+
 // Share links: temporary addresses (https://example.com/gallery/k7QpR2mXv9LwTb4e) that sign a person in as a private viewer,
 // limited by number of opens and by time, and optionally to chosen folders or photos. Off by default. Made and managed in
 // the admin's Shares tab. A link is a secret in an address, so the page it opens asks for one press of a button

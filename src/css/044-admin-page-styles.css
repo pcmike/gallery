@@ -771,6 +771,30 @@
   .side-link.active .count.warn, .side-link.active .count.bad, .side-link.active .count.new { background:rgba(0,0,0,0.3); color:#fff; }
   .side-link .count { margin-left:auto; font-size:0.72rem; font-weight:600; background:rgba(255,255,255,0.09); color:#b0b0b6; padding:1px 7px; border-radius:10px; }
   .side-link.active .count { background:rgba(0,0,0,0.3); color:#fff; }
+  /* Settings > Signing in: passkeys */
+  .pk-list { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+  .pk-item { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px 10px; padding:9px 11px; border:1px solid #2c2c33; border-radius:9px; background:#141418; }
+  .pk-main { min-width:0; flex:1 1 240px; display:flex; flex-direction:column; gap:2px; }
+  .pk-title { color:#e8e8ee; overflow-wrap:anywhere; }
+  .pk-main .help { margin:0; }
+  .pk-btns { display:flex; flex-wrap:wrap; gap:6px; flex:none; }
+  .pk-btns button[disabled] { opacity:.4; cursor:not-allowed; }
+  .pk-confirm, .pk-rename { flex-basis:100%; display:flex; flex-direction:column; gap:6px; }
+  .pk-rename { flex-direction:row; flex-wrap:wrap; }
+  .pk-rename input { flex:1 1 180px; min-width:0; }
+  .pk-danger { border-color:#7a2f35; color:#ff9da4; }
+  .pk-lastnote { color:#f2c86b; }
+  .pk-name { display:flex; flex-direction:column; gap:6px; margin-top:8px; padding:10px 11px; border:1px solid #4a4fd0; border-radius:9px; background:#15162a; }
+  .pk-name-line { display:flex; gap:8px; }
+  .pk-name-line input { flex:1; min-width:0; }
+  .pk-only { margin-top:12px; padding:10px 11px; border:1px solid #2c2c33; border-radius:9px; background:#141418; display:flex; flex-direction:column; gap:6px; }
+  .pk-only.on { border-color:#6b5a1e; }
+  .pk-only-head { display:flex; gap:10px; align-items:center; }
+  .pk-only-head b { color:#e8e8ee; }
+  .pk-only-text { margin:0; }
+  .pk-only.on .pk-only-text { color:#f2c86b; }
+  .pk-only-ask { display:flex; flex-direction:column; gap:8px; }
+  .pk-only-ask[hidden], .pk-name[hidden] { display:none; }
   .site-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(190px,260px); gap:6px 22px; padding:12px 0; border-top:1px solid #26262a; align-items:start; }
   .site-settings h3.subhead + .site-row, .site-settings .muted + .site-row { border-top:0; }
   .rules-help details { border:1px solid #2c2c30; border-radius:8px; padding:8px 12px; margin:8px 0; background:#18181b; }

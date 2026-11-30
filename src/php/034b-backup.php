@@ -64,7 +64,7 @@ function backup_folders($dir, $files) {
 
 /** What goes in: [{rel, path, kind, mtime, sqlite}], the names as the Files-this-gallery-made list gives them (a mapped folder under its name in the gallery). */
 function backup_parts($dir, $files) {
-    $keep = ['settings', 'links', 'collections', 'secret', 'lockouts', 'items', 'stats', 'oldlogs'];
+    $keep = ['settings', 'links', 'collections', 'secret', 'passkeys', 'lockouts', 'items', 'stats', 'oldlogs'];
     $parts = [];
     foreach (owned_plan($dir, $files)['entries'] as $e) {
         if (!in_array($e['kind'], $keep, true)) continue;

@@ -7483,6 +7483,156 @@ $fxTn = new_fixture_dir('titlenopw'); make_jpeg("$fxTn/b.jpg", 72, 50, 20, 90, 3
 $portTn = find_free_port(); start_server($fxTn, $portTn);
 check('[title sign-in] a gallery with no password at all has no link (the title is plain text)', preg_match('~^<h1>[^<]+</h1>$~', $ttH1(http_get("http://127.0.0.1:$portTn/")[1])) === 1, $ttH1(http_get("http://127.0.0.1:$portTn/")[1]));
 
+echo "== passkeys: adding one, signing in with it, and Sign in with passkeys only ==\n";
+
+// A pretend passkey device: a P-256 key, and the bytes a browser would send (CBOR, authenticator data, client data), signed as a phone signs them.
+$pkCbor = function ($v) use (&$pkCbor) {
+    $head = function ($mt, $n) { if ($n < 24) return chr(($mt << 5) | $n); if ($n < 256) return chr(($mt << 5) | 24) . chr($n); if ($n < 65536) return chr(($mt << 5) | 25) . pack('n', $n); return chr(($mt << 5) | 26) . pack('N', $n); };
+    if (is_int($v)) return $v >= 0 ? $head(0, $v) : $head(1, -1 - $v);
+    if (is_string($v)) return $head(3, strlen($v)) . $v;
+    if (is_array($v) && array_key_exists('__b', $v)) return $head(2, strlen($v['__b'])) . $v['__b'];
+    if (is_array($v) && array_key_exists('__map', $v)) { $o = $head(5, count($v['__map'])); foreach ($v['__map'] as $pair) $o .= $pkCbor($pair[0]) . $pkCbor($pair[1]); return $o; }
+    if (is_array($v) && array_is_list($v)) { $o = $head(4, count($v)); foreach ($v as $x) $o .= $pkCbor($x); return $o; }
+    throw new RuntimeException('cbor');
+};
+$pkB64 = fn ($b) => rtrim(strtr(base64_encode($b), '+/', '-_'), '=');
+$pkUnB64 = fn ($s) => base64_decode(strtr($s, '-_', '+/') . str_repeat('=', (4 - strlen($s) % 4) % 4));
+$pkNewKey = function () { $k = openssl_pkey_new(['curve_name' => 'prime256v1', 'private_key_type' => OPENSSL_KEYTYPE_EC]); $d = openssl_pkey_get_details($k); return ['key' => $k, 'x' => str_pad($d['ec']['x'], 32, "\0", STR_PAD_LEFT), 'y' => str_pad($d['ec']['y'], 32, "\0", STR_PAD_LEFT), 'id' => random_bytes(20)]; };
+$pkCose = fn ($dev, $alg = -7, $crv = 1) => $pkCbor(['__map' => [[1, 2], [3, $alg], [-1, $crv], [-2, ['__b' => $dev['x']]], [-3, ['__b' => $dev['y']]]]]);
+$pkAaguid = hex2bin('fbfc3007154e4ecc8c0b6e020557d7bd');   // (iCloud Keychain's)
+
+$fxPk = new_fixture_dir('passkeys'); make_jpeg("$fxPk/a.jpg", 70, 50, 20, 90, 30);
+file_put_contents("$fxPk/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'pk-admin-pw-1', 'PRIVATE_VIEW_PASSWORD' => 'pk-view-pw-1']));
+copy($indexSrc, "$fxPk/index.php");
+$portPk = find_free_port(); start_server($fxPk, $portPk); $basePk = "http://127.0.0.1:$portPk";
+$pkHost = "Host: localhost:$portPk"; $pkOrigin = "http://localhost:$portPk";
+$pkRaw = function (string $url, string $body, array $headers) {   // (a JSON body, as the sign-in page sends it)
+    $ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => implode("\r\n", array_merge(['Content-Type: application/json'], $headers)), 'content' => $body, 'ignore_errors' => true, 'timeout' => 5, 'follow_location' => 0]]);
+    $b = @file_get_contents($url, false, $ctx); $h = $http_response_header ?? []; $st = 0; foreach ($h as $l) if (preg_match('#^HTTP/\S+\s+(\d+)#', $l, $m)) $st = (int) $m[1];
+    return [$st, (string) $b, $h];
+};
+$pkSignIn = function () use ($basePk, $pkHost) { [, , $h] = http_post("$basePk/?admin", ['access_code' => 'pk-admin-pw-1'], [$pkHost], false); $ck = extract_cookie_header($h); return [$ck, extract_csrf_token(http_get("$basePk/?admin", ["Cookie: $ck", $pkHost])[1])]; };
+[$pkCk, $pkCsrf] = $pkSignIn();
+$pkAct = function (array $f, string $ck = '', string $csrf = '') use ($basePk, $pkHost, &$pkCk, &$pkCsrf) {
+    [, $b] = http_post("$basePk/?admin", $f + ['csrf_token' => $csrf !== '' ? $csrf : $pkCsrf], ['X-Requested-With: gallery-fetch', 'Cookie: ' . ($ck !== '' ? $ck : $pkCk), $pkHost]);
+    return json_decode($b, true) ?? ['ok' => false, 'text' => 'not JSON: ' . substr($b, 0, 120)];
+};
+// Make a passkey: begin, answer as a device would ($tweak changes one thing), finish.
+$pkRegister = function ($dev, array $tweak = []) use ($pkAct, $pkCbor, $pkB64, $pkUnB64, $pkCose, $pkAaguid, $pkOrigin) {
+    $b = $pkAct(['action' => 'passkey_reg_begin']);
+    if (!($b['ok'] ?? false)) return ['begin' => $b];
+    $o = $b['options'];
+    $cd = json_encode(['type' => $tweak['type'] ?? 'webauthn.create', 'challenge' => $tweak['challenge'] ?? $o['challenge'], 'origin' => $tweak['origin'] ?? $pkOrigin, 'crossOrigin' => false]);
+    $flags = $tweak['flags'] ?? 0x45;
+    $ad = hash('sha256', $tweak['rp'] ?? $o['rp']['id'], true) . chr($flags) . pack('N', 0) . $pkAaguid . pack('n', strlen($dev['id'])) . $dev['id'] . ($tweak['cose'] ?? $pkCose($dev));
+    $att = $pkCbor(['__map' => [['fmt', 'none'], ['attStmt', ['__map' => []]], ['authData', ['__b' => $ad]]]]);
+    return ['begin' => $b, 'options' => $o] + $pkAct(['action' => 'passkey_reg_finish', 'clientDataJSON' => $pkB64($cd), 'attestationObject' => $pkB64($att)]);
+};
+// Sign in with a passkey, in a browser with no cookies: the page's challenge, then the signed answer.
+$pkAssert = function ($dev, array $tweak = [], array $extraHeaders = []) use ($basePk, $pkHost, $pkB64, $pkOrigin, $pkRaw) {
+    [, $cb, $ch] = http_get("$basePk/?reveal&pk=challenge", [$pkHost]); $c = json_decode($cb, true) ?? []; $ck = extract_cookie_header($ch);
+    if (!($c['ok'] ?? false)) return ['challenge' => $c, 'ok' => false];
+    $cd = json_encode(['type' => $tweak['type'] ?? 'webauthn.get', 'challenge' => $tweak['challenge'] ?? $c['challenge'], 'origin' => $tweak['origin'] ?? $pkOrigin]);
+    $ad = hash('sha256', $tweak['rp'] ?? $c['rpId'], true) . chr($tweak['flags'] ?? 0x05) . pack('N', $tweak['count'] ?? 0);
+    $sigKey = $tweak['signWith'] ?? $dev['key'];
+    openssl_sign($ad . hash('sha256', $cd, true), $sig, $sigKey, OPENSSL_ALGO_SHA256);
+    $body = json_encode(['id' => $pkB64($tweak['id'] ?? $dev['id']), 'clientDataJSON' => $pkB64($cd), 'authenticatorData' => $pkB64($ad), 'signature' => $pkB64($sig)]);
+    $r = $pkRaw("$basePk/?reveal&pk=signin", $body, array_merge([$pkHost, "Cookie: $ck"], $extraHeaders));
+    $j = json_decode($r[1], true) ?? [];
+    $j['status'] = $r[0]; $j['cookie'] = extract_cookie_header($r[2]); $j['body'] = $r[1]; $j['replay'] = fn () => $pkRaw("$basePk/?reveal&pk=signin", $body, [$pkHost, "Cookie: $ck"]);
+    return $j;
+};
+$pkIsOwner = function (?string $ck) use ($basePk, $pkHost) { if (!$ck) return false; [$st, $b] = http_get("$basePk/?admin", ["Cookie: $ck", $pkHost], false); return $st === 200 && extract_csrf_token($b) !== null; };
+$pkPw = function (string $pw, string $where = 'admin') use ($basePk, $pkHost) { [$st, $b, $h] = http_post("$basePk/?$where", ['lens' => $pw], [$pkHost], false); return [$st, extract_cookie_header($h), $b]; };
+
+$pkPage = http_get("$basePk/?admin", ["Cookie: $pkCk", $pkHost])[1];
+[, $pkCh0] = http_get("$basePk/?reveal&pk=challenge", [$pkHost]); $pkCh0 = json_decode($pkCh0, true) ?? [];
+check('[passkeys] Settings has a Passkeys row under the admin password: None yet, Add a passkey, and the passkeys-only switch greyed out until there is one', str_contains($pkPage, 'id="pk-row"') && str_contains($pkPage, 'None yet.') && str_contains($pkPage, 'data-pk="add"') && preg_match('~data-pk="only"[^>]*disabled~', $pkPage) === 1 && strpos($pkPage, '<div class="name">Admin password') < strpos($pkPage, 'id="pk-row"') && strpos($pkPage, 'id="pk-row"') < strpos($pkPage, '<div class="name">Private-view password'), json_encode([str_contains($pkPage, 'id="pk-row"'), str_contains($pkPage, 'None yet.'), str_contains($pkPage, 'data-pk="add"'), preg_match('~data-pk="only"[^>]*disabled~', $pkPage), strpos($pkPage, '>Admin password'), strpos($pkPage, 'id="pk-row"'), strpos($pkPage, '>Private-view password')]));
+check('[passkeys] the sign-in page\'s challenge says nothing about whether a passkey exists (a fresh challenge and the site name, with none kept)', ($pkCh0['ok'] ?? false) === true && strlen((string) ($pkCh0['challenge'] ?? '')) === 43 && ($pkCh0['rpId'] ?? '') === 'localhost', json_encode($pkCh0));
+[, $pkIpCh] = http_get("$basePk/?reveal&pk=challenge"); 
+check('[passkeys] on a bare IP address (browsers refuse passkeys there) the challenge is refused', (json_decode($pkIpCh, true)['ok'] ?? null) === false);
+
+$pkDev = $pkNewKey();
+$pkR1 = $pkRegister($pkDev);
+$pkStore = read_data_file("$fxPk/.gallery-passkeys.php");
+check('[passkeys] adding one: the device\'s answer is checked and the passkey kept, named after where it is kept (iCloud Keychain), public half only', ($pkR1['ok'] ?? false) === true && count($pkR1['list'] ?? []) === 1 && ($pkR1['list'][0]['name'] ?? '') === 'iCloud Keychain' && count($pkStore['keys'] ?? []) === 1 && str_contains(json_encode($pkStore), 'BEGIN PUBLIC KEY') && !str_contains(json_encode($pkStore), 'PRIVATE'), json_encode($pkR1));
+check('[passkeys] the browser is asked for a passkey that stays on the device (discoverable), a verified person (fingerprint, face or PIN), ES256 or RS256, and no attestation', ($pkR1['options']['authenticatorSelection']['userVerification'] ?? '') === 'required' && ($pkR1['options']['authenticatorSelection']['residentKey'] ?? '') === 'required' && array_column($pkR1['options']['pubKeyCredParams'] ?? [], 'alg') === [-7, -257] && ($pkR1['options']['attestation'] ?? '') === 'none' && ($pkR1['options']['rp']['id'] ?? '') === 'localhost');
+[$pkFileSt, $pkFileBody] = http_get("$basePk/.gallery-passkeys.php", [$pkHost]);
+check('[passkeys] the passkeys file can\'t be read from the web', !str_contains($pkFileBody, 'BEGIN PUBLIC KEY'), (string) $pkFileSt);
+
+$pkBad = [];
+foreach (['no fingerprint/PIN' => ['flags' => 0x41], 'another site' => ['rp' => 'evil.example'], 'another origin' => ['origin' => 'https://evil.example'], 'a sign-in, not a new key' => ['type' => 'webauthn.get'], 'a made-up challenge' => ['challenge' => $pkB64(random_bytes(32))], 'a P-384 key' => ['cose' => $pkCose($pkNewKey(), -35, 2)]] as $what => $tw) {
+    $r = $pkRegister($pkNewKey(), $tw); $pkBad[$what] = ($r['ok'] ?? null) === false && ($r['text'] ?? '') !== '' ? 'refused' : json_encode($r);
+}
+check('[passkeys] a new passkey is refused when the device didn\'t verify the person, it is for another site or origin, it is a sign-in answer, the challenge is not this one, or the key is a kind not accepted', !array_filter($pkBad, fn ($v) => $v !== 'refused') && count(read_data_file("$fxPk/.gallery-passkeys.php")['keys'] ?? []) === 1, json_encode($pkBad));
+
+// Signing in.
+$pkS1 = $pkAssert($pkDev);
+check('[passkeys] signing in with it, in a browser with no cookies: signed in as the owner (the admin opens)', ($pkS1['ok'] ?? false) === true && $pkIsOwner($pkS1['cookie']), json_encode(array_diff_key($pkS1, ['replay' => 1])));
+$pkStore2 = read_data_file("$fxPk/.gallery-passkeys.php"); $pkK = array_values($pkStore2['keys'])[0];
+check('[passkeys] its last use is noted (time and address)', ($pkK['used'] ?? 0) >= time() - 30 && ($pkK['usedIp'] ?? '') !== '');
+[$pkRep] = ($pkS1['replay'])();
+$pkRepJ = json_decode(($pkS1['replay'])()[1], true);
+check('[passkeys] the same answer sent again is refused (each challenge is used once)', ($pkRepJ['ok'] ?? null) === false);
+$pkBadS = [];
+$pkOther = $pkNewKey();
+foreach (['signed by another key' => ['signWith' => $pkOther['key']], 'no fingerprint/PIN' => ['flags' => 0x01], 'another site' => ['rp' => 'evil.example'], 'another origin' => ['origin' => 'https://evil.example'], 'a new-key answer' => ['type' => 'webauthn.create'], 'a made-up challenge' => ['challenge' => $pkB64(random_bytes(32))], 'an unknown passkey' => ['id' => random_bytes(20)]] as $what => $tw) {
+    $r = $pkAssert($pkDev, $tw); $pkBadS[$what] = ($r['ok'] ?? null) === false && !$pkIsOwner($r['cookie']) ? 'refused' : json_encode(array_diff_key($r, ['replay' => 1]));
+}
+$pkLocked = $pkAssert($pkDev);
+check('[passkeys] wrong passkey answers count against the same sign-in lockout as wrong passwords: after the run of bad ones above, even a good one waits', ($pkLocked['status'] ?? 0) === 429 && !$pkIsOwner($pkLocked['cookie']), json_encode(array_diff_key($pkLocked, ['replay' => 1])));
+@unlink("$fxPk/.gallery-login-attempts.php");
+check('[passkeys] a sign-in is refused, with no session, when it is signed by another key, the person wasn\'t verified, it is for another site or origin, it is the wrong kind of answer, the challenge is made up, or the passkey isn\'t kept', !array_filter($pkBadS, fn ($v) => $v !== 'refused'), json_encode($pkBadS));
+@unlink("$fxPk/.gallery-login-attempts.php");
+$pkXs = $pkAssert($pkDev, [], ['Sec-Fetch-Site: cross-site']);
+check('[passkeys] a sign-in posted from another site is refused before anything is looked at', ($pkXs['status'] ?? 0) === 403 && !$pkIsOwner($pkXs['cookie']));
+$pkC1 = $pkAssert($pkDev, ['count' => 7]); $pkC2 = $pkAssert($pkDev, ['count' => 7]); $pkC3 = $pkAssert($pkDev, ['count' => 8]);
+check('[passkeys] a device that counts its uses: a count that does not go up is refused (a copy of the key), a higher one is fine', ($pkC1['ok'] ?? false) === true && ($pkC2['ok'] ?? null) === false && ($pkC3['ok'] ?? false) === true);
+$pkPage2 = http_get("$basePk/?admin", ["Cookie: $pkCk", $pkHost])[1];
+check('[passkeys] the list shows it: its name, added, and last used', str_contains($pkPage2, 'class="pk-title">iCloud Keychain</b>') && str_contains($pkPage2, 'last used') && !preg_match('~data-pk="only"[^>]*disabled~', $pkPage2));
+
+// Adding needs a recent sign-in: a browser that was only remembered (its session gone, its token kept) can't add one.
+$pkTokOnly = implode('; ', array_filter(explode('; ', (string) $pkCk), fn ($c) => !str_starts_with($c, 'gallery_admin_')));
+$pkResumed = http_get("$basePk/?admin", ["Cookie: $pkTokOnly", $pkHost], false); $pkResCk = trim($pkTokOnly . '; ' . (string) extract_cookie_header($pkResumed[2]), '; ');
+$pkNotFresh = $pkAct(['action' => 'passkey_reg_begin'], $pkResCk, (string) extract_csrf_token($pkResumed[1]));
+check('[passkeys] adding a passkey from a session that was only resumed (no sign-in in the last 15 minutes) is refused, and says why', ($pkNotFresh['ok'] ?? null) === false && str_contains((string) ($pkNotFresh['text'] ?? ''), '15 minutes') && extract_csrf_token($pkResumed[1]) !== null, json_encode($pkNotFresh));
+
+// Rename, then Sign in with passkeys only.
+$pkId = array_keys(read_data_file("$fxPk/.gallery-passkeys.php")['keys'])[0];
+$pkRn = $pkAct(['action' => 'passkey_rename', 'id' => $pkId, 'name' => '  My   iPhone ']);
+$pkRnBad = $pkAct(['action' => 'passkey_rename', 'id' => $pkId, 'name' => str_repeat('x', 61)]);
+check('[passkeys] Rename keeps a tidy name (1 to 60 characters)', ($pkRn['ok'] ?? false) === true && ($pkRn['list'][0]['name'] ?? '') === 'My iPhone' && ($pkRnBad['ok'] ?? null) === false, json_encode([$pkRn, $pkRnBad]));
+$pkOn = $pkAct(['action' => 'passkeys_only', 'on' => '1']);
+$pkCfg = read_data_file("$fxPk/.gallery-config.php");
+check('[passkeys only] turning it on writes PASSKEYS_ONLY in the settings file, and hands the page the file\'s new fingerprint (so Settings still saves)', ($pkOn['ok'] ?? false) === true && ($pkCfg['PASSKEYS_ONLY'] ?? null) === true && ($pkOn['hash'] ?? '') === md5((string) file_get_contents("$fxPk/.gallery-config.php")), json_encode($pkOn));
+@unlink("$fxPk/.gallery-login-attempts.php");
+[$pkPwSt1, $pkPwCk1, $pkPwB1] = $pkPw('pk-admin-pw-1', 'admin'); [$pkPwSt2, $pkPwCk2] = $pkPw('pk-admin-pw-1', 'reveal');
+[, , $pkBasicH] = http_get("$basePk/?admin", ['Authorization: Basic ' . base64_encode('x:pk-admin-pw-1'), $pkHost], false);
+check('[passkeys only] then the admin password is refused like a wrong one, in both boxes and as a script\'s password: no session', str_contains($pkPwB1, 'Out of focus.') && !$pkIsOwner($pkPwCk1) && !$pkIsOwner($pkPwCk2) && !$pkIsOwner(extract_cookie_header($pkBasicH)));
+@unlink("$fxPk/.gallery-login-attempts.php");
+[$pkVSt, $pkVCk] = $pkPw('pk-view-pw-1', 'reveal');
+check('[passkeys only] the private-view password still works', $pkVSt === 302 && (string) $pkVCk !== '' && !$pkIsOwner($pkVCk));
+$pkStill = $pkAssert($pkDev, ['count' => 9]);   // (this device counts its uses: it was at 8)
+check('[passkeys only] and a passkey still signs in', ($pkStill['ok'] ?? false) === true, json_encode(array_diff_key($pkStill, ['replay' => 1])));
+$pkRmLast = $pkAct(['action' => 'passkey_remove', 'id' => $pkId]);
+check('[passkeys only] the only passkey can\'t be removed while it is on (the Remove button is greyed out too)', ($pkRmLast['ok'] ?? null) === false && count(read_data_file("$fxPk/.gallery-passkeys.php")['keys'] ?? []) === 1 && preg_match('~data-pk="remove" disabled~', http_get("$basePk/?admin", ["Cookie: $pkCk", $pkHost])[1]) === 1);
+$pkDev2 = $pkNewKey(); $pkR2 = $pkRegister($pkDev2);
+$pkRm1 = $pkAct(['action' => 'passkey_remove', 'id' => $pkId]);
+check('[passkeys only] with a second one added, the first can be removed; the removed one no longer signs in, the other does', ($pkR2['ok'] ?? false) === true && ($pkRm1['ok'] ?? false) === true && ($pkAssert($pkDev, ['count' => 10])['ok'] ?? null) === false && ($pkAssert($pkDev2)['ok'] ?? false) === true);
+// Lost every passkey: the file is gone (or PASSKEYS_ONLY set to false on the server): the password works again.
+rename("$fxPk/.gallery-passkeys.php", "$fxPk/pk-aside.php");
+[, $pkLostCk] = $pkPw('pk-admin-pw-1', 'admin');
+rename("$fxPk/pk-aside.php", "$fxPk/.gallery-passkeys.php");
+check('[passkeys only] with no passkey kept (the file gone), the switch can\'t lock the owner out: the password signs in', $pkIsOwner($pkLostCk));
+$pkOff = $pkAct(['action' => 'passkeys_only', 'on' => '']);
+[, $pkBackCk] = $pkPw('pk-admin-pw-1', 'admin');
+check('[passkeys only] turning it off (from a fresh sign-in) lets the password in again, and the setting leaves the file', ($pkOff['ok'] ?? false) === true && !array_key_exists('PASSKEYS_ONLY', read_data_file("$fxPk/.gallery-config.php")) && $pkIsOwner($pkBackCk), json_encode($pkOff));
+$pkAct(['action' => 'passkey_remove', 'id' => array_keys(read_data_file("$fxPk/.gallery-passkeys.php")['keys'])[0]]);
+$pkOn0 = $pkAct(['action' => 'passkeys_only', 'on' => '1']);
+check('[passkeys only] with no passkey it can\'t be turned on', ($pkOn0['ok'] ?? null) === false && !array_key_exists('PASSKEYS_ONLY', read_data_file("$fxPk/.gallery-config.php")));
+$pkSrc = (string) file_get_contents($indexSrc);
+check('[passkeys] the sign-in page asks the browser for passkeys only (autocomplete "webauthn", never "username"), and an empty box with Return opens the device\'s prompt', str_contains($pkSrc, "box.setAttribute('autocomplete', 'webauthn')") && !str_contains($pkSrc, "'username webauthn'") && str_contains($pkSrc, "e.key !== 'Enter' || box.value !== ''"));
+
 echo "== renamed photos keep their settings; a private photo that can't be matched holds back what might be it ==\n";
 
 $fxRn = new_fixture_dir('renamed'); foreach (['A', 'B', 'C', 'D'] as $d) mkdir("$fxRn/$d", 0775, true);

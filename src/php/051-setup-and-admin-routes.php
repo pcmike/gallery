@@ -122,26 +122,20 @@ function run_admin_route($dir, $files, $groups, $folderGroupKeys, $explicitGroup
         $basicSupplied = isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']);
         $formPass = !isset($_POST['action']) ? login_form_password() : null;
         if ($basicSupplied && $formPass === null) {
-            if (!admin_credentials_valid()) {
+            if (passkeys_only_active() || !admin_credentials_valid()) {   // (with Sign in with passkeys only on, the password is refused like a wrong one)
                 login_throttle_record_failure($dir, 'admin', $ip);
                 admin_reject_saved_credentials();
                 return;
             }
         } elseif ($formPass !== null) {
-            if (!password_matches(ADMIN_PASSWORD, $formPass)) {
+            if (passkeys_only_active() || !password_matches(ADMIN_PASSWORD, $formPass)) {
                 login_throttle_record_failure($dir, 'admin', $ip);
                 render_login_page('Enter your access code', '', 'Out of focus.');
                 return;
             }
             // A fresh session id at the moment of login, so nothing issued
-            // before it can ever be a logged-in session.
-            admin_start_session();
-            session_regenerate_id(true);
-            $upgraded = upgrade_plaintext_passwords();
-            $_SESSION['admin_auth'] = admin_session_marker($upgraded['ADMIN_PASSWORD'] ?? null);
-            login_throttle_record_success($dir, 'admin', $ip);
-            set_admin_reveal_cookie($upgraded['ADMIN_PASSWORD'] ?? null);
-            admin_session_bind(true);
+            // before it can ever be a logged-in session (the same step a passkey sign-in ends in).
+            owner_signin_complete($dir);
             header('Location: ?' . (($_SERVER['QUERY_STRING'] ?? '') !== '' ? $_SERVER['QUERY_STRING'] : 'admin'), true, 303);
             return;
         } else {

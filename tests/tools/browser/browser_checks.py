@@ -1904,7 +1904,7 @@ try:
     tog("TRACK_VIEWS"); b.drain(1.0)
     ok('"TRACK_VIEWS": true' in cfg() and state("TRACK_VIEWS") == "Saved." and b.js("window.__confirms.length") == 0, "flipping a harmless switch saves it on the spot, with no Save button and no question", f"{state('TRACK_VIEWS')!r} {cfg()!r}")
     ok(b.js("window.__stay") == "same page", "...without reloading the page")
-    lefts = b.js("[...document.querySelectorAll('.site-row .switch')].filter(e => !e.closest('.sortfirst') && e.getBoundingClientRect().width > 0).map(e => Math.round(e.getBoundingClientRect().left))")   # (only the ordinary rows that are showing: some are hidden while their parent switch is off; the "Put first" list has its own layout)
+    lefts = b.js("[...document.querySelectorAll('.site-row .switch')].filter(e => !e.closest('.sortfirst') && !e.closest('.pk-only') && e.getBoundingClientRect().width > 0).map(e => Math.round(e.getBoundingClientRect().left))")   # (only the ordinary rows that are showing: some are hidden while their parent switch is off; the "Put first" list has its own layout)
     ok(max(lefts) - min(lefts) <= 2, "...and the status message doesn't push that switch out of line with the others", str(lefts))
     # something that publishes content has its warning in orange text on the row, never in a dialog
     ok(b.js("(() => { const r = document.querySelector('input[name=set_ENABLE_VIDEO][type=checkbox]').closest('.site-row'); const w = r.querySelector('.effect[data-effect=off]'); return !!w && !w.hidden && getComputedStyle(w).display !== 'none' && getComputedStyle(w).color.startsWith('rgb(245, 166, 35)') && /video/i.test(w.textContent); })()"), "turning on videos is explained by orange text already on its row, saying what it does")
@@ -5917,6 +5917,72 @@ try:
         ok("Paris%2Fd-copy.jpg" in vis_ and "Paris%2Fcopy.jpg" not in vis_, "[held ui] a visitor sees the file that was made public, and never saw the private one", str(len(vis_)))
     finally:
         srvH2.terminate(); srvH2.wait()
+    print("== passkeys: added in Settings, then signing in with one (Chromium's virtual passkey device) ==")
+    SITE_PK = WORK + "/sitepk"; os.makedirs(SITE_PK + "/Trips")
+    shutil.copy(HERE + "/../../../index.php", SITE_PK + "/index.php"); os.utime(SITE_PK + "/index.php", (time.time() - 3600,) * 2)
+    subprocess.run(["php", "-r", "$i=imagecreatetruecolor(300,200); imagefill($i,0,0,imagecolorallocate($i,90,120,160)); imagejpeg($i,$argv[1]);", SITE_PK + "/Trips/a.jpg"], check=True)
+    pkhash = subprocess.run(["php", "-r", "echo password_hash($argv[1], PASSWORD_BCRYPT);", "pk-admin-pw"], capture_output=True, text=True).stdout
+    open(SITE_PK + "/.gallery-config.php", "w").write("<?php http_response_code(404); exit; ?>\n" + json.dumps({"ADMIN_PASSWORD": pkhash, "AUTO_GROUP_BY_FOLDER": True}) + "\n")
+    spk_ = socket.socket(); spk_.bind(("127.0.0.1", 0)); PPK = spk_.getsockname()[1]; spk_.close(); BPK = f"http://localhost:{PPK}"   # (browsers allow passkeys on a name, never on a bare IP address)
+    srvPK = subprocess.Popen([os.environ.get("PHP_SERVER", "php"), "-S", f"127.0.0.1:{PPK}", "-t", SITE_PK], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    pk_auth = None; pk_script = None
+    def pk_signout():
+        for c in b.call("Network.getAllCookies").get("cookies", []): b.call("Network.deleteCookies", {"name": c["name"], "domain": c["domain"], "path": c["path"]})
+    def pk_enter():
+        b.js("document.getElementById('lens').focus()")
+        b.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
+        b.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
+    def pk_password(pw):
+        b.goto(BPK + "/?admin", 1.5); b.js("document.getElementById('lens').focus()"); b.call("Input.insertText", {"text": pw}); b.js("document.querySelector('form').requestSubmit()"); b.drain(1.8)
+    def pk_owner():
+        return b.js("!document.getElementById('lens') && /Admin/.test(document.title)")
+    try:
+        b.call("Network.setExtraHTTPHeaders", {"headers": {}}); b.viewport(1280, 900)
+        # the device says it never offers autofill here: each sign-in below is the one asked for (the autofill path gets its own check)
+        pk_script = b.call("Page.addScriptToEvaluateOnNewDocument", {"source": "if (window.PublicKeyCredential) PublicKeyCredential.isConditionalMediationAvailable = function () { return Promise.resolve(false); };"})["identifier"]
+        b.call("WebAuthn.enable", {"enableUI": False})
+        pk_auth = b.call("WebAuthn.addVirtualAuthenticator", {"options": {"protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True, "isUserVerified": True, "automaticPresenceSimulation": True}})["authenticatorId"]
+        pk_signout(); pk_password("pk-admin-pw")
+        b.goto(BPK + "/?admin&classic=1#settings", 2.0)
+        b.js("document.querySelector('[data-pk=add]').click()"); b.drain(3.0)
+        st_ = b.js("({state: document.querySelector('#pk-row .rowstate').textContent, nameOpen: !document.querySelector('.pk-name').hidden})")
+        ok(st_["state"] == "Added" and st_["nameOpen"] and len(b.call("WebAuthn.getCredentials", {"authenticatorId": pk_auth})["credentials"]) == 1, "[passkeys] Add a passkey on this device: the device makes one, the row says Added and asks for a name", str(st_))
+        b.js("document.querySelector('.pk-name input').value = 'Test laptop'; document.querySelector('[data-pk=name-save]').click()"); b.drain(1.5)
+        ok(b.js("[...document.querySelectorAll('.pk-item .pk-title')].map(e => e.textContent)") == ["Test laptop"] and b.js("document.querySelector('.pk-name').hidden") and not b.js("document.querySelector('input[data-pk=only]').disabled"), "[passkeys] ...it is listed under its name, and the passkeys-only switch can now be turned on")
+        # signing in: an empty box and Return opens the device's prompt
+        pk_signout(); b.goto(BPK + "/?admin", 1.5)
+        ok(b.js("!!document.getElementById('lens')"), "[passkeys] signed out, the sign-in page is the same bare box")
+        pk_enter(); b.drain(3.0)
+        ok(pk_owner(), "[passkeys] an empty box and Return signs in with the passkey (the admin opens)", b.js("location.href"))
+        # autofill: a browser that offers passkeys in the box's suggestions (the virtual device answers by itself; a person taps the suggestion)
+        b.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": pk_script}); pk_script = None
+        pk_signout(); b.goto(BPK + "/?reveal&folder=Trips", 3.0)
+        ok(b.js("location.search") == "?folder=Trips" and b.js("!!document.querySelector('header h1 a.title-admin[href*=admin]')"), "[passkeys] the box's own suggestions (autofill) sign in too, and bring you back to the folder you were on, as the owner", b.js("location.href"))
+        pk_script = b.call("Page.addScriptToEvaluateOnNewDocument", {"source": "if (window.PublicKeyCredential) PublicKeyCredential.isConditionalMediationAvailable = function () { return Promise.resolve(false); };"})["identifier"]
+        # Sign in with passkeys only: asked first, then the password is refused at the box
+        pk_signout(); pk_password("pk-admin-pw"); b.goto(BPK + "/?admin&classic=1&r=2#settings", 2.0)
+        b.js("document.querySelector('input[data-pk=only]').click()"); b.drain(0.4)
+        ask_ = b.js("({ask: !document.querySelector('.pk-only-ask').hidden, text: document.querySelector('.pk-only-ask .warn-note').textContent, checked: document.querySelector('input[data-pk=only]').checked})")
+        ok(ask_["ask"] and "only this passkey signs in" in ask_["text"] and not ask_["checked"], "[passkeys only] flipping the switch asks first, in place (with one passkey: \"only this passkey\"), and nothing changes yet", str(ask_))
+        b.js("document.querySelector('[data-pk=only-yes]').click()"); b.drain(1.5)
+        on_ = b.js("({checked: document.querySelector('input[data-pk=only]').checked, pwNote: !document.querySelector('.pk-pw-note').hidden, rmOff: document.querySelector('.pk-item [data-pk=remove]').disabled, last: !!document.querySelector('.pk-lastnote')})")
+        ok(on_["checked"] and on_["pwNote"] and on_["rmOff"] and on_["last"] and '"PASSKEYS_ONLY": true' in open(SITE_PK + "/.gallery-config.php").read().replace('":true', '": true'), "[passkeys only] Turn on: the switch is on, the password row says it is refused, and the only passkey's Remove is greyed out with a note", str(on_))
+        pk_signout(); pk_password("pk-admin-pw")
+        ok(not pk_owner() and b.js("(document.querySelector('.miss') || {}).textContent") == "Out of focus.", "[passkeys only] then the admin password typed in the box is refused like a wrong one")
+        pk_signout(); b.goto(BPK + "/?admin", 1.5); pk_enter(); b.drain(3.0)
+        ok(pk_owner(), "[passkeys only] ...and the passkey still signs in")
+        # the phone: the list's buttons go under the text, nothing squeezed
+        b.viewport(390, 844, True); b.goto(BPK + "/?admin&classic=1&r=3#settings", 2.0)
+        ph_ = b.js("(() => { const m = document.querySelector('.pk-item .pk-main').getBoundingClientRect(), bt = document.querySelector('.pk-item .pk-btns').getBoundingClientRect(), it = document.querySelector('.pk-item').getBoundingClientRect(); return {main: Math.round(m.width), item: Math.round(it.width), below: bt.top >= m.bottom - 1, wide: document.documentElement.scrollWidth > innerWidth}; })()")
+        ok(ph_["main"] >= ph_["item"] - 30 and ph_["below"] and not ph_["wide"], "[passkeys, phone] the passkey's name and details take the card's width and its buttons go under them; nothing scrolls sideways", str(ph_))
+        b.viewport(1280, 900)
+    finally:
+        if pk_script: b.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": pk_script})
+        if pk_auth: b.call("WebAuthn.removeVirtualAuthenticator", {"authenticatorId": pk_auth})
+        try: b.call("WebAuthn.disable")
+        except Exception: pass
+        srvPK.terminate(); srvPK.wait()
 except Exception as e:
     fails += 1; print("  FAIL  the browser run crashed:", type(e).__name__, e)
 finally:

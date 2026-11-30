@@ -68,7 +68,7 @@ More: [Getting started](docs/guide/getting-started.md), with recipes for a plain
 
 - **Albums and notes:** folders (as cover cards, or flattened into one page, folder by folder, with pills to jump between them), captions, places, Markdown notes with sold/reserved markers, photo order you control. [Notes, folders and the viewer](docs/guide/notes-and-folders.md)
 - **Private items and share links:** hide photos, then send links that show only what you choose, and see who looked at what in the Visitors tab (it needs PHP's SQLite). [Private items, share links and sharing](docs/guide/private-and-sharing.md)
-- **The admin:** a shell on computers, a bottom bar on phones, a health check, a list of every signed-in browser with its address history. [The admin](docs/guide/admin.md)
+- **The admin:** a shell on computers, a bottom bar on phones, a health check, a list of every signed-in browser with its address history, and passkeys (sign in with your fingerprint or face; optionally passkeys only). [The admin](docs/guide/admin.md)
 - **Settings:** every setting, its default and where to change it. [Settings](docs/guide/settings.md)
 - **Servers:** locking down the data files, nginx and Apache rules, troubleshooting, security. [The server](docs/guide/server.md)
 - **Upgrading:** what changes at each version, and what to back up. [Upgrading and backups](docs/guide/upgrading.md)

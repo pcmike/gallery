@@ -179,6 +179,7 @@ function run_reveal_route($dir) {
         render_https_required_page();
         return;
     }
+    if (isset($_GET['pk'])) { passkey_signin_route($dir); return; }   // (the sign-in page's passkey: a challenge, then the browser's answer)
     $ip = client_ip();
     // One plain prompt, whichever password it turns out to be.
     $heading = 'Enter your access code';
@@ -198,7 +199,7 @@ function run_reveal_route($dir) {
         render_lockout_page('Out of focus for a moment', 'Too many tries from your connection. Hold still for a moment.', max(login_throttle_wait($dir, 'reveal', $ip), login_throttle_wait($dir, 'admin', $ip)));
         return;
     }
-    $asAdmin = is_string($supplied) && ADMIN_PASSWORD !== '' && password_matches(ADMIN_PASSWORD, $supplied);
+    $asAdmin = is_string($supplied) && ADMIN_PASSWORD !== '' && !passkeys_only_active() && password_matches(ADMIN_PASSWORD, $supplied);   // (with Sign in with passkeys only on, the admin password is refused like a wrong one)
     $asViewer = !$asAdmin && is_string($supplied) && PRIVATE_VIEW_PASSWORD !== '' && password_matches(PRIVATE_VIEW_PASSWORD, $supplied);
     if (!$asAdmin && !$asViewer) {
         if (isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']) || $formPass !== null) {
@@ -220,12 +221,7 @@ function run_reveal_route($dir) {
     if ($asAdmin) {
         // The owner: a fresh admin session, exactly as the admin's own sign-in makes one, then back to the very page they
         // were on (the title leads on to the admin).
-        admin_start_session();
-        session_regenerate_id(true);
-        $_SESSION['admin_auth'] = admin_session_marker($upgraded['ADMIN_PASSWORD'] ?? null);
-        login_throttle_record_success($dir, 'admin', $ip);
-        set_admin_reveal_cookie($upgraded['ADMIN_PASSWORD'] ?? null);
-        admin_session_bind(true);
+        owner_signin_complete($dir, $upgraded);
         header('Location: ./' . $backPage, true, 303);
         return;
     }
