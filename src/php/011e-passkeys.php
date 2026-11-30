@@ -263,7 +263,7 @@ function passkey_registration_options() {
     return [
         'challenge' => b64url_enc(passkey_new_challenge('reg')),
         'rp' => ['id' => passkey_rp_id(), 'name' => $title !== '' ? text_clip($title, 60) : 'Gallery'],
-        'user' => ['id' => $uid, 'name' => 'owner@' . passkey_rp_id(), 'displayName' => 'Gallery owner (' . passkey_rp_id() . ')'],
+        'user' => ['id' => $uid, 'name' => ($who = ($title !== '' ? text_clip($title, 50) : 'Gallery') . ' admin'), 'displayName' => $who],   // (what the device lists the passkey as: the gallery's title and "admin", e.g. "Photos admin")
         'pubKeyCredParams' => [['type' => 'public-key', 'alg' => -7], ['type' => 'public-key', 'alg' => -257]],
         'authenticatorSelection' => ['residentKey' => 'required', 'requireResidentKey' => true, 'userVerification' => 'required'],
         'attestation' => 'none',

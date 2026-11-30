@@ -7503,6 +7503,7 @@ $pkAaguid = hex2bin('fbfc3007154e4ecc8c0b6e020557d7bd');   // (iCloud Keychain's
 
 $fxPk = new_fixture_dir('passkeys'); make_jpeg("$fxPk/a.jpg", 70, 50, 20, 90, 30);
 file_put_contents("$fxPk/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'pk-admin-pw-1', 'PRIVATE_VIEW_PASSWORD' => 'pk-view-pw-1']));
+write_data_file("$fxPk/.gallery-items.php", ['displayName' => 'Photos', 'items' => [], 'groups' => []]);   // (the gallery's title: the passkey is listed on the device as "Photos admin")
 copy($indexSrc, "$fxPk/index.php");
 $portPk = find_free_port(); start_server($fxPk, $portPk); $basePk = "http://127.0.0.1:$portPk";
 $pkHost = "Host: localhost:$portPk"; $pkOrigin = "http://localhost:$portPk";
@@ -7556,7 +7557,8 @@ $pkDev = $pkNewKey();
 $pkR1 = $pkRegister($pkDev);
 $pkStore = read_data_file("$fxPk/.gallery-passkeys.php");
 check('[passkeys] adding one: the device\'s answer is checked and the passkey kept, named after where it is kept (iCloud Keychain), public half only', ($pkR1['ok'] ?? false) === true && count($pkR1['list'] ?? []) === 1 && ($pkR1['list'][0]['name'] ?? '') === 'iCloud Keychain' && count($pkStore['keys'] ?? []) === 1 && str_contains(json_encode($pkStore), 'BEGIN PUBLIC KEY') && !str_contains(json_encode($pkStore), 'PRIVATE'), json_encode($pkR1));
-check('[passkeys] the browser is asked for a passkey that stays on the device (discoverable), a verified person (fingerprint, face or PIN), ES256 or RS256, and no attestation', ($pkR1['options']['authenticatorSelection']['userVerification'] ?? '') === 'required' && ($pkR1['options']['authenticatorSelection']['residentKey'] ?? '') === 'required' && array_column($pkR1['options']['pubKeyCredParams'] ?? [], 'alg') === [-7, -257] && ($pkR1['options']['attestation'] ?? '') === 'none' && ($pkR1['options']['rp']['id'] ?? '') === 'localhost');
+check('[passkeys] the browser is asked for a passkey that stays on the device (discoverable), a verified person (fingerprint, face or PIN), ES256 or RS256, and no attestation', ($pkR1['options']['authenticatorSelection']['userVerification'] ?? '') === 'required' && ($pkR1['options']['authenticatorSelection']['residentKey'] ?? '') === 'required' && array_column($pkR1['options']['pubKeyCredParams'] ?? [], 'alg') === [-7, -257] && ($pkR1['options']['attestation'] ?? '') === 'none' && ($pkR1['options']['rp']['id'] ?? '') === 'localhost', json_encode($pkR1['options']['user'] ?? null));
+check('[passkeys] the device lists the passkey under the gallery\'s title and "admin" (Photos admin), not an email-like name', ($pkR1['options']['user']['name'] ?? '') === 'Photos admin' && ($pkR1['options']['user']['displayName'] ?? '') === 'Photos admin' && ($pkR1['options']['rp']['name'] ?? '') === 'Photos', json_encode($pkR1['options']['user'] ?? null));
 [$pkFileSt, $pkFileBody] = http_get("$basePk/.gallery-passkeys.php", [$pkHost]);
 check('[passkeys] the passkeys file can\'t be read from the web', !str_contains($pkFileBody, 'BEGIN PUBLIC KEY'), (string) $pkFileSt);
 
