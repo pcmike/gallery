@@ -132,3 +132,10 @@ Let the owner see how many galleries run which version.
 - **Sketch:** read the cache file before the settings (so a newer cache implies newer settings are being written), or re-read the settings when an entry's file is missing and the cache has no fingerprint for it.
 - **Note:** held back because it needs two requests landing within the same few milliseconds as a rename, and has no deterministic test.
 
+
+## Sign in on another device by approving it from your phone
+*A maybe: for a browser that can't use a passkey (a car's or a TV's), probably only the owner would use it.*
+
+- **Today:** the admin is signed in with the password (and, from 2.6.8, a passkey). A passkey kept on a phone can be used in another browser only if that browser offers the "use a phone" QR-code step, which a car's browser may not.
+- **Sketch:** a quiet address on the sign-in page shows a short one-time code in the new browser; on the phone, already signed in, the owner types it into the admin, sees which browser is asking (its kind and address), and presses Approve; the new browser is then signed in through the same finishing step as a password or passkey sign-in. The code works once, for a few minutes, and wrong codes count against the sign-in lockout like wrong passwords.
+- **Note:** held back (owner, 2026-11-29) until it is known whether a passkey's QR-code step works in the owner's car browser; if it does, this is not needed.
