@@ -1,7 +1,8 @@
 /* -----------------------------------------------------------------------
  * Passkeys: the owner signs in to the admin with a fingerprint, a face or a device's PIN (WebAuthn), as well as with the admin password,
  * or instead of it (PASSKEYS_ONLY). Checked here by hand, with no library: the browser's answer is read (CBOR), its site, challenge and
- * origin are compared, the person must have been verified on the device (not only present), and the signature is checked with the public
+ * origin are compared, the person must have been verified on the device to make a passkey or to confirm a sensitive change (an ordinary sign-in
+ * lets the device decide, and records whether it did), and the signature is checked with the public
  * key kept when the passkey was added (openssl). Only ES256 and RS256 keys are asked for and accepted. A passkey sign-in ends in the very
  * same step as a password sign-in (owner_signin_complete), so the session, the list of signed-in browsers (and each one's history), and the lockouts are the same.
  * The passkeys are kept in .gallery-passkeys.php beside index.php (a data file: unreadable from the web): their public keys, names and use.
@@ -183,13 +184,15 @@ function passkey_auth_data($ad) {
     return ['rp' => substr($ad, 0, 32), 'flags' => ord($ad[32]), 'count' => unpack('N', substr($ad, 33, 4))[1], 'rest' => substr($ad, 37)];
 }
 
-/** The common checks on authenticatorData: this site, the person present (UP) and verified on the device (UV). Returns '' or why not. */
-function passkey_check_auth_data($a) {
+/** The common checks on authenticatorData: this site, the person present (UP), and, when $needVerified, verified on the device (UV: a
+ *  fingerprint, a face or the device's password). Making a passkey and confirming a sensitive change need UV; an ordinary sign-in does not
+ *  (the device verifies when it easily can, and the session records whether it did). Returns '' or why not. */
+function passkey_check_auth_data($a, $needVerified = true) {
     if ($a === null) return 'short authenticator data';
     $rp = passkey_rp_id();
     if ($rp === '' || !hash_equals(hash('sha256', $rp, true), $a['rp'])) return 'another site';
     if (!($a['flags'] & 0x01)) return 'not present';
-    if (!($a['flags'] & 0x04)) return 'not verified';
+    if ($needVerified && !($a['flags'] & 0x04)) return 'not verified';
     return '';
 }
 
@@ -309,22 +312,31 @@ function passkey_register($clientDataB64, $attObjB64) {
     return ['ok' => true, 'id' => $id, 'name' => $provider !== '' ? $provider : 'Passkey', 'provider' => $provider];
 }
 
-/** Checks a sign-in answer from the browser against the kept passkeys. Returns the passkey's id, or '' when it doesn't check out. Never says why to
- *  the visitor (the page answers as for a wrong password); the reason is left in $why for the tests. */
-function passkey_verify_assertion($idB64, $clientDataB64, $authDataB64, $sigB64, &$why = null) {
+/** Checks an answer from the browser (a passkey used) against the kept passkeys. Returns the passkey's id, or '' when it doesn't check out. Never says
+ *  why to the visitor (the page answers as for a wrong password); the reason is left in $why for the tests. $mode 'signin': the challenge is one
+ *  of the sign-in page's (signed, five minutes, used once) and the person need not have been verified; $mode 'confirm': the challenge is this
+ *  admin session's own and the person must have been verified (a sensitive change). $verified says whether the device verified the person. */
+function passkey_verify_assertion($idB64, $clientDataB64, $authDataB64, $sigB64, &$why = null, $mode = 'signin', &$verified = null) {
+    $verified = false;
     $cd = b64url_dec($clientDataB64); $ad = b64url_dec($authDataB64); $sig = b64url_dec($sigB64);
     if (!is_string($idB64) || $cd === null || $ad === null || $sig === null || strlen($cd) > 4096 || strlen($ad) > 4096 || strlen($sig) > 1024) { $why = 'unreadable'; return ''; }
-    // The challenge the browser signed: one this gallery made for this site in the last five minutes, used once. A stale or used one is no
-    // guess at anything (a page left open, a second tab): $why 'challenge', which the route does not count against the lockout.
-    $cj = json_decode((string) $cd, true);
-    $challenge = is_array($cj) ? b64url_dec($cj['challenge'] ?? null) : null;
-    if (!passkey_signin_challenge_ok($challenge) || !passkey_challenge_use($challenge)) { $why = 'challenge'; return ''; }
+    // The challenge the browser signed. Sign-in: one this gallery made for this site in the last five minutes, used once; a stale or used one is
+    // no guess at anything (a page left open, a second tab): $why 'challenge', which the route does not count against the lockout. Confirm: the
+    // one this session was given, taken out on the first answer.
+    if ($mode === 'confirm') {
+        $challenge = passkey_take_challenge('confirm');
+        if ($challenge === '') { $why = 'challenge'; return ''; }
+    } else {
+        $cj = json_decode((string) $cd, true);
+        $challenge = is_array($cj) ? b64url_dec($cj['challenge'] ?? null) : null;
+        if (!passkey_signin_challenge_ok($challenge) || !passkey_challenge_use($challenge)) { $why = 'challenge'; return ''; }
+    }
     $keys = passkeys_read()['keys'];
     if (!isset($keys[$idB64])) { $why = 'unknown passkey'; return ''; }
     $k = $keys[$idB64];
     if (($why = passkey_check_client_data($cd, 'webauthn.get', $challenge)) !== '') return '';
     $a = passkey_auth_data($ad);
-    if (($why = passkey_check_auth_data($a)) !== '') return '';
+    if (($why = passkey_check_auth_data($a, $mode === 'confirm')) !== '') return '';
     $pub = @openssl_pkey_get_public($k['pk']);
     if ($pub === false || openssl_verify($ad . hash('sha256', $cd, true), $sig, $pub, OPENSSL_ALGO_SHA256) !== 1) { $why = 'bad signature'; return ''; }
     // A counter that went backwards means a copy of the key is in use somewhere: refused. (Passkeys that sync between devices always say 0.)
@@ -338,7 +350,7 @@ function passkey_verify_assertion($idB64, $clientDataB64, $authDataB64, $sigB64,
         $d['keys'][$idB64]['count'] = max((int) ($d['keys'][$idB64]['count'] ?? 0), $a['count']);
         $d['keys'][$idB64]['used'] = $now; $d['keys'][$idB64]['usedIp'] = $ip; $d['keys'][$idB64]['usedCc'] = $cc;
     });
-    $why = '';
+    $why = ''; $verified = (bool) ($a['flags'] & 0x04);
     return $idB64;
 }
 
@@ -360,14 +372,14 @@ function passkey_signin_route($dir) {
     if ($site !== null && $site !== 'same-origin') { http_response_code(403); echo json_encode(['ok' => false]); return; }
     if (!login_throttle_allows($dir, 'admin', $ip)) { http_response_code(429); echo json_encode(['ok' => false, 'wait' => login_throttle_wait($dir, 'admin', $ip)]); return; }
     $in = json_decode((string) file_get_contents('php://input', false, null, 0, 65536), true);
-    $why = '';
-    $id = is_array($in) ? passkey_verify_assertion($in['id'] ?? null, $in['clientDataJSON'] ?? null, $in['authenticatorData'] ?? null, $in['signature'] ?? null, $why) : '';
+    $why = ''; $verified = false;
+    $id = is_array($in) ? passkey_verify_assertion($in['id'] ?? null, $in['clientDataJSON'] ?? null, $in['authenticatorData'] ?? null, $in['signature'] ?? null, $why, 'signin', $verified) : '';
     if ($id === '') {
         if ($why !== 'challenge') login_throttle_record_failure($dir, 'admin', $ip);   // (a stale or used challenge is no guess: a page left open, a second tab)
         echo json_encode(['ok' => false, 'again' => $why === 'challenge']);
         return;
     }
-    owner_signin_complete($dir);
+    owner_signin_complete($dir, null, $verified);   // (a passkey the device let through without checking it was you signs in, but doesn't count for the sensitive changes)
     echo json_encode(['ok' => true, 'to' => './' . login_return_query()]);
 }
 
@@ -384,30 +396,53 @@ function passkeys_for_page() {
     return $out;
 }
 
-/** True when this admin session signed in with a password or a passkey in the last fifteen minutes (not a browser that was only remembered):
- *  adding a passkey and letting the password back in need that, so a session taken from an unattended browser can't do either. */
+/** True when this admin session proved it is the owner in the last fifteen minutes: the password typed, or a passkey the device verified (a
+ *  fingerprint, a face or the device's password), at sign-in or by Confirm it's you. Not a browser that was only remembered, and not a passkey
+ *  let through with one click: adding or removing a passkey and the passkeys-only switch need it, so a session at an unattended device can't. */
 function owner_signin_is_fresh() {
     return is_int($_SESSION['signin_fresh'] ?? null) && time() - $_SESSION['signin_fresh'] <= 900 && $_SESSION['signin_fresh'] <= time();
+}
+
+/** The answer to a sensitive change asked for without a recent proof: says why, and whether a passkey here can give that proof now (the page then
+ *  asks the device, with Confirm it's you, and tries again). */
+function passkey_needs_confirm($text, array $more = []) {
+    $can = passkeys_unusable_reason() === '' && count(passkeys_read()['keys']) > 0;
+    admin_json_exit(['ok' => false, 'confirm' => $can, 'text' => $can ? 'Confirm it\'s you first (your fingerprint, face or device password).' : $text] + $more);
 }
 
 /** Settings > Signing in: the passkey buttons (answer JSON and end the request). */
 function passkey_admin_action($action) {
     $why = passkeys_unusable_reason();
+    if ($action === 'passkey_confirm_begin') {   // Confirm it's you: a passkey used again, the device must verify the person; this session's own challenge
+        if ($why !== '' || !passkeys_read()['keys']) admin_json_exit(['ok' => false, 'text' => $why !== '' ? $why : 'There is no passkey to confirm with: sign out and sign in again with the password.']);
+        admin_json_exit(['ok' => true, 'options' => ['challenge' => b64url_enc(passkey_new_challenge('confirm')), 'rpId' => passkey_rp_id(), 'userVerification' => 'required', 'timeout' => 120000,
+            'allowCredentials' => array_map(fn ($kid) => ['type' => 'public-key', 'id' => $kid], array_keys(passkeys_read()['keys']))]]);
+    }
+    if ($action === 'passkey_confirm_finish') {
+        $cwhy = ''; $cver = false;
+        $cid = $why === '' ? passkey_verify_assertion($_POST['id'] ?? null, $_POST['clientDataJSON'] ?? null, $_POST['authenticatorData'] ?? null, $_POST['signature'] ?? null, $cwhy, 'confirm', $cver) : '';
+        if ($cid === '' || !$cver) admin_json_exit(['ok' => false, 'text' => $cwhy === 'not verified' ? 'Your device didn\'t check that it was you, so nothing was confirmed.' : 'That didn\'t confirm it: try again.']);
+        session_regenerate_id(true);   // (a new session id, as at a sign-in: a copy of this session's cookie taken earlier stays unproven)
+        $_SESSION['signin_fresh'] = time();
+        admin_json_exit(['ok' => true, 'text' => 'Confirmed.']);
+    }
     if ($action === 'passkey_reg_begin') {
         if ($why !== '') admin_json_exit(['ok' => false, 'text' => $why]);
-        if (!owner_signin_is_fresh()) admin_json_exit(['ok' => false, 'fresh' => false, 'text' => 'For safety, adding a passkey needs a sign-in in the last 15 minutes. Sign out, sign in again, then press Add.']);
+        if (!owner_signin_is_fresh()) passkey_needs_confirm('For safety, adding a passkey needs a sign-in in the last 15 minutes. Sign out, sign in again, then press Add.', ['fresh' => false]);
         $o = passkey_registration_options();
         if ($o === null) admin_json_exit(['ok' => false, 'text' => data_write_failure_text('the gallery\'s folder')]);
         admin_json_exit(['ok' => true, 'options' => $o]);
     }
     if ($action === 'passkey_reg_finish') {
         if ($why !== '') admin_json_exit(['ok' => false, 'text' => $why]);
-        if (!owner_signin_is_fresh()) admin_json_exit(['ok' => false, 'text' => 'For safety, adding a passkey needs a sign-in in the last 15 minutes. Sign out, sign in again, then press Add.']);
+        // (no new check of the 15 minutes here: the challenge being answered was only handed out under them, is this session's own and lasts five
+        // minutes, so a passkey the device has just made is not left unused because the minutes ran out in between)
         $r = passkey_register($_POST['clientDataJSON'] ?? null, $_POST['attestationObject'] ?? null);
         admin_json_exit($r + ['list' => passkeys_for_page(), 'only' => passkey_only_text(PASSKEYS_ONLY === true, count(passkeys_read()['keys']))]);
     }
     $id = (string) ($_POST['id'] ?? '');
     if ($action === 'passkey_rename') {
+        if (!owner_signin_is_fresh()) passkey_needs_confirm('For safety, renaming a passkey needs a sign-in in the last 15 minutes. Sign out, sign in again, then rename it.', ['list' => passkeys_for_page()]);   // (names decide which one you remove)
         $name = trim(preg_replace('/\s+/u', ' ', (string) ($_POST['name'] ?? '')));
         if (preg_match('/^.{1,60}$/u', $name) !== 1) admin_json_exit(['ok' => false, 'text' => 'A name of 1 to 60 characters, please.']);
         $found = false;
@@ -416,7 +451,7 @@ function passkey_admin_action($action) {
         admin_json_exit(['ok' => $found, 'text' => $found ? 'Renamed.' : 'That passkey is no longer in the list.', 'list' => passkeys_for_page()]);
     }
     if ($action === 'passkey_remove') {
-        if (!owner_signin_is_fresh()) admin_json_exit(['ok' => false, 'text' => 'For safety, removing a passkey needs a sign-in in the last 15 minutes. Sign out, sign in again, then remove it.', 'list' => passkeys_for_page()]);
+        if (!owner_signin_is_fresh()) passkey_needs_confirm('For safety, removing a passkey needs a sign-in in the last 15 minutes. Sign out, sign in again, then remove it.', ['list' => passkeys_for_page()]);
         $gone = null; $refused = false;
         json_file_update(passkeys_path(), [], function (&$d) use ($id, &$gone, &$refused) {
             if (!isset($d['keys'][$id])) return;
@@ -431,7 +466,7 @@ function passkey_admin_action($action) {
     if ($action === 'passkeys_only') {
         $on = ($_POST['on'] ?? '') === '1';
         if ($on && ($why !== '' || count(passkeys_read()['keys']) < 1)) admin_json_exit(['ok' => false, 'text' => $why !== '' ? $why : 'Add a passkey first: this can only be turned on while you have one.']);
-        if (!owner_signin_is_fresh()) admin_json_exit(['ok' => false, 'text' => $on ? 'For safety, turning this on needs a sign-in in the last 15 minutes. Sign out, sign in again, then turn it on.' : 'For safety, letting the password back in needs a sign-in in the last 15 minutes. Sign out, sign in again with your passkey, then turn this off.']);
+        if (!owner_signin_is_fresh()) passkey_needs_confirm($on ? 'For safety, turning this on needs a sign-in in the last 15 minutes. Sign out, sign in again, then turn it on.' : 'For safety, letting the password back in needs a sign-in in the last 15 minutes. Sign out, sign in again with your passkey, then turn this off.');
         $err = gallery_config_merge(['PASSKEYS_ONLY' => $on ? true : null]);
         if ($err !== '') admin_json_exit(['ok' => false, 'text' => $err]);
         // A script that sent the admin password keeps a one-hour token: it ends now, as the password no longer gets in.
@@ -443,12 +478,12 @@ function passkey_admin_action($action) {
 
 /** The one step every owner sign-in ends in (the admin password at ?admin or at ?reveal, or a passkey): a fresh admin session (a new id), the
  *  browser's token, the lockout cleared, and the time of the sign-in (owner_signin_is_fresh). */
-function owner_signin_complete($dir, ?array $upgraded = null) {   // ($upgraded: what upgrade_plaintext_passwords() already answered in this request; it can only make the change once)
+function owner_signin_complete($dir, ?array $upgraded = null, $verified = true) {   // ($upgraded: what upgrade_plaintext_passwords() already answered in this request; it can only make the change once. $verified: false for a passkey the device let through without checking the person)
     admin_start_session();
     session_regenerate_id(true);
     if ($upgraded === null) $upgraded = upgrade_plaintext_passwords();
     $_SESSION['admin_auth'] = admin_session_marker($upgraded['ADMIN_PASSWORD'] ?? null);
-    $_SESSION['signin_fresh'] = time();
+    if ($verified) $_SESSION['signin_fresh'] = time(); else unset($_SESSION['signin_fresh']);
     login_throttle_record_success($dir, 'admin', client_ip());
     set_admin_reveal_cookie($upgraded['ADMIN_PASSWORD'] ?? null);
     admin_session_bind(true);

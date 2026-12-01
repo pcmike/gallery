@@ -5987,14 +5987,40 @@ try:
         b.js("document.querySelector('.pk-name input').value = 'Phone'; document.querySelector('[data-pk=name-save]').click()"); b.drain(1.5)
         b.js("[...document.querySelectorAll('.pk-item')].find(i => i.querySelector('.pk-title').textContent === 'Test laptop').querySelector('[data-pk=remove]').click()"); b.drain(0.3); b.js("document.querySelector('[data-pk=remove-yes]').click()"); b.drain(1.5)   # (the old one, whose device is gone)
         ok(b.js("[...document.querySelectorAll('.pk-item .pk-title')].map(e => e.textContent)") == ["Phone"], "[passkeys] the passkey of a device that is gone is removed (asked first); the new one stays", b.js("document.querySelector('[data-pk-list]').innerText"))
-        # Sign in with passkeys only: asked first, then the password is refused at the box
-        pk_signout(); pk_password("pk-admin-pw"); b.goto(BPK + "/?admin&classic=1&r=2#settings", 2.0)
+        # One click: a device that lets the passkey through without checking the person (as a Mac with its lid closed may): signed in, but Add, Remove
+        # and the switch first ask Confirm it's you, which needs the device to verify the person
+        def pk_swap(uv):   # the built-in pretend device is replaced by one that does (or doesn't) verify the person; the passkey goes with it
+            global pk_auth
+            creds = b.call("WebAuthn.getCredentials", {"authenticatorId": pk_auth})["credentials"]
+            b.call("WebAuthn.removeVirtualAuthenticator", {"authenticatorId": pk_auth})
+            pk_auth = b.call("WebAuthn.addVirtualAuthenticator", {"options": {"protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": uv, "isUserVerified": uv, "automaticPresenceSimulation": True}})["authenticatorId"]
+            for c in creds: b.call("WebAuthn.addCredential", {"authenticatorId": pk_auth, "credential": {k: c[k] for k in ("credentialId", "isResidentCredential", "rpId", "privateKey", "userHandle", "signCount") if k in c}})
+        pk_cid = b.call("WebAuthn.getCredentials", {"authenticatorId": pk_auth})["credentials"][0]["credentialId"].replace("+", "-").replace("/", "_").rstrip("=")
+        pk_swap(False)
+        # (Test scaffolding. A device without verification says it has no built-in authenticator, and Chromium's pretend device, like a USB key,
+        # only answers without verification when the request names the passkey; a Mac with its lid closed has one and offers the passkey anyway.
+        # So the page is told it has one, and its request names the passkey. What the gallery does with an unverified answer is what is tested.)
+        pk_lid = b.call("Page.addScriptToEvaluateOnNewDocument", {"source": "if (window.PublicKeyCredential) { PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = function () { return Promise.resolve(true); }; var g = navigator.credentials.get.bind(navigator.credentials), id = '%s'; navigator.credentials.get = function (o) { if (o && o.publicKey && !(o.publicKey.allowCredentials || []).length) { var s = id.replace(/-/g, '+').replace(/_/g, '/'); while (s.length %% 4) s += '='; o.publicKey.allowCredentials = [{ type: 'public-key', id: Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }) }]; } return g(o); }; }" % pk_cid})["identifier"]
+        pk_flag(False); pk_signout(); b.goto(BPK + "/?admin", 2.0); b.js("document.getElementById('pk-key').click()"); b.drain(3.0)
+        ok(pk_owner(), "[passkeys, one click] a passkey the device let through without checking the person signs in", b.js("location.href"))
+        b.goto(BPK + "/?admin&classic=1&r=2#settings", 2.0)
+        b.js("document.querySelector('[data-pk=add]').click()"); b.drain(3.5)
+        nc_ = b.js("document.querySelector('#pk-row .rowstate').textContent")
+        ok("Not confirmed" in nc_ or "didn" in nc_, "[passkeys, one click] Add first asks Confirm it's you; a device that can't verify the person doesn't confirm, and nothing is added", nc_)
+        pk_swap(True); b.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": pk_lid})
+        b.js("document.querySelector('[data-pk=add]').click()"); b.drain(3.5)
+        ok(b.js("document.querySelector('#pk-row .rowstate').textContent") == "Confirmed: press Add again.", "[passkeys, one click] with the device verifying the person (Touch ID, the device password), it is confirmed, and Add is pressed again to make the passkey", b.js("document.querySelector('#pk-row .rowstate').textContent"))
+        # Sign in with passkeys only, from a one-click sign-in again: asked first, then Turn on asks Confirm it's you and carries on by itself
+        pk_swap(False); pk_lid = b.call("Page.addScriptToEvaluateOnNewDocument", {"source": "if (window.PublicKeyCredential) { PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = function () { return Promise.resolve(true); }; var g = navigator.credentials.get.bind(navigator.credentials), id = '%s'; navigator.credentials.get = function (o) { if (o && o.publicKey && !(o.publicKey.allowCredentials || []).length) { var s = id.replace(/-/g, '+').replace(/_/g, '/'); while (s.length %% 4) s += '='; o.publicKey.allowCredentials = [{ type: 'public-key', id: Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }) }]; } return g(o); }; }" % pk_cid})["identifier"]
+        pk_flag(False); pk_signout(); b.goto(BPK + "/?admin", 2.0); b.js("document.getElementById('pk-key').click()"); b.drain(3.0)
+        pk_swap(True); b.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": pk_lid})
+        b.goto(BPK + "/?admin&classic=1&r=3#settings", 2.0)
         b.js("document.querySelector('input[data-pk=only]').click()"); b.drain(0.4)
         ask_ = b.js("({ask: !document.querySelector('.pk-only-ask').hidden, text: document.querySelector('.pk-only-ask .warn-note').textContent, checked: document.querySelector('input[data-pk=only]').checked})")
         ok(ask_["ask"] and "only this passkey signs in" in ask_["text"] and not ask_["checked"], "[passkeys only] flipping the switch asks first, in place (with one passkey: \"only this passkey\"), and nothing changes yet", str(ask_))
-        b.js("document.querySelector('[data-pk=only-yes]').click()"); b.drain(1.5)
+        b.js("document.querySelector('[data-pk=only-yes]').click()"); b.drain(3.5)
         on_ = b.js("({checked: document.querySelector('input[data-pk=only]').checked, pwNote: !document.querySelector('.pk-pw-note').hidden, rmOff: document.querySelector('.pk-item [data-pk=remove]').disabled, last: !!document.querySelector('.pk-lastnote')})")
-        ok(on_["checked"] and on_["pwNote"] and on_["rmOff"] and on_["last"] and '"PASSKEYS_ONLY": true' in open(SITE_PK + "/.gallery-config.php").read().replace('":true', '": true'), "[passkeys only] Turn on: the switch is on, the password row says it is refused, and the only passkey's Remove is greyed out with a note", str(on_))
+        ok(on_["checked"] and on_["pwNote"] and on_["rmOff"] and on_["last"] and '"PASSKEYS_ONLY": true' in open(SITE_PK + "/.gallery-config.php").read().replace('":true', '": true'), "[passkeys only] Turn on (after a one-click sign-in, so Confirm it's you came first and then it carried on by itself): the switch is on, the password row says it is refused, and the only passkey's Remove is greyed out with a note", str(on_))
         pk_signout(); pk_password("pk-admin-pw")
         ok(not pk_owner() and b.js("(document.querySelector('.miss') || {}).textContent") == "Out of focus.", "[passkeys only] then the admin password typed in the box is refused like a wrong one")
         pk_signout(); b.goto(BPK + "/?admin", 1.5); pk_enter(); b.drain(3.0)

@@ -3157,6 +3157,24 @@
       if (onlyLine) onlyText.textContent = onlyLine;
       sw.disabled = row.getAttribute('data-unusable') === '1' || (!only && !count);
     }
+    // Confirm it's you: when the server wants a recent proof for a sensitive change, the device is asked to verify the person with a passkey
+    // (a fingerprint, a face or the device's password). Resolves true when that worked.
+    function confirmIt(what) {
+      if (!navigator.credentials || !navigator.credentials.get) return Promise.resolve(false);
+      say('Confirm it\'s you to ' + what + '…', 'busy');   // (the prompt is for this one change: says which, so it isn't approved for something else)
+      return post({ action: 'passkey_confirm_begin' }).then(function (j) {
+        if (!j.ok) { say(j.text, 'err'); return false; }
+        var o = j.options;
+        return navigator.credentials.get({ publicKey: { challenge: unb64u(o.challenge), rpId: o.rpId, userVerification: 'required', timeout: o.timeout, allowCredentials: o.allowCredentials.map(function (c) { return { type: c.type, id: unb64u(c.id) }; }) } })
+          .then(function (cred) {
+            return post({ action: 'passkey_confirm_finish', id: cred.id, clientDataJSON: b64u(cred.response.clientDataJSON), authenticatorData: b64u(cred.response.authenticatorData), signature: b64u(cred.response.signature) });
+          }).then(function (r) { if (!r.ok) { say(r.text, 'err'); return false; } return true; }, function () { say('Not confirmed: nothing was changed.', 'err'); return false; });
+      });
+    }
+    // A sensitive change: sent; if the server asks for a recent proof, Confirm it's you, then sent once more.
+    function sensitive(fields, what) {
+      return post(fields).then(function (j) { return j.confirm ? confirmIt(what).then(function (yes) { return yes ? post(fields) : j; }) : j; });
+    }
     function closeConfirms() { [].forEach.call(listBox.querySelectorAll('.pk-confirm, .pk-rename'), function (c) { c.remove(); }); }
     row.addEventListener('click', function (ev) {
       var b = ev.target.closest ? ev.target.closest('[data-pk]') : null;
@@ -3166,6 +3184,9 @@
         if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.create) { say('This browser can\'t make passkeys.', 'err'); return; }
         say('Asking the server…', 'busy'); b.disabled = true;
         post({ action: 'passkey_reg_begin' }).then(function (j) {
+          if (!j.ok && j.confirm) {   // (a recent proof first; then the device needs a fresh press to make a passkey, so Add is pressed again)
+            return confirmIt('add a passkey').then(function (yes) { b.disabled = false; if (yes) say('Confirmed: press Add again.', 'ok'); });
+          }
           if (!j.ok) { say(j.text, 'err'); b.disabled = false; return; }
           var o = j.options; say('Follow your device\'s prompt…', 'busy');
           o.challenge = unb64u(o.challenge); o.user.id = unb64u(o.user.id);
@@ -3184,7 +3205,7 @@
       }
       if (what === 'name-save') {
         if (!newId) { nameBox.hidden = true; return; }
-        post({ action: 'passkey_rename', id: newId, name: nameInput.value }).then(function (j) { if (!j.ok) { say(j.text, 'err'); return; } draw(j.list, j.only); nameBox.hidden = true; newId = ''; say('Saved', 'ok'); }).catch(fail);
+        sensitive({ action: 'passkey_rename', id: newId, name: nameInput.value }, 'name this passkey').then(function (j) { if (!j.ok) { say(j.text, 'err'); return; } draw(j.list, j.only); nameBox.hidden = true; newId = ''; say('Saved', 'ok'); }).catch(fail);
         return;
       }
       if (what === 'rename') {
@@ -3197,7 +3218,7 @@
         return;
       }
       if (what === 'rename-save') {
-        post({ action: 'passkey_rename', id: id, name: item.querySelector('.pk-rename input').value }).then(function (j) { if (!j.ok) { say(j.text, 'err'); return; } draw(j.list, j.only); say('Renamed', 'ok'); }).catch(fail);
+        sensitive({ action: 'passkey_rename', id: id, name: item.querySelector('.pk-rename input').value }, 'rename this passkey').then(function (j) { if (!j.ok) { say(j.text, 'err'); return; } draw(j.list, j.only); say('Renamed', 'ok'); }).catch(fail);
         return;
       }
       if (what === 'remove') {
@@ -3210,14 +3231,14 @@
         c.appendChild(w); c.appendChild(line); item.appendChild(c);
         return;
       }
-      if (what === 'remove-yes') { post({ action: 'passkey_remove', id: id }).then(function (j) { if (j.list) draw(j.list, j.only); say(j.ok ? 'Removed' : j.text, j.ok ? 'ok' : 'err'); }).catch(fail); return; }
+      if (what === 'remove-yes') { sensitive({ action: 'passkey_remove', id: id }, 'remove “' + item.querySelector('.pk-title').textContent + '”').then(function (j) { if (j.list) draw(j.list, j.only); say(j.ok ? 'Removed' : j.text, j.ok ? 'ok' : 'err'); }).catch(fail); return; }
       if (what === 'cancel') { closeConfirms(); return; }
       if (what === 'only-no') { ask.hidden = true; sw.checked = only; return; }
       if (what === 'only-yes') { setOnly(true); return; }
     });
     function setOnly(on) {
       say('Saving…', 'busy');
-      post({ action: 'passkeys_only', on: on ? '1' : '' }).then(function (j) {
+      sensitive({ action: 'passkeys_only', on: on ? '1' : '' }, on ? 'turn on Sign in with passkeys only' : 'turn off Sign in with passkeys only').then(function (j) {
         ask.hidden = true;
         if (!j.ok) { sw.checked = only; say(j.text, 'err'); return; }
         only = j.on; sw.checked = only; row.setAttribute('data-only', only ? '1' : ''); row.querySelector('.pk-only').classList.toggle('on', only);

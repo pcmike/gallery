@@ -36,7 +36,7 @@
       if (busy) return Promise.resolve(); busy = true;
       return fetch(url('challenge'), { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (c) {
         if (!c || !c.ok) throw new Error('server');
-        return navigator.credentials.get({ publicKey: { challenge: unb64u(c.challenge), rpId: c.rpId, userVerification: 'required', allowCredentials: [], timeout: 120000 } });
+        return navigator.credentials.get({ publicKey: { challenge: unb64u(c.challenge), rpId: c.rpId, userVerification: 'preferred', allowCredentials: [], timeout: 120000 } });
       }).then(function (cred) {
         if (!cred) throw new Error('none');
         return fetch(url('signin'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },

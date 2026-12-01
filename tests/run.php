@@ -7578,14 +7578,49 @@ $pkRepJ = json_decode(($pkS1['replay'])()[1], true);
 check('[passkeys] the same answer sent again is refused (each challenge is used once)', ($pkRepJ['ok'] ?? null) === false);
 $pkBadS = [];
 $pkOther = $pkNewKey();
-foreach (['signed by another key' => ['signWith' => $pkOther['key']], 'no fingerprint/PIN' => ['flags' => 0x01], 'another site' => ['rp' => 'evil.example'], 'another origin' => ['origin' => 'https://evil.example'], 'a new-key answer' => ['type' => 'webauthn.create'], 'a made-up challenge' => ['challenge' => $pkB64(random_bytes(32))], 'an unknown passkey' => ['id' => random_bytes(20)]] as $what => $tw) {
+foreach (['signed by another key' => ['signWith' => $pkOther['key']], 'another site' => ['rp' => 'evil.example'], 'another origin' => ['origin' => 'https://evil.example'], 'a new-key answer' => ['type' => 'webauthn.create'], 'a made-up challenge' => ['challenge' => $pkB64(random_bytes(32))], 'an unknown passkey' => ['id' => random_bytes(20)]] as $what => $tw) {
     $r = $pkAssert($pkDev, $tw); $pkBadS[$what] = ($r['ok'] ?? null) === false && !$pkIsOwner($r['cookie']) ? 'refused' : json_encode(array_diff_key($r, ['replay' => 1]));
 }
 $pkLocked = $pkAssert($pkDev);
 check('[passkeys] wrong passkey answers count against the same sign-in lockout as wrong passwords: after the run of bad ones above, even a good one waits', ($pkLocked['status'] ?? 0) === 429 && !$pkIsOwner($pkLocked['cookie']), json_encode(array_diff_key($pkLocked, ['replay' => 1])));
 @unlink("$fxPk/.gallery-login-attempts.php");
-check('[passkeys] a sign-in is refused, with no session, when it is signed by another key, the person wasn\'t verified, it is for another site or origin, it is the wrong kind of answer, the challenge is made up, or the passkey isn\'t kept', !array_filter($pkBadS, fn ($v) => $v !== 'refused'), json_encode($pkBadS));
+check('[passkeys] a sign-in is refused, with no session, when it is signed by another key, it is for another site or origin, it is the wrong kind of answer, the challenge is made up, or the passkey isn\'t kept', !array_filter($pkBadS, fn ($v) => $v !== 'refused'), json_encode($pkBadS));
 @unlink("$fxPk/.gallery-login-attempts.php");
+// One-click sign-in: a passkey the device let through without checking the person signs in, but doesn't count for the sensitive changes until
+// Confirm it's you (the device verifies the person, with this session's own challenge).
+$pkU = $pkAssert($pkDev, ['flags' => 0x01]);
+$pkUCsrf = $pkU['cookie'] ? (string) extract_csrf_token(http_get("$basePk/?admin", ["Cookie: " . $pkU['cookie'], $pkHost])[1]) : '';
+$pkUAdd = $pkUCsrf !== '' ? $pkAct(['action' => 'passkey_reg_begin'], $pkU['cookie'], $pkUCsrf) : [];
+check('[passkeys, one click] a passkey sign-in the device did not verify (one click) is accepted: the owner is signed in', ($pkU['ok'] ?? false) === true && $pkIsOwner($pkU['cookie']), json_encode(array_diff_key($pkU, ['replay' => 1])));
+check('[passkeys, one click] ...but adding a passkey from it is refused and the page is told to Confirm it\'s you', ($pkUAdd['ok'] ?? null) === false && ($pkUAdd['confirm'] ?? null) === true, json_encode($pkUAdd));
+$pkConfirm = function ($dev, string $ck, string $csrf, array $tweak = []) use ($pkAct, $pkB64, $pkOrigin, $basePk, $pkHost) {
+    $b = $pkAct(['action' => 'passkey_confirm_begin'], $ck, $csrf);
+    if (!($b['ok'] ?? false)) return ['begin' => $b, 'ok' => false];
+    $cd = json_encode(['type' => 'webauthn.get', 'challenge' => $tweak['challenge'] ?? $b['options']['challenge'], 'origin' => $pkOrigin]);
+    $ad = hash('sha256', $b['options']['rpId'], true) . chr($tweak['flags'] ?? 0x05) . pack('N', $tweak['count'] ?? 0);
+    openssl_sign($ad . hash('sha256', $cd, true), $sig, $dev['key'], OPENSSL_ALGO_SHA256);
+    $f = ['action' => 'passkey_confirm_finish', 'id' => $pkB64($dev['id']), 'clientDataJSON' => $pkB64($cd), 'authenticatorData' => $pkB64($ad), 'signature' => $pkB64($sig)];
+    [, $body, $h] = http_post("$basePk/?admin", $f + ['csrf_token' => $csrf], ['X-Requested-With: gallery-fetch', "Cookie: $ck", $pkHost]);
+    $new = []; foreach (explode('; ', $ck) as $c) { [$n] = explode('=', $c, 2); $new[$n] = $c; } foreach (explode('; ', (string) extract_cookie_header($h)) as $c) if ($c !== '') { [$n] = explode('=', $c, 2); $new[$n] = $c; }
+    return (json_decode($body, true) ?? ['ok' => false]) + ['begin' => $b, 'cookie' => implode('; ', $new), 'again' => fn () => $pkAct($f, implode('; ', $new), $csrf)];
+};
+$pkCnoUv = $pkConfirm($pkDev, (string) $pkU['cookie'], $pkUCsrf, ['flags' => 0x01]);
+$pkCforeign = $pkConfirm($pkDev, (string) $pkU['cookie'], $pkUCsrf, ['challenge' => $pkB64(random_bytes(32))]);
+$pkAddStill = $pkAct(['action' => 'passkey_reg_begin'], $pkU['cookie'], $pkUCsrf);
+check('[passkeys, one click] Confirm it\'s you is refused when the device didn\'t verify the person, or the challenge isn\'t this session\'s; adding stays refused', ($pkCnoUv['ok'] ?? null) === false && ($pkCforeign['ok'] ?? null) === false && ($pkAddStill['ok'] ?? null) === false, json_encode([$pkCnoUv['text'] ?? '', $pkCforeign['text'] ?? '']));
+$pkRnU = $pkAct(['action' => 'passkey_rename', 'id' => $pkB64($pkDev['id']), 'name' => 'Swapped'], $pkU['cookie'], $pkUCsrf);
+check('[passkeys, review 2] from a one-click sign-in, renaming a passkey asks Confirm it\'s you too (names decide which one you remove), and nothing is renamed', ($pkRnU['ok'] ?? null) === false && ($pkRnU['confirm'] ?? null) === true && !str_contains(json_encode(read_data_file("$fxPk/.gallery-passkeys.php")), 'Swapped'), json_encode($pkRnU));
+$pkCok = $pkConfirm($pkDev, (string) $pkU['cookie'], $pkUCsrf);
+$pkCrep = ($pkCok['again'] ?? fn () => [])();
+$pkOldCk = (string) $pkU['cookie'];
+$pkAddOld = $pkAct(['action' => 'passkey_reg_begin'], $pkOldCk, $pkUCsrf);
+check('[passkeys, review 2] Confirm it\'s you gives the session a new id, as a sign-in does: a copy of the old session cookie stays unproven', ($pkCok['ok'] ?? false) === true && $pkCok['cookie'] !== $pkOldCk && ($pkAddOld['ok'] ?? null) === false, json_encode([$pkAddOld['ok'] ?? null, $pkAddOld['confirm'] ?? null]));
+$pkU['cookie'] = $pkCok['cookie'];
+$pkAddNow = $pkAct(['action' => 'passkey_reg_begin'], $pkU['cookie'], $pkUCsrf);
+check('[passkeys, one click] with the device verifying the person, Confirm it\'s you works (once: the same answer again is refused), and then adding a passkey is allowed', ($pkCok['ok'] ?? false) === true && ($pkCrep['ok'] ?? null) === false && ($pkAddNow['ok'] ?? false) === true && ($pkCok['begin']['options']['userVerification'] ?? '') === 'required' && count($pkCok['begin']['options']['allowCredentials'] ?? []) === 1, json_encode([$pkCok['text'] ?? '', $pkAddNow['ok'] ?? null]));
+$pkV = $pkAssert($pkDev);
+$pkVCsrf = (string) extract_csrf_token(http_get("$basePk/?admin", ["Cookie: " . $pkV['cookie'], $pkHost])[1]);
+check('[passkeys, one click] a sign-in the device did verify (Face ID, Touch ID, the device password) counts at once: adding is allowed without a confirm', ($pkAct(['action' => 'passkey_reg_begin'], $pkV['cookie'], $pkVCsrf)['ok'] ?? false) === true);
 $pkXs = $pkAssert($pkDev, [], ['Sec-Fetch-Site: cross-site']);
 check('[passkeys] a sign-in posted from another site is refused before anything is looked at', ($pkXs['status'] ?? 0) === 403 && !$pkIsOwner($pkXs['cookie']));
 // From the independent review: the sign-in page makes nothing on the server, two tabs both work, a stale challenge is not counted as a wrong try.
@@ -7616,7 +7651,7 @@ $pkNotFresh = $pkAct(['action' => 'passkey_reg_begin'], $pkResCk, (string) extra
 $pkNfRm = $pkAct(['action' => 'passkey_remove', 'id' => array_keys(read_data_file("$fxPk/.gallery-passkeys.php")['keys'])[0]], $pkResCk, (string) extract_csrf_token($pkResumed[1]));
 $pkNfOn = $pkAct(['action' => 'passkeys_only', 'on' => '1'], $pkResCk, (string) extract_csrf_token($pkResumed[1]));
 check('[passkeys, review] from a resumed session, removing a passkey and turning passkeys only on are refused too (and nothing changes)', ($pkNfRm['ok'] ?? null) === false && ($pkNfOn['ok'] ?? null) === false && count(read_data_file("$fxPk/.gallery-passkeys.php")['keys'] ?? []) === 1 && !array_key_exists('PASSKEYS_ONLY', read_data_file("$fxPk/.gallery-config.php")), json_encode([$pkNfRm['text'] ?? '', $pkNfOn['text'] ?? '']));
-check('[passkeys] adding a passkey from a session that was only resumed (no sign-in in the last 15 minutes) is refused, and says why', ($pkNotFresh['ok'] ?? null) === false && str_contains((string) ($pkNotFresh['text'] ?? ''), '15 minutes') && extract_csrf_token($pkResumed[1]) !== null, json_encode($pkNotFresh));
+check('[passkeys] adding a passkey from a session that was only resumed (no sign-in in the last 15 minutes) is refused, and the page is told to Confirm it\'s you (a passkey is kept)', ($pkNotFresh['ok'] ?? null) === false && ($pkNotFresh['confirm'] ?? null) === true && str_contains((string) ($pkNotFresh['text'] ?? ''), 'Confirm it') && extract_csrf_token($pkResumed[1]) !== null, json_encode($pkNotFresh));
 
 // Rename, then Sign in with passkeys only.
 $pkId = array_keys(read_data_file("$fxPk/.gallery-passkeys.php")['keys'])[0];
