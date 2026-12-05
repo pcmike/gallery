@@ -13,7 +13,7 @@ Everything above governs requests that go through `index.php`. **A photo is stil
 | `/kb/Europe/France` (or with the closing slash) | the folder |
 | `/kb/Europe/France/IMG_0412.jpg` | the photo, in the viewer on its folder's page (never the file itself; nginx) |
 | `/kb/Europe/France/IMG_0412.jpg?full` | the picture as the viewer shows it (a video's file) |
-| `/kb/Europe/France/IMG_0412.jpg?orig` | the original, only where [visitors may download originals](private-and-sharing.md) |
+| `/kb/Europe/France/IMG_0412.jpg?orig` | the original, where [visitors may download originals](private-and-sharing.md); where they may see the photo but not download it, they are sent on to `?full` |
 | `/kb/k7QpR2mX`, `/kb/carol` | a share link; or, when no link has that name, a top-level folder |
 
 They are the same pages as the long forms (`?folder=`, `?folder=…&photo=`, `?img=…&size=full`, `?original=`), which keep working: the gallery turns a tidy address into its long form and does exactly what that does, every check included. **To a stranger, a private, Only me or missing photo or folder answers the same "not found"**, byte for byte, in every shape, so guessing names tells nothing (on nginx; on Apache, see below). On Apache a photo's own address stays refused, so photos keep their long addresses there.

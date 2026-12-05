@@ -7745,15 +7745,17 @@ check('[tidy] a photo by its tidy address opens its folder\'s page with it in th
 [$st6, $b6, $h6] = $taGet('/Trips/Coast%202019/b.jpg?full');
 [$st7, , $h7] = $taGet('/sunrises/clip.mp4?full');
 check('[tidy] ?full gives the picture as the viewer shows it, and a video\'s file', $st6 === 200 && str_starts_with($b6, "\xFF\xD8") && stripos($h6, 'image/jpeg') !== false && $st7 === 200 && stripos($h7, 'video/mp4') !== false, "$st6 $st7");
-[$st8] = $taGet('/Trips/Coast%202019/b.jpg?orig');
+[$st8, , $h8] = $taGet('/Trips/Coast%202019/b.jpg?orig');
 [$st9, $b9, $h9] = $taGet('/top.jpg?orig');
-check('[tidy] ?orig gives the original only where visitors may download originals (the top\'s photos here, not that folder\'s)', $st8 === 404 && $st9 === 200 && str_starts_with($b9, "\xFF\xD8") && stripos($h9, 'attachment') !== false, "$st8 $st9");
+check('[tidy] ?orig gives the original where visitors may download originals (the top\'s photos here); where they may not (that folder), it sends them on to the picture as the viewer shows it (?full), temporarily and not cached', $st8 === 302 && preg_match('~^Location: /Trips/Coast%202019/b\.jpg\?full\s*$~mi', $h8) === 1 && preg_match('~^Cache-Control: no-store~mi', $h8) === 1 && $st9 === 200 && str_starts_with($b9, "\xFF\xD8") && stripos($h9, 'attachment') !== false, "$st8 $st9 " . $h8);
+[$st8b] = http_get("$baseTa/?original=" . rawurlencode('Trips/Coast 2019/b.jpg'), [], false);
+check('[download] the long ?original= address still answers 404 there (the gallery offers it only where downloads are allowed)', $st8b === 404, (string) $st8b);
 [$st10, $b10] = $taGet('/Amp%20%26%20Co/x%20%231.jpg');
 [$st11, $b11] = $taGet('/Amp%20%26%20Co');
 check('[tidy] names with spaces, & and # work by their encoded address and add no parameters', $st10 === 200 && str_contains((string) $taInit($b10), 'x #1.jpg') && $st11 === 200 && $taIsFolder($b11, 'Amp & Co'), json_encode([$st10, $taInit($b10), $st11]));
 $taAns = [];
-foreach (['ps' => '/Secret/s.jpg', 'pm' => '/Secret/none.jpg', 'pn' => '/Nope/x.jpg', 'po' => '/Hide/Only/h.jpg', 'fs' => '/Secret/Deeper', 'fm' => '/Nope/Deeper', 'fo' => '/Hide/Only', 'fs2' => '/Secret/', 'ws' => '/Secret', 'wm' => '/Nopeword', 'wo' => '/Hide'] as $k => $u) { [$st, $b] = $taGet($u); $taAns[$k] = [$st, md5($b)]; }
-check('[tidy] to a stranger, a private or Only me photo or folder answers byte for byte as one that isn\'t there, in every shape (photo, deeper folder, one word)', $taAns['ps'] === $taAns['pm'] && $taAns['pm'] === $taAns['pn'] && $taAns['po'] === $taAns['pn'] && $taAns['fs'] === $taAns['fm'] && $taAns['fo'] === $taAns['fm'] && $taAns['fs2'] === $taAns['fm'] && $taAns['ws'] === $taAns['wm'] && $taAns['wo'] === $taAns['wm'] && $taAns['pm'][0] === 404 && $taAns['fm'][0] === 404 && $taAns['wm'][0] === 404, json_encode($taAns));
+foreach (['os' => '/Secret/s.jpg?orig', 'om' => '/Nope/x.jpg?orig', 'ps' => '/Secret/s.jpg', 'pm' => '/Secret/none.jpg', 'pn' => '/Nope/x.jpg', 'po' => '/Hide/Only/h.jpg', 'fs' => '/Secret/Deeper', 'fm' => '/Nope/Deeper', 'fo' => '/Hide/Only', 'fs2' => '/Secret/', 'ws' => '/Secret', 'wm' => '/Nopeword', 'wo' => '/Hide'] as $k => $u) { [$st, $b] = $taGet($u); $taAns[$k] = [$st, md5($b)]; }
+check('[tidy] to a stranger, a private or Only me photo or folder answers byte for byte as one that isn\'t there, in every shape (photo, deeper folder, one word; ?orig is not sent on to the picture for a private photo)', $taAns['os'] === $taAns['om'] && $taAns['os'][0] === 404 && $taAns['ps'] === $taAns['pm'] && $taAns['pm'] === $taAns['pn'] && $taAns['po'] === $taAns['pn'] && $taAns['fs'] === $taAns['fm'] && $taAns['fo'] === $taAns['fm'] && $taAns['fs2'] === $taAns['fm'] && $taAns['ws'] === $taAns['wm'] && $taAns['wo'] === $taAns['wm'] && $taAns['pm'][0] === 404 && $taAns['fm'][0] === 404 && $taAns['wm'][0] === 404, json_encode($taAns));
 [$st12, $b12, $h12] = $taGet('/sunrises');
 check('[tidy] one word that is a top-level folder a visitor may open: that folder, at that address (no redirect)', $st12 === 200 && $taIsFolder($b12, 'sunrises') && !preg_match('/^Location:/mi', $h12), (string) $st12);
 [$st13, , $h13] = $taGet('/admin');

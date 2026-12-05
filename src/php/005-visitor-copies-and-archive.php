@@ -231,12 +231,24 @@ function run_archive_route($dir, $files, $folder, $rootTitle, $folderName) {
     archive_stream($entries, $zip64);
 }
 
-/** ?original=: the original file as a download. Offered to anyone signed in, and to everyone when ENABLE_PUBLIC_DOWNLOAD is
- *  on; a visitor who isn't signed in gets a photo whose location the gallery hides with the location blanked out. */
+/** ?original=: the original file as a download. (A photo's tidy address with ?orig comes here too.) Offered to anyone signed in, and to visitors where the folder allows it;
+ *  a visitor who isn't signed in gets a photo whose location the gallery hides with the location blanked out. At a photo's tidy address (?orig), where the photo may be seen but not
+ *  downloaded, the visitor is sent on to the picture as the viewer shows it. */
 function serve_original_download($dir, $filename, $validFiles, $itemsData = []) {
     send_sensitive_page_headers();
-    if (!is_string($filename) || !in_array($filename, $validFiles, true) || !viewer_may_see_item($dir, $filename, $itemsData)
-        || !viewer_may_download($dir, $filename, $itemsData)) {
+    if (!is_string($filename) || !in_array($filename, $validFiles, true) || !viewer_may_see_item($dir, $filename, $itemsData)) {
+        http_response_code(404);
+        return;
+    }
+    if (!viewer_may_download($dir, $filename, $itemsData)) {
+        // A photo's tidy address with ?orig, for a photo this visitor may see but not download: sent on to the picture as the viewer shows it (?full), which they may
+        // have, rather than a dead end. Temporary and not kept by caches, so it stops the moment downloads are allowed there. The long ?original= answers 404 as
+        // before (the gallery offers it only where downloads are allowed), and a private or missing photo is answered above, either way.
+        if (($GLOBALS['__tidy'] ?? '') === 'orig') {
+            header('Cache-Control: no-store');
+            header('Location: ' . gallery_tidy_href($filename) . '?full' . (isset($_GET['k']) && is_string($_GET['k']) ? '&k=' . rawurlencode($_GET['k']) : ''), true, 302);
+            return;
+        }
         http_response_code(404);
         return;
     }
