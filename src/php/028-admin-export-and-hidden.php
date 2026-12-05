@@ -184,8 +184,12 @@ function web_server_rule_texts() {
         . "# needed: a photo or video file is never sent by its address; the address opens it in the gallery instead\n"
         . "# (the \"nginx internal redirect\" setting uses this same location to send the files)\n"
         . nginx_internal_location_rule($loc) . "\n"
+        . "# needed: nothing else inside the gallery's folders (a notes file, a text file), nor a notes file at the top, is sent by its address either:\n"
+        . "# the gallery answers (a private folder's files can't be fetched by guessing their names)\n"
+        . "location ~ \"^" . $loc . "[^/]+/\" {\n    rewrite ^ " . $loc . "index.php last;\n}\n"
+        . "location ~* \"^" . $loc . "[^/]*\\.(md|markdown)\$\" {\n    rewrite ^ " . $loc . "index.php last;\n}\n\n"
         . "# optional: tidy addresses: " . $loc . "Europe/France (a folder), " . $loc . "Europe/France/IMG_0412.jpg (a photo)" . (ENABLE_SHARE_LINKS ? ", " . $loc . "k7QpR2mX (a share link)" : '') . "\n"
-        . "# (any path under " . $loc . " that is not a file of its own, nor PHP, goes to the gallery; other files there are left alone)\n"
+        . "# (any other path under " . $loc . " that is not a file of its own, nor PHP, goes to the gallery; other files at the top are left alone)\n"
         . "location ~ \"^" . $loc . "(?!.*\\.php\$).\" {\n    try_files \$uri " . $named . ";\n}\n\n";
     $nginx .= $end . "\n";
     $apache = $begin . "\n\n"
@@ -194,12 +198,16 @@ function web_server_rule_texts() {
         . "<FilesMatch \"(?i)\\.(" . $media . ")\$\">\n    Require all denied\n</FilesMatch>\n\n"
         . "# needed: the gallery's data files (everything starting .gallery-) are never public (a second layer)\n"
         . gallery_files_rule_apache() . "\n"
+        . "# needed: notes files are never sent by their address either (the gallery shows what may be seen of them)\n"
+        . "<FilesMatch \"(?i)\\.(md|markdown)\$\">\n    Require all denied\n</FilesMatch>\n\n"
         . "# optional: tidy addresses: " . $loc . "Europe/France (a folder)" . (ENABLE_SHARE_LINKS ? ", " . $loc . "k7QpR2mX (a share link)" : '') . " (needs mod_rewrite; without it this part is skipped)\n"
         . "# (any path that is not a file of its own goes to the gallery; other files are left alone)\n"
         . "<IfModule mod_rewrite.c>\nRewriteEngine On\n"
         . "# (a folder below with rewrite lines of its own still gets these first; Apache 2.4.8 or later)\nRewriteOptions InheritDownBefore\n"
         . "# (refused by their shape, whether or not such a file or folder exists, so a refusal says nothing about what is there)\n"
         . "RewriteRule \\.(" . $media . ")(/.*)?\$ - [F,NC]\nRewriteRule (^|/)\\.gallery- - [F]\n"
+        . "# (nothing else inside the gallery's folders is sent by its address: the gallery answers, so a private folder's other files can't be fetched by guessing their names)\n"
+        . "RewriteCond %{REQUEST_URI} ^" . preg_quote($loc, '/') . "[^/]+/\nRewriteRule ^ " . $loc . "index.php [L,QSA]\n"
         . "RewriteCond %{REQUEST_URI} !^" . preg_quote($loc . 'index.php', '/') . "\$\nRewriteCond %{REQUEST_URI} !^" . preg_quote($loc, '/') . "\$\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteRule ^ " . $loc . "index.php [L,QSA]\n"
         . "</IfModule>\n\n" . $end . "\n";
     return [$nginx, $apache, $base, $loc];

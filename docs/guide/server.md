@@ -18,7 +18,7 @@ Everything above governs requests that go through `index.php`. **A photo is stil
 
 They are the same pages as the long forms (`?folder=`, `?folder=…&photo=`, `?img=…&size=full`, `?original=`), which keep working: the gallery turns a tidy address into its long form and does exactly what that does, every check included. **To a stranger, a private, Only me or missing photo or folder answers the same "not found"**, byte for byte, in every shape, so guessing names tells nothing (on nginx; on Apache, see below). On Apache a photo's own address stays refused, so photos keep their long addresses there.
 
-**Settings → Server setup → Web server rules** has everything the gallery can use, written for your gallery's address: one block for nginx and one for Apache, each in a fold with a single Copy button (the one that looks like your server is first and tagged). Above them one line says which rules this browser found working. Each block has the same parts between a begin and an end line, marked in comments: **needed** (the gallery's `.gallery-` data files are never public; a photo or video file is never sent by its address, which opens it in the gallery instead) and **optional** (the tidy addresses). **This block replaces the older rules** (a folder rule for paths ending in `/`, a share-address rule): replace the whole block.
+**Settings → Server setup → Web server rules** has everything the gallery can use, written for your gallery's address: one block for nginx and one for Apache, each in a fold with a single Copy button (the one that looks like your server is first and tagged). Above them one line says which rules this browser found working. Each block has the same parts between a begin and an end line, marked in comments: **needed** (the gallery's `.gallery-` data files are never public; a photo or video file is never sent by its address, which opens it in the gallery instead; **nothing else inside the gallery's folders**, such as a notes file or a text file, **nor a notes file at the top**, is sent by its address either: the gallery answers, so a private folder's other files can't be fetched by guessing their names) and **optional** (the tidy addresses). Other files at the gallery's top (a `robots.txt`, another app's files) are left to the server; **keep another app's files out of the gallery's folders**, where they would no longer be sent. **This block replaces the older rules** (a folder rule for paths ending in `/`, a share-address rule): replace the whole block.
 
 **nginx** (strongest; needs shell access). Add inside the `server { }` block, then `sudo nginx -t && sudo systemctl reload nginx`:
 ```nginx
@@ -40,8 +40,17 @@ location @gallery_kb_9f30a1 {
     rewrite ^ /kb/index.php last;
 }
 
+# needed: nothing else inside the gallery's folders (a notes file, a text file), nor a notes file at the top, is sent by its address either:
+# the gallery answers (a private folder's files can't be fetched by guessing their names)
+location ~ "^/kb/[^/]+/" {
+    rewrite ^ /kb/index.php last;
+}
+location ~* "^/kb/[^/]*\.(md|markdown)$" {
+    rewrite ^ /kb/index.php last;
+}
+
 # optional: tidy addresses: /kb/Europe/France (a folder), /kb/Europe/France/IMG_0412.jpg (a photo), /kb/k7QpR2mX (a share link)
-# (any path under /kb/ that is not a file of its own, nor PHP, goes to the gallery; other files there are left alone)
+# (any other path under /kb/ that is not a file of its own, nor PHP, goes to the gallery; other files at the top are left alone)
 location ~ "^/kb/(?!.*\.php$)." {
     try_files $uri @gallery_kb_9f30a1;
 }
@@ -71,6 +80,11 @@ nginx can only send files under the gallery's own folder, so photos from [Archiv
     Require all denied
 </FilesMatch>
 
+# needed: notes files are never sent by their address either (the gallery shows what may be seen of them)
+<FilesMatch "(?i)\.(md|markdown)$">
+    Require all denied
+</FilesMatch>
+
 # optional: tidy addresses: /kb/Europe/France (a folder), /kb/k7QpR2mX (a share link) (needs mod_rewrite; without it this part is skipped)
 # (any path that is not a file of its own goes to the gallery; other files are left alone)
 <IfModule mod_rewrite.c>
@@ -80,6 +94,9 @@ RewriteOptions InheritDownBefore
 # (refused by their shape, whether or not such a file or folder exists, so a refusal says nothing about what is there)
 RewriteRule \.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)(/.*)?$ - [F,NC]
 RewriteRule (^|/)\.gallery- - [F]
+# (nothing else inside the gallery's folders is sent by its address: the gallery answers, so a private folder's other files can't be fetched by guessing their names)
+RewriteCond %{REQUEST_URI} ^\/kb\/[^/]+/
+RewriteRule ^ /kb/index.php [L,QSA]
 RewriteCond %{REQUEST_URI} !^\/kb\/index\.php$
 RewriteCond %{REQUEST_URI} !^\/kb\/$
 RewriteCond %{REQUEST_FILENAME} !-f

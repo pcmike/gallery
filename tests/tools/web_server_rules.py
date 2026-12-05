@@ -57,7 +57,9 @@ def main():
     open(S + "/Secret/.gallery-items.php", "w").write(GUARD + json.dumps({"restriction": "private", "items": {}, "groups": []}) + "\n")
     os.makedirs(S + "/Legacy"); subprocess.run(["php", "-r", '$i=imagecreatetruecolor(30,20); imagejpeg($i,$argv[1]);', S + "/Legacy/old.jpg"], check=True)
     open(S + "/Legacy/.gallery-items.php", "w").write(GUARD + json.dumps({"restriction": "private", "items": {}, "groups": []}) + "\n")
-    open(S + "/Legacy/.htaccess", "w").write("RewriteEngine On\n")   # (a folder with rewrite lines of its own, from some older setup)
+    open(S + "/Legacy/.htaccess", "w").write("RewriteEngine On\n")
+    open(S + "/Secret/readme.txt", "w").write("SECRET-README"); open(S + "/Secret/notes.md", "w").write("SECRET-NOTES")
+    open(S + "/notes.md", "w").write("TOP-NOTES"); open(S + "/robots.txt", "w").write("ROBOTS-OK")   # (a folder with rewrite lines of its own, from some older setup)
     # PHP's built-in server stands in for php-fpm. The servers proxy to it, which passes on the address as rewritten, where php-fpm passes the
     # original (REQUEST_URI, what tidy addresses are read from): each server sends the original request line along, and this router puts it back.
     open(W + "/router.php", "w").write("""<?php
@@ -107,6 +109,11 @@ chdir(dirname($f)); require $f; return true;
             ("a made-up photo in a private folder answers as one in a missing folder (Apache: both refused by their shape)", "/photos/Secret/made-up.jpg", same_as_missing("xs")),
             ("a made-up photo in a missing folder", "/photos/Nope/made-up.jpg", same_as_missing("xm")),
             ("a folder with rewrite lines of its own answers as a missing one", "/photos/Legacy/", same_as_missing("ls")),
+            ("a private folder's text file is not sent, and answers as one in a missing folder", "/photos/Secret/readme.txt", same_as_missing("ts")),
+            ("a text file in a missing folder", "/photos/Nope/readme.txt", same_as_missing("tm")),
+            ("a private folder's notes file is not sent", "/photos/Secret/notes.md", lambda c, h, b: "SECRET-NOTES" not in b and c in ("403", "404")),
+            ("a notes file at the top is not sent", "/photos/notes.md", lambda c, h, b: "TOP-NOTES" not in b and c in ("403", "404")),
+            ("another file at the top is left to the server", "/photos/robots.txt", lambda c, h, b: c == "200" and b == "ROBOTS-OK"),
             ("a folder that isn't there", "/photos/Nope/Deeper", same_as_missing("fm")),
             ("a cached thumbnail is refused", "/photos/.gallery-cache/x.jpg", lambda c, h, b: c in ("403", "404")),
             # odd paths: none of them may ever hand out a private file's bytes
@@ -133,7 +140,7 @@ chdir(dirname($f)); require $f; return true;
                 good = ok(code, hdr, body, label) if ok.__code__.co_argcount == 4 else ok(code, hdr, body)
                 print(("PASS " if good else "FAIL ") + label + ": " + name + " (" + code + ")")
                 if not good: failed.append(label + ": " + name)
-            good = len(nf) == 7 and nf["ps"] == nf["pm"] and nf["fs"] == nf["fm"] and nf["xs"] == nf["xm"] and nf["ls"] == nf["fm"]
+            good = len(nf) == 9 and nf["ps"] == nf["pm"] and nf["fs"] == nf["fm"] and nf["xs"] == nf["xm"] and nf["ls"] == nf["fm"] and nf["ts"] == nf["tm"] and "SECRET" not in nf["ts"][1]
             print(("PASS " if good else "FAIL ") + label + ": the private and the missing answers are byte for byte the same")
             if not good: failed.append(label + ": private vs missing")
 
