@@ -197,7 +197,10 @@ function web_server_rule_texts() {
         . "# optional: tidy addresses: " . $loc . "Europe/France (a folder)" . (ENABLE_SHARE_LINKS ? ", " . $loc . "k7QpR2mX (a share link)" : '') . " (needs mod_rewrite; without it this part is skipped)\n"
         . "# (any path that is not a file of its own goes to the gallery; other files are left alone)\n"
         . "<IfModule mod_rewrite.c>\nRewriteEngine On\n"
-        . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\nRewriteCond %{REQUEST_URI} !^" . preg_quote($loc, '/') . "\$\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteRule ^ " . $loc . "index.php [L,QSA]\n"
+        . "# (a folder below with rewrite lines of its own still gets these first; Apache 2.4.8 or later)\nRewriteOptions InheritDownBefore\n"
+        . "# (refused by their shape, whether or not such a file or folder exists, so a refusal says nothing about what is there)\n"
+        . "RewriteRule \\.(" . $media . ")(/.*)?\$ - [F,NC]\nRewriteRule (^|/)\\.gallery- - [F]\n"
+        . "RewriteCond %{REQUEST_URI} !^" . preg_quote($loc . 'index.php', '/') . "\$\nRewriteCond %{REQUEST_URI} !^" . preg_quote($loc, '/') . "\$\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteRule ^ " . $loc . "index.php [L,QSA]\n"
         . "</IfModule>\n\n" . $end . "\n";
     return [$nginx, $apache, $base, $loc];
 }

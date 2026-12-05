@@ -55,6 +55,9 @@ def main():
     shutil.copy(INDEX, S + "/index.php"); os.utime(S + "/index.php", (time.time() - 3600,) * 2)
     open(S + "/.gallery-config.php", "w").write(GUARD + json.dumps({"ADMIN_PASSWORD": pw, "AUTO_GROUP_BY_FOLDER": True, "ENABLE_SHARE_LINKS": True}) + "\n")
     open(S + "/Secret/.gallery-items.php", "w").write(GUARD + json.dumps({"restriction": "private", "items": {}, "groups": []}) + "\n")
+    os.makedirs(S + "/Legacy"); subprocess.run(["php", "-r", '$i=imagecreatetruecolor(30,20); imagejpeg($i,$argv[1]);', S + "/Legacy/old.jpg"], check=True)
+    open(S + "/Legacy/.gallery-items.php", "w").write(GUARD + json.dumps({"restriction": "private", "items": {}, "groups": []}) + "\n")
+    open(S + "/Legacy/.htaccess", "w").write("RewriteEngine On\n")   # (a folder with rewrite lines of its own, from some older setup)
     # PHP's built-in server stands in for php-fpm. The servers proxy to it, which passes on the address as rewritten, where php-fpm passes the
     # original (REQUEST_URI, what tidy addresses are read from): each server sends the original request line along, and this router puts it back.
     open(W + "/router.php", "w").write("""<?php
@@ -86,7 +89,7 @@ chdir(dirname($f)); require $f; return true;
         def same_as_missing(key):
             def ok(c, h, b, srv):
                 nf[key] = (c, b)
-                if srv == "Apache" and key in ("ps", "pm"): return c == "403"   # (Apache refuses every photo-shaped address itself, private or missing alike)
+                if srv == "Apache" and key in ("ps", "pm", "xs", "xm"): return c == "403"   # (Apache refuses every photo-shaped address itself, private or missing alike)
                 return c == "404" and "X-Gallery-Tidy" in h
             return ok
         checks = [
@@ -101,6 +104,9 @@ chdir(dirname($f)); require $f; return true;
             ("a photo in a private folder answers as one that isn't there", "/photos/Secret/s.jpg", same_as_missing("ps")),
             ("a photo that isn't there", "/photos/Rome/none.jpg", same_as_missing("pm")),
             ("a private folder answers as one that isn't there", "/photos/Secret/Deeper", same_as_missing("fs")),
+            ("a made-up photo in a private folder answers as one in a missing folder (Apache: both refused by their shape)", "/photos/Secret/made-up.jpg", same_as_missing("xs")),
+            ("a made-up photo in a missing folder", "/photos/Nope/made-up.jpg", same_as_missing("xm")),
+            ("a folder with rewrite lines of its own answers as a missing one", "/photos/Legacy/", same_as_missing("ls")),
             ("a folder that isn't there", "/photos/Nope/Deeper", same_as_missing("fm")),
             ("a cached thumbnail is refused", "/photos/.gallery-cache/x.jpg", lambda c, h, b: c in ("403", "404")),
             # odd paths: none of them may ever hand out a private file's bytes
@@ -127,7 +133,7 @@ chdir(dirname($f)); require $f; return true;
                 good = ok(code, hdr, body, label) if ok.__code__.co_argcount == 4 else ok(code, hdr, body)
                 print(("PASS " if good else "FAIL ") + label + ": " + name + " (" + code + ")")
                 if not good: failed.append(label + ": " + name)
-            good = len(nf) == 4 and nf["ps"] == nf["pm"] and nf["fs"] == nf["fm"]
+            good = len(nf) == 7 and nf["ps"] == nf["pm"] and nf["fs"] == nf["fm"] and nf["xs"] == nf["xm"] and nf["ls"] == nf["fm"]
             print(("PASS " if good else "FAIL ") + label + ": the private and the missing answers are byte for byte the same")
             if not good: failed.append(label + ": private vs missing")
 

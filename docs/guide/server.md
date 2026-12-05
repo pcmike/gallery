@@ -75,7 +75,12 @@ nginx can only send files under the gallery's own folder, so photos from [Archiv
 # (any path that is not a file of its own goes to the gallery; other files are left alone)
 <IfModule mod_rewrite.c>
 RewriteEngine On
-RewriteCond %{ENV:REDIRECT_STATUS} ^$
+# (a folder below with rewrite lines of its own still gets these first; Apache 2.4.8 or later)
+RewriteOptions InheritDownBefore
+# (refused by their shape, whether or not such a file or folder exists, so a refusal says nothing about what is there)
+RewriteRule \.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)(/.*)?$ - [F,NC]
+RewriteRule (^|/)\.gallery- - [F]
+RewriteCond %{REQUEST_URI} !^\/kb\/index\.php$
 RewriteCond %{REQUEST_URI} !^\/kb\/$
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteRule ^ /kb/index.php [L,QSA]
@@ -84,7 +89,7 @@ RewriteRule ^ /kb/index.php [L,QSA]
 # ===== gallery rules: end =====
 ```
 
-A bare photo address answers 403 whatever else rewrites the request (a subdomain or alias pointing at the folder, a folder's own `.htaccess`, extra path after the name): the refusal comes before any rewrite, which is what keeps the files safe. **So on Apache a photo keeps its long address** (`?folder=…&photo=…`, `?img=`, `?original=`); the tidy addresses are folders and share addresses, handed to the gallery by the rewrite (`REDIRECT_STATUS` keeps it to the visitor's own request), and without mod_rewrite the gallery works with its long addresses. The tidy photo address (and `?full`, `?orig`) needs nginx. **It depends on `AllowOverride`**: if the server doesn't read `.htaccess` there (`All`; the rewrite needs `FileInfo`), the rules are silently ignored, so check with `curl -I` (expect 403). A real folder typed without its closing slash is first sent to the slash form by Apache itself (one redirect), so the gallery's folder links carry the slash there; that redirect also lets anyone tell a private folder from a missing one, which is Apache's and the gallery can't change. If MultiViews is on for the folder, turn it off (`Options -MultiViews`): it can say that a file exists under a name asked without its extension. The data files stay safe regardless (their own guard; the visitor log, a SQLite file, and the backup, a ZIP, have a random name in place of a guard).
+A bare photo address answers 403 whatever else rewrites the request (a subdomain or alias pointing at the folder, a folder's own `.htaccess`, extra path after the name): the refusal comes before any rewrite, which is what keeps the files safe. **So on Apache a photo keeps its long address** (`?folder=…&photo=…`, `?img=`, `?original=`); the tidy addresses are folders and share addresses, handed to the gallery by the rewrite, and without mod_rewrite the gallery works with its long addresses. With mod_rewrite, an address shaped like a photo's or a data file's is refused by its shape too, whether or not such a file or folder exists, so a refusal says nothing about what is there; `RewriteOptions InheritDownBefore` (Apache 2.4.8 or later) makes a folder with rewrite lines of its own still get these rules first, and a request that reaches the gallery's folder through a rewrite above it (a subdomain or a second name mapped onto it) is handed to the gallery as well. The tidy photo address (and `?full`, `?orig`) needs nginx. **It depends on `AllowOverride`**: if the server doesn't read `.htaccess` there (`All`; the rewrite needs `FileInfo`), the rules are silently ignored, so check with `curl -I` (expect 403). A real folder typed without its closing slash is first sent to the slash form by Apache itself (one redirect), so the gallery's folder links carry the slash there; that redirect also lets anyone tell a private folder from a missing one, which is Apache's and the gallery can't change. If MultiViews is on for the folder, turn it off (`Options -MultiViews`): it can say that a file exists under a name asked without its extension. The data files stay safe regardless (their own guard; the visitor log, a SQLite file, and the backup, a ZIP, have a random name in place of a guard).
 
 **Private and Only me folders need these rules.** Without them your web server answers an address such as `/kb/SecretDrawer` itself, before the gallery runs: a folder that exists gets a redirect, a 403 or a file listing, one that doesn't gets 404, which tells anyone who guesses a name that the private folder is there. The status line under *Web server rules* turns red when a private or Only me folder exists and the rules aren't in place.
 

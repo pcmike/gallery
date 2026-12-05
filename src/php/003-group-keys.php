@@ -61,6 +61,14 @@ function slugify($text) {
 // An Only me photo's own address arrives as /photos/<8 letters and digits> or /photos/?<8 letters and digits>, which is ?link=<them> to the script: when it
 // is one, the request becomes that photo's page (?photo=<path>&k=<code>) here; when it is not, it goes on as a share link's address below.
 if (request_route() === 'link') photo_address_translate($dir, $files, $itemsData);
+// A tidy one-word address (/photos/sunrises) that is no link, nor the sign-in, but a folder this visitor may open: that folder, here, at this address (the
+// share-address route would send it on to /photos/sunrises/), whatever the word's characters, after the same checks the route makes (the closed gallery's
+// among them: the gate before this let the word through as a share address). Decided before the link's navigation is, which then is the folder's own.
+if (request_route() === 'link' && ($GLOBALS['__tidy'] ?? '') === 'word' && is_string($_GET['link'] ?? null) && !tidy_word_is_link_or_signin($_GET['link'])) {
+    $tidyWord = $_GET['link']; $_GET['folder'] = $tidyWord; unset($_GET['link']); request_route(true);
+    if (link_word_folder_open($dir, $tidyWord)) $GLOBALS['__tidy'] = 'folder';
+    else { unset($_GET['folder']); $_GET['link'] = $tidyWord; request_route(true); }   // (anything else is answered by the route, as a name that isn't there)
+}
 link_nav_mode();   // (decided here, whatever is asked for: whether a photo exists must not show in whether the navigation cookie is set)
 $requestedPhoto = null;
 if (isset($_GET['photo'])) {
@@ -156,16 +164,7 @@ if (request_route() === 'reveal') {
 
 // ?link=<token> — a share link (see the "Share links" section). Early, like ?reveal: it needs nothing from the scan below.
 if (request_route() === 'link') {
-    // A tidy one-word address (/photos/sunrises) that is no link, nor the sign-in, but a folder this visitor may open: that folder, here, at this
-    // address (the share-address route would send it on to /photos/sunrises/). Anything else is answered by the route, as before.
-    $tidyWord = (string) ($_GET['link'] ?? '');
-    // (whatever the word's characters: the folder is served here only after the same checks the route makes, the closed gallery's among them, since the gate before
-    // this let the word through as a share address)
-    if (($GLOBALS['__tidy'] ?? '') === 'word' && !tidy_word_is_link_or_signin($tidyWord) && link_word_folder_open($dir, $tidyWord)) {
-        $_GET['folder'] = $tidyWord; unset($_GET['link']); $GLOBALS['__tidy'] = 'folder'; request_route(true);
-    } else {
-        run_link_route($dir);
-        exit;
-    }
+    run_link_route($dir);
+    exit;
 }
 
