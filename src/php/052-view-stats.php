@@ -675,11 +675,11 @@ if (isset($_GET['folder'])) {
         if (count($pillNames) > 10) {
             $pillStart = max(0, min(($pillAt === false ? 0 : $pillAt) - 4, count($pillNames) - 9));
             $pillShown = array_slice($pillNames, $pillStart, 9);
-            $folderPillsAll = $pillParent === '' ? gallery_root_href() : '?folder=' . rawurlencode($pillParent);
+            $folderPillsAll = gallery_folder_href($pillParent);
         }
         foreach ($pillShown as $pillName) {
             $pillLabel = folder_display_meta($dir, $pillPrefix . $pillName)['label'];
-            $folderPills[] = ['?folder=' . rawurlencode($pillPrefix . $pillName), $pillLabel !== '' ? $pillLabel : $pillName, $pillName === $pillHere, owner_folder_privacy($dir, $files, $pillPrefix . $pillName, false)['state']];
+            $folderPills[] = [gallery_folder_href($pillPrefix . $pillName), $pillLabel !== '' ? $pillLabel : $pillName, $pillName === $pillHere, owner_folder_privacy($dir, $files, $pillPrefix . $pillName, false)['state']];
         }
     }
     $currentFolderMeta = folder_display_meta($dir, $currentFolderPath);
@@ -699,14 +699,14 @@ if (isset($_GET['folder'])) {
     foreach ($segments as $segment) {
         $ancestor = $ancestor === '' ? $segment : $ancestor . '/' . $segment;
         $ancestorMeta = folder_display_meta($dir, $ancestor);
-        $folderCrumbs[] = ['?folder=' . rawurlencode($ancestor), $ancestorMeta['label'] !== '' ? $ancestorMeta['label'] : $segment, $ancestor];
+        $folderCrumbs[] = [gallery_folder_href($ancestor), $ancestorMeta['label'] !== '' ? $ancestorMeta['label'] : $segment, $ancestor];
     }
     // Someone who arrived inside a folder marked "Gallery of its own" is offered nothing above it, nor beside it: the way back stops at that folder
     // (the page is simply built without them, so their names are not in it).
     $navTop = nav_top($dir, $currentFolderPath);
     if ($navTop !== '') {
         $folderCrumbs = array_values(array_filter($folderCrumbs, function ($c) use ($navTop) { return strncmp($c[2], $navTop . '/', strlen($navTop) + 1) === 0; }));
-        if ($currentFolderPath !== $navTop) { $topMeta = folder_display_meta($dir, $navTop); $navBack = ['?folder=' . rawurlencode($navTop), $topMeta['label'] !== '' ? $topMeta['label'] : basename($navTop)]; }
+        if ($currentFolderPath !== $navTop) { $topMeta = folder_display_meta($dir, $navTop); $navBack = [gallery_folder_href($navTop), $topMeta['label'] !== '' ? $topMeta['label'] : basename($navTop)]; }
         else { $folderPills = []; $folderPillsAll = null; }
         if ($currentFolderPath !== $navTop && strncmp($currentFolderPath, $navTop . '/', strlen($navTop) + 1) !== 0) { $folderPills = []; $folderPillsAll = null; }   // (the top is a collection and this is a folder of its own elsewhere: the folders beside it on disk are not offered)
     }

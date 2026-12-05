@@ -44,12 +44,7 @@
     }
     return rows;
   }
-  function ownerLinkUrl(file, kind) {
-    const root = new URL(galleryRootHref, window.location.href), base = root.origin + root.pathname, slash = file.lastIndexOf('/');
-    if (kind === 'picture') return base + (/\.(mov|mp4)$/i.test(file) ? '?video=' : '?img=') + encodeURIComponent(file) + (/\.(mov|mp4)$/i.test(file) ? '' : '&size=full');
-    if (kind === 'original') return base + '?original=' + encodeURIComponent(file);
-    return base + (slash > 0 ? '?folder=' + encodeURIComponent(file.slice(0, slash)) + '&photo=' : '?photo=') + encodeURIComponent(file);
-  }
+  function ownerLinkUrl(file, kind) { return galleryPhotoUrl(file, kind === 'picture' ? 'full' : kind === 'original' ? 'orig' : ''); }   // (tidy forms while the server's rule is confirmed)
   function openOwnerLinkMenu(file, anchor) {
     if (linkPop) { const same = linkPopFrom === anchor; closeLinkPopup(); if (same) return; }
     const rows = ownerLinkRows(file), icons = { link: '<?= ui_icon('link') ?>', gallery: '<?= ui_icon('gallery') ?>', video: '<?= ui_icon('video') ?>', download: '<?= ui_icon('download') ?>', share: '<?= ui_icon('share') ?>' };

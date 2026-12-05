@@ -70,7 +70,7 @@
     if (c.gone > 0) p.push('−' + n(c.gone, 'folder', 'folders'));
     return !p.length ? '' : p.length > 2 ? 'changed' : p.join(', ');
   }
-  function cardPath(card) { var a = card.querySelector('a[href*="folder="]'); if (!a) return null; var m = /[?&]folder=([^&#]*)/.exec(a.getAttribute('href')); return m ? decodeURIComponent(m[1]) : null; }
+  function cardPath(card) { var d = card.querySelector('[data-folder-path]'); if (d) return d.getAttribute('data-folder-path'); var a = card.querySelector('a[href*="folder="]'); if (!a) return null; var m = /[?&]folder=([^&#]*)/.exec(a.getAttribute('href')); return m ? decodeURIComponent(m[1]) : null; }
   function updateCards(entries) {
     var sum = {};   // path => counts from this page's lifetime, for the folder and every folder above it
     (entries || []).forEach(function (e) {

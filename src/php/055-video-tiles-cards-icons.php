@@ -421,7 +421,7 @@ function media_count_label($files) {
 function render_folder_cover_card($folderPath, $label, $recursiveFiles, $manualCover = null, $idKey = null, $meta = null, $status = '', $accentColor = null) {
     global $dir;
     $priv = owner_folder_privacy($dir, $recursiveFiles, $folderPath);   // the owner's lock and count; empty for everyone else
-    $folderUrl = htmlspecialchars('?folder=' . rawurlencode($folderPath), ENT_QUOTES, 'UTF-8');
+    $folderUrl = htmlspecialchars(gallery_folder_href($folderPath), ENT_QUOTES, 'UTF-8');
     $coverFile = pick_folder_cover($recursiveFiles, $manualCover, $folderPath);
     $count = count($recursiveFiles);
     $slug = slugify($idKey ?? $folderPath);
@@ -436,7 +436,7 @@ function render_folder_cover_card($folderPath, $label, $recursiveFiles, $manualC
     }
     $html = '<div class="folder-cover' . ($status ? ' ' . $status : '') . ($priv['state'] !== '' || $quietPill !== '' ? ' has-priv' : '') . '" id="group-' . htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') . '"' . $style . '>';
     $coverParts = $coverFile !== null ? video_tile_parts($coverFile) : ['attrs' => '', 'inner' => ''];
-    $html .= '<a class="folder-cover-link' . ($coverParts['inner'] !== '' ? ' vtile' : '') . '" href="' . $folderUrl . '">';
+    $html .= '<a class="folder-cover-link' . ($coverParts['inner'] !== '' ? ' vtile' : '') . '" href="' . $folderUrl . '" data-folder-path="' . htmlspecialchars($folderPath, ENT_QUOTES, 'UTF-8') . '">';   // (the path itself, for scripts: the link may be tidy or long)
     if ($status === 'sold') $html .= '<span class="sold-badge-corner">SOLD</span>';
     elseif ($status === 'reserved') $html .= '<span class="reserved-badge-corner">RESERVED</span>';
     // Only the owner sees this: solid red when the folder is private on its own, dashed when only a folder above it is.
@@ -693,6 +693,44 @@ function home_screen_app_tags($title) {
          . '<meta name="theme-color" content="#0f0f10">' . "\n"
          . '<link rel="apple-touch-icon" href="' . $root . '?appicon&amp;v=2">' . "\n"
          . '<link rel="manifest" href="' . $root . '?manifest&amp;name=' . htmlspecialchars(rawurlencode($title), ENT_QUOTES, 'UTF-8') . '">' . "\n";
+}
+
+/** Where the tidy addresses' check is kept: whether the admin found the web server handing tidy addresses to the gallery, for which address. */
+function tidy_state_path() { return __DIR__ . '/.gallery-tidy.php'; }
+
+/** Whether links on pages, in the menus and in previews use the tidy forms (/photos/Trips/Coast, /photos/Trips/Coast/IMG_0412.jpg): only while the
+ *  admin's check (from the owner's browser, on each admin visit) last found the server's rule in place, for this gallery's own address. Otherwise the
+ *  long forms, which always work. */
+function tidy_addresses_on() {
+    static $on = null;
+    if ($on !== null) return $on;
+    $d = is_file(tidy_state_path()) ? json_file_read(tidy_state_path(), []) : [];
+    return $on = is_array($d) && ($d['ok'] ?? false) === true && ($d['base'] ?? null) === gallery_base_path();
+}
+
+/** The gallery's own address, as a path from the top of the site, ending in a slash (/photos/), every part encoded. */
+function gallery_base_path() {
+    $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+    $dir = rtrim(dirname($script === '' ? '/index.php' : $script), '/');
+    return implode('/', array_map('rawurlencode', explode('/', $dir))) . '/';
+}
+
+/** The address of a path inside the gallery, every part encoded: /photos/Trips/Coast%202019 (for the tidy forms). */
+function gallery_tidy_href($rel) {
+    return gallery_base_path() . implode('/', array_map('rawurlencode', explode('/', $rel)));
+}
+
+/** A folder's page: /photos/Trips/Coast when tidy addresses are on, ?folder=Trips%2FCoast otherwise (the gallery's front page for ''). */
+function gallery_folder_href($folder) {
+    if ($folder === '' || $folder === null) return gallery_root_href();
+    return tidy_addresses_on() ? gallery_tidy_href($folder) : '?folder=' . rawurlencode($folder);
+}
+
+/** A photo's page (the gallery with it open in the viewer): /photos/Trips/Coast/IMG_0412.jpg when tidy addresses are on, else ?folder=…&photo=…. */
+function gallery_photo_href($file) {
+    if (tidy_addresses_on()) return gallery_tidy_href($file);
+    $slash = strrpos($file, '/');
+    return ($slash !== false ? '?folder=' . rawurlencode(substr($file, 0, $slash)) . '&photo=' : '?photo=') . rawurlencode($file);
 }
 
 /** Builds the current request's scheme://host/path, for absolute OG image URLs. */

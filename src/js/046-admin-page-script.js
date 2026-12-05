@@ -105,14 +105,14 @@
       if (warn) warn.hidden = !risk;
     };
     const mirrorLater = function () {
-      if (photo) { if (!folderUrl) { mirror('tidy', '', 'No folder to test with (turn on "Show subfolders" and add a folder with photos).'); wrChip('tidy', 'grey', 'Tidy folder links: no folder to test with', '', 'Turn on "Show subfolders" and add a folder with photos.'); } return; }
+      if (photo) { if (!folderUrl) { mirror('tidy', '', 'No folder to test with (turn on "Show subfolders" and add a folder with photos).'); wrChip('tidy', 'grey', 'Tidy addresses: no folder to test with', '', 'Turn on "Show subfolders" and add a folder with photos.'); } return; }
       wrHide('accel');
       if (hasFiles) {
         mirror('lock', 'ok-text', 'Not needed: every photo and video here comes from folders outside the gallery\'s own address, so none can be fetched by its address.');
         mirror('accel', 'ok-text', 'Doesn\'t apply here: files from outside the gallery\'s own address are always sent by the gallery itself, whatever this is set to.');
         accelSay('ok-text', 'Doesn\'t apply here: every photo and video comes from folders outside the gallery\'s own address, and those are always sent by the gallery itself, whatever this is set to.', false);
-        if (!folderUrl) { mirror('tidy', '', 'No folder to test with (turn on "Show subfolders" and add a folder with photos).'); wrChip('tidy', 'grey', 'Tidy folder links: no folder to test with', '', 'Turn on "Show subfolders" and add a folder with photos.'); }
-      } else { ['lock', 'tidy', 'accel'].forEach(function (k) { mirror(k, '', 'Nothing to test with yet (no photos).'); }); accelSay('muted', 'Nothing to test with yet (no photos).', false); wrChip('lock', 'grey', 'Private photos: nothing to test with yet', '', 'There are no photos yet.'); wrChip('tidy', 'grey', 'Tidy folder links: nothing to test with yet', '', 'There are no photos yet.'); }
+        if (!folderUrl) { mirror('tidy', '', 'No folder to test with (turn on "Show subfolders" and add a folder with photos).'); wrChip('tidy', 'grey', 'Tidy addresses: no folder to test with', '', 'Turn on "Show subfolders" and add a folder with photos.'); }
+      } else { ['lock', 'tidy', 'accel'].forEach(function (k) { mirror(k, '', 'Nothing to test with yet (no photos).'); }); accelSay('muted', 'Nothing to test with yet (no photos).', false); wrChip('lock', 'grey', 'Private photos: nothing to test with yet', '', 'There are no photos yet.'); wrChip('tidy', 'grey', 'Tidy addresses: nothing to test with yet', '', 'There are no photos yet.'); }
     };
     const hideAll = function (sel, on) { document.querySelectorAll(sel).forEach(function (el) { el.hidden = on; }); };
     // One line in the Web server rules says which rules this browser found working: a chip each, green when it works, red when it should and doesn't, grey when it isn't
@@ -138,6 +138,7 @@
         .then(function (r) { return r.status === 405 || r.status === 501 ? fetch(target, { headers: { Range: 'bytes=0-0' }, cache: 'no-store', credentials: 'omit', redirect: 'manual' }) : r; })
         .then(function (r) {
           if (r.type === 'opaqueredirect') return 'unknown';
+          if (r.headers.get('X-Gallery-Tidy')) return 'blocked';   // (the gallery answered for the address, with its page: the server's tidy rule handed it over, the file itself wasn't sent)
           if (r.status === 401 || r.status === 403 || r.status === 404 || r.status === 410) return 'blocked';
           if (r.status >= 200 && r.status < 300) return 'open';
           return 'unknown';
@@ -584,34 +585,46 @@
           else wrChip('sharetidy', 'grey', 'Tidy share addresses: couldn\'t check', 'Couldn\'t check tidy share addresses from this browser just now.', '');
         });
     };
+    // Tidy addresses: the folder by its address without the closing slash, and a photo by its own address, both reach the gallery (it marks its answer).
+    // A clear answer is kept on the server (tidy_check), and the gallery's pages, menus and previews use the tidy forms only while it holds.
+    const tidyKeep = function (on) {
+      const csrf = (document.querySelector('input[name=csrf_token]') || {}).value;
+      if (!csrf) return;
+      const body = new URLSearchParams(); body.set('csrf_token', csrf); body.set('action', 'tidy_check'); body.set('on', on ? '1' : '');
+      fetch(location.href, { method: 'POST', credentials: 'same-origin', body: body.toString(), headers: { 'X-Requested-With': 'gallery-fetch', 'Content-Type': 'application/x-www-form-urlencoded' } }).catch(function () {});
+    };
     const runTidy = function () {
       if (!folderUrl) return;
+      const photoTidy = photo ? fetch(photo + (photo.indexOf('?') < 0 ? '?' : '&') + 'tidycheck=' + Date.now(), { method: 'HEAD', cache: 'no-store', credentials: 'omit', redirect: 'manual' })
+        .then(function (r) { return r.headers.get('X-Gallery-Tidy') ? 'works' : r.status >= 400 && r.status < 500 ? 'no' : 'unknown'; }).catch(function () { return 'unknown'; }) : Promise.resolve('works');
       fetch(folderUrl, { cache: 'no-store', credentials: 'omit', redirect: 'manual' })
         .then(function (r) {
           if (r.type === 'opaqueredirect') return 'unknown';
-          if (r.status === 200) return r.text().then(function (t) { return t.indexOf('name="gallery-folder"') >= 0 ? 'works' : 'no'; });
+          if (r.status === 200) return r.text().then(function (t) { return t.indexOf('name="gallery-folder"') >= 0 && r.headers.get('X-Gallery-Tidy') ? 'works' : 'no'; });
           // A closed gallery turns a visitor who isn't signed in away with the invalid-link page, which only the gallery sends (a server
           // without the rule answers with its own 404): so that answer says the address does reach the gallery.
           if (r.status === 404 && r.headers.get('X-Gallery-Link') === 'invalid') return 'closed';
           return r.status >= 400 && r.status < 500 ? 'no' : 'unknown';
         })
         .catch(function () { return 'unknown'; })
+        .then(function (state) { return photoTidy.then(function (p) { return state === 'works' && p !== 'works' ? (p === 'no' ? 'no' : 'unknown') : state; }); })
         .then(function (state) {
+          if (state === 'works' || state === 'closed') tidyKeep(true); else if (state === 'no') tidyKeep(false);   // (a doubtful answer changes nothing)
           if (state === 'closed') {
             mirror('tidy', 'ok-text', folderUrl + ' reaches the gallery. It is closed, so this check (which sends no sign-in) is shown the invalid-link page.');
-            wrChip('tidy', 'ok', 'Tidy folder links', '', folderUrl + ' reaches the gallery (checked just now from this browser). The gallery is closed, so this check, which sends no sign-in, is shown the invalid-link page.');
+            wrChip('tidy', 'ok', 'Tidy addresses', '', folderUrl + ' reaches the gallery (checked just now from this browser). The gallery is closed, so this check, which sends no sign-in, is shown the invalid-link page.');
             return;
           }
           // With a private or Only me folder, the missing rule is more than a tidiness: the web server answers an address of a folder that exists itself (a redirect,
           // a 403 or a file list) and a missing one with a 404, so a stranger can tell which private names exist, and the gallery's own identical "not found" never gets asked.
           const hiddenLeak = state === 'no' && probe.getAttribute('data-any-hidden-folder') === '1';
-          const leakSay = 'A private or Only me folder can be told from a missing one by anyone who asks for its address: your web server answers a folder that exists by itself (a redirect, a 403 or a file list) and a missing one with a 404, so the gallery never gets to give both the same answer. Add the "tidy folder links" rule (in the block below).';
+          const leakSay = 'A private or Only me folder can be told from a missing one by anyone who asks for its address: your web server answers a folder that exists by itself (a redirect, a 403 or a file list) and a missing one with a 404, so the gallery never gets to give both the same answer. Add the "tidy addresses" rule (in the block below).';
           mirror('tidy', state === 'works' ? 'ok-text' : hiddenLeak ? 'warn-text' : state === 'no' ? 'note-text' : '', state === 'works' ? folderUrl + ' opens that folder.'
             : hiddenLeak ? leakSay : state === 'no' ? 'Not set up (optional): ' + folderUrl + ' doesn\'t open that folder; the ?folder= links work regardless.' : 'Couldn\'t tell (the request failed or was redirected).');
-          if (state === 'works') wrChip('tidy', 'ok', 'Tidy folder links', '', folderUrl + ' opens that folder (checked just now from this browser).');
-          else if (hiddenLeak) wrChip('tidy', 'bad', 'Tidy folder links: not set up', leakSay, '', true);
-          else if (state === 'no') wrChip('tidy', 'grey', 'Tidy folder links: not set up', 'Optional: ' + folderUrl + ' does not open that folder yet. The gallery works without them, with ?folder= links. The rule is in the block below.', '', true);
-          else wrChip('tidy', 'grey', 'Tidy folder links: couldn\'t check', 'Couldn\'t check tidy folder links from this browser just now.', '');
+          if (state === 'works') wrChip('tidy', 'ok', 'Tidy addresses', '', folderUrl + ' opens that folder (checked just now from this browser).');
+          else if (hiddenLeak) wrChip('tidy', 'bad', 'Tidy addresses: not set up', leakSay, '', true);
+          else if (state === 'no') wrChip('tidy', 'grey', 'Tidy addresses: not set up', 'Optional: ' + folderUrl + ' does not open that folder yet. The gallery works without them, with ?folder= links. The rule is in the block below.', '', true);
+          else wrChip('tidy', 'grey', 'Tidy addresses: couldn\'t check', 'Couldn\'t check tidy addresses from this browser just now.', '');
         });
     };
     // "nginx internal redirect": asks the gallery to answer a request the way it would with that setting, and sees whether

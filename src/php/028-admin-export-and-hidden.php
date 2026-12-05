@@ -121,12 +121,12 @@ function lock_probe_targets($dir, $files) {
     foreach ($files as $f) {   // (a photo brought in from elsewhere on the server has no address of its own to ask for)
         if (preg_match('/\.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)$/i', $f) && file_is_under_web_root(resolve_real_path($dir, $f), $f)) { $out['photo'] = $base . $enc($f); $out['file'] = $f; break; }
     }
-    foreach ($files as $f) {   // a folder anyone may open, for the tidy-link check (/kb/Folder/)
+    foreach ($files as $f) {   // a folder anyone may open, for the tidy-address check (/kb/Folder, no closing slash)
         $slash = strpos($f, '/');
         if ($slash === false) continue;
         $top = substr($f, 0, $slash);
         if (folder_restriction_cached($dir, $top) === 'private' || folder_above_is_private($dir, $f)) continue;
-        $out['folder'] = $top; $out['folderUrl'] = $base . $enc($top) . '/';
+        $out['folder'] = $top; $out['folderUrl'] = $base . $enc($top);
         break;
     }
     $cached = @glob(rtrim($dir, '/') . '/.gallery-cache/*.jpg');
@@ -168,7 +168,7 @@ function web_server_kind() {
 }
 
 /** Every web server rule the gallery can use, written for this gallery's address, as one block for nginx and one for Apache: [$nginx, $apache, $base, $loc].
- *  Each block has the same parts, marked "needed" (the photo files and the data files can't be fetched by address) and "optional" (tidy folder links, tidy share
+ *  Each block has the same parts, marked "needed" (the photo files and the data files can't be fetched by address) and "optional" (tidy addresses, tidy share
  *  addresses when share links are on), between a begin and an end line. The one place this text is made: Settings shows it, and everything else points there. */
 function web_server_rule_texts() {
     $base = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
@@ -211,7 +211,7 @@ function render_web_server_rules() {
     $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
     [$nginx, $apache, $base, $loc] = web_server_rule_texts();
     $kind = web_server_kind();
-    $chips = [['lock', 'Private photos'], ['tidy', 'Tidy folder links']];
+    $chips = [['lock', 'Private photos'], ['tidy', 'Tidy addresses']];
     if (ENABLE_SHARE_LINKS) $chips[] = ['sharetidy', 'Tidy share addresses'];
     $chips[] = ['accel', 'nginx redirect'];
     $folds = [

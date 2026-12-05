@@ -7707,6 +7707,90 @@ $pkKinds = array_unique(preg_match_all("~=> '([a-z]+)'~", $pkOt[1] ?? '', $pkKm)
 check('[files, review] every kind of file the gallery makes beside index.php is in the Delete list\'s order (the passkeys file was left behind, so an old passkey signed in to a gallery set up again)', count($pkKinds) > 5 && in_array('passkeys', $pkKinds, true) && !array_diff($pkKinds, $pkOrder), json_encode(array_values(array_diff($pkKinds, $pkOrder))));
 check('[passkeys] the sign-in box is as it was (no suggestions asked for: nothing invites saved passwords), and the key, Return in the empty box, and the automatic try only on a device that has used a passkey here are what the page does', !str_contains($pkSrc, "setAttribute('autocomplete', 'webauthn')") && !str_contains($pkSrc, "mediation = 'conditional'") && str_contains($pkSrc, "if (flagged()) run(false);") && str_contains($pkSrc, "isUserVerifyingPlatformAuthenticatorAvailable") && str_contains($pkSrc, "e.key === 'Enter' && box.value === ''"));
 
+echo "== tidy addresses: /photos/Folder, /photos/Folder/IMG.jpg (?full, ?orig), one word; the same answers, and tidy links once confirmed ==\n";
+
+// The web server's rule, as PHP's built-in server can do it: a real file that is no photo or video, nor PHP, is sent as it is; anything else goes to
+// index.php with the address unchanged (REQUEST_URI), as nginx's try_files / error_page and Apache's rewrite do with php-fpm.
+$fxTa = new_fixture_dir('tidyaddr');
+foreach (['Trips/Coast 2019', 'Secret', 'Trip.2019', 'Amp & Co', 'Hide/Only', 'sunrises', 'Quiet'] as $d) mkdir("$fxTa/$d", 0775, true);
+$taN = 0; foreach (['top.jpg', 'Trips/Coast 2019/a.jpg', 'Trips/Coast 2019/b.jpg', 'Secret/s.jpg', 'Trip.2019/t.jpg', 'Amp & Co/x #1.jpg', 'Hide/Only/h.jpg', 'sunrises/IMG_1153.jpg', 'Quiet/q.jpg'] as $f) make_jpeg("$fxTa/$f", 60 + ++$taN, 40, 20 * $taN % 255, 90, 30);
+make_minimal_mp4("$fxTa/sunrises/clip.mp4", 3);
+file_put_contents("$fxTa/notes.txt", "a file of another app");
+write_data_file("$fxTa/Secret/.gallery-items.php", ['restriction' => 'private', 'items' => [], 'groups' => []]);
+write_data_file("$fxTa/Hide/.gallery-items.php", ['restriction' => 'private', 'unlisted' => true, 'items' => [], 'groups' => []]);
+write_data_file("$fxTa/Quiet/.gallery-items.php", ['quiet' => true, 'items' => [], 'groups' => []]);
+file_put_contents("$fxTa/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'ta-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_VIDEO' => true, 'ENABLE_SHARE_LINKS' => true, 'PUBLIC_DOWNLOAD_MODE' => 'some', 'PUBLIC_DOWNLOAD_ROOT' => true]));
+copy($indexSrc, "$fxTa/index.php");
+$taRouter = "$fxTa-router.php";
+file_put_contents($taRouter, '<?php
+$root = ' . var_export($fxTa, true) . ';
+$path = rawurldecode((string) parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH));
+$media = preg_match("/\\.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)$/i", $path) === 1;
+if (!$media && $path !== "/" && is_file($root . $path) && substr($path, -4) !== ".php") return false;
+$_SERVER["SCRIPT_NAME"] = $_SERVER["PHP_SELF"] = "/index.php"; $_SERVER["SCRIPT_FILENAME"] = $root . "/index.php";
+chdir($root); require $root . "/index.php"; return true;
+');
+$portTa = find_free_port(); start_server($fxTa, $portTa, $taRouter); $baseTa = "http://127.0.0.1:$portTa";
+$taGet = function (string $path, array $h = []) use ($baseTa) { [$st, $b, $hd] = http_get("$baseTa$path", $h, false); return [$st, $b, implode("\n", $hd)]; };
+$taInit = fn ($b) => preg_match('/const initialPhoto = ("[^"]*"|null)/', $b, $m) ? json_decode($m[1]) : 'none';
+$taIsFolder = fn ($b, $f) => str_contains($b, 'name="gallery-folder" content="' . htmlspecialchars($f, ENT_QUOTES) . '"');
+
+[$st1, $b1, $h1] = $taGet('/Trips/Coast%202019');
+[$st2, $b2] = $taGet('/Trips/Coast%202019/');
+[$st3, $b3] = $taGet('/Trip.2019');
+check('[tidy] a folder by its tidy address opens it, with or without the closing slash, and a folder with a dot in its name too; the answer is marked as the gallery\'s', $st1 === 200 && $taIsFolder($b1, 'Trips/Coast 2019') && str_contains($h1, 'X-Gallery-Tidy: 1') && $st2 === 200 && $taIsFolder($b2, 'Trips/Coast 2019') && $st3 === 200 && $taIsFolder($b3, 'Trip.2019'), "$st1 $st2 $st3");
+[$st4, $b4] = $taGet('/Trips/Coast%202019/b.jpg');
+[$st5, $b5] = $taGet('/top.jpg');
+check('[tidy] a photo by its tidy address opens its folder\'s page with it in the viewer (a photo at the top too); never the file itself', $st4 === 200 && $taIsFolder($b4, 'Trips/Coast 2019') && is_string($taInit($b4)) && str_contains((string) $taInit($b4), 'b.jpg') && $st5 === 200 && str_contains((string) $taInit($b5), 'top.jpg') && !str_starts_with($b4, "\xFF\xD8"), json_encode([$st4, $taInit($b4), $st5, $taInit($b5)]));
+[$st6, $b6, $h6] = $taGet('/Trips/Coast%202019/b.jpg?full');
+[$st7, , $h7] = $taGet('/sunrises/clip.mp4?full');
+check('[tidy] ?full gives the picture as the viewer shows it, and a video\'s file', $st6 === 200 && str_starts_with($b6, "\xFF\xD8") && stripos($h6, 'image/jpeg') !== false && $st7 === 200 && stripos($h7, 'video/mp4') !== false, "$st6 $st7");
+[$st8] = $taGet('/Trips/Coast%202019/b.jpg?orig');
+[$st9, $b9, $h9] = $taGet('/top.jpg?orig');
+check('[tidy] ?orig gives the original only where visitors may download originals (the top\'s photos here, not that folder\'s)', $st8 === 404 && $st9 === 200 && str_starts_with($b9, "\xFF\xD8") && stripos($h9, 'attachment') !== false, "$st8 $st9");
+[$st10, $b10] = $taGet('/Amp%20%26%20Co/x%20%231.jpg');
+[$st11, $b11] = $taGet('/Amp%20%26%20Co');
+check('[tidy] names with spaces, & and # work by their encoded address and add no parameters', $st10 === 200 && str_contains((string) $taInit($b10), 'x #1.jpg') && $st11 === 200 && $taIsFolder($b11, 'Amp & Co'), json_encode([$st10, $taInit($b10), $st11]));
+$taAns = [];
+foreach (['ps' => '/Secret/s.jpg', 'pm' => '/Secret/none.jpg', 'pn' => '/Nope/x.jpg', 'po' => '/Hide/Only/h.jpg', 'fs' => '/Secret/Deeper', 'fm' => '/Nope/Deeper', 'fo' => '/Hide/Only', 'fs2' => '/Secret/', 'ws' => '/Secret', 'wm' => '/Nopeword', 'wo' => '/Hide'] as $k => $u) { [$st, $b] = $taGet($u); $taAns[$k] = [$st, md5($b)]; }
+check('[tidy] to a stranger, a private or Only me photo or folder answers byte for byte as one that isn\'t there, in every shape (photo, deeper folder, one word)', $taAns['ps'] === $taAns['pm'] && $taAns['pm'] === $taAns['pn'] && $taAns['po'] === $taAns['pn'] && $taAns['fs'] === $taAns['fm'] && $taAns['fo'] === $taAns['fm'] && $taAns['fs2'] === $taAns['fm'] && $taAns['ws'] === $taAns['wm'] && $taAns['wo'] === $taAns['wm'] && $taAns['pm'][0] === 404 && $taAns['fm'][0] === 404 && $taAns['wm'][0] === 404, json_encode($taAns));
+[$st12, $b12, $h12] = $taGet('/sunrises');
+check('[tidy] one word that is a top-level folder a visitor may open: that folder, at that address (no redirect)', $st12 === 200 && $taIsFolder($b12, 'sunrises') && !preg_match('/^Location:/mi', $h12), (string) $st12);
+[$st13, , $h13] = $taGet('/admin');
+check('[tidy] one word "admin" still goes to the sign-in', $st13 === 302 && preg_match('/^Location: \S*\?reveal/mi', $h13) === 1, (string) $st13);
+[$st14, $b14] = $taGet('/Quiet');
+[$st14b, $b14b] = $taGet('/Quiet/q.jpg');
+check('[tidy] an Unlisted folder opens by its own address (as ?folder= does) and so does a photo in it', $st14 === 200 && $taIsFolder($b14, 'Quiet') && $st14b === 200 && str_contains((string) $taInit($b14b), 'q.jpg'), "$st14 $st14b");
+[$st15, $b15] = $taGet('/.gallery-config.php');
+[$st16] = $taGet('/Trips/.hidden/x.jpg');
+[$st17, $b17] = $taGet('/notes.txt');
+check('[tidy] a hidden part answers not found; a data file never reaches the gallery\'s pages; a file of another app is left to the server', $st16 === 404 && !str_contains($b15, 'ADMIN_PASSWORD') && $st17 === 200 && $b17 === 'a file of another app', "$st15 $st16 $st17");
+[$st18, $b18] = $taGet('/Trips/Coast%202019?img=' . rawurlencode('Trips/Coast 2019/a.jpg') . '&size=thumb');
+[$st19, $b19] = $taGet('/sunrises?folder=Trip.2019');
+[$st20, $b20] = $taGet('/sunrises/IMG_1153.jpg?fbclid=xyz');
+check('[tidy] an address that names something itself wins (a thumbnail or a folder asked from a tidy page); other words (fbclid) leave the photo page as it is', $st18 === 200 && str_starts_with($b18, "\xFF\xD8") && $st19 === 200 && $taIsFolder($b19, 'Trip.2019') && $st20 === 200 && str_contains((string) $taInit($b20), 'IMG_1153.jpg'), "$st18 $st19 $st20");
+
+// Links on pages: long forms until the admin's check confirms the rule; then tidy, for visitors too.
+[, $taHome] = $taGet('/');
+check('[tidy links] before the check has confirmed the rule, the pages\' links are the long ?folder= forms and the copy script knows it', str_contains($taHome, 'href="?folder=Trips"') && str_contains($taHome, 'const galleryTidy = false'));
+[, , $taLogin] = http_post("$baseTa/?admin", ['access_code' => 'ta-admin-pw-1'], [], false); $taCk = extract_cookie_header($taLogin);
+$taCsrf = extract_csrf_token(http_get("$baseTa/?admin", ["Cookie: $taCk"])[1]);
+$taAdminPage = http_get("$baseTa/?admin", ["Cookie: $taCk"])[1];
+check('[tidy links] the admin\'s check asks for a folder by its address without the closing slash', str_contains($taAdminPage, 'data-folder-url="/Amp%20%26%20Co"') || preg_match('/data-folder-url="\/[^"\/]+"/', $taAdminPage) === 1, preg_match('/data-folder-url="[^"]*"/', $taAdminPage, $m) ? $m[0] : 'none');
+[, $taChk] = http_post("$baseTa/?admin", ['action' => 'tidy_check', 'on' => '1', 'csrf_token' => $taCsrf], ['X-Requested-With: gallery-fetch', "Cookie: $taCk"]);
+[, $taHome2] = $taGet('/');
+[, $taFold2] = $taGet('/Trips');
+[, $taPhoto2] = $taGet('/Trips/Coast%202019/b.jpg');
+check('[tidy links] once confirmed, a visitor\'s pages link folders by their tidy addresses (cards, breadcrumbs), the copy script uses the tidy forms, and the previews\' address is tidy', (json_decode($taChk, true)['ok'] ?? false) === true && str_contains($taHome2, 'href="/Trips"') && str_contains($taHome2, 'const galleryTidy = true') && str_contains($taFold2, 'href="/Trips/Coast%202019"') && preg_match('~<meta property="og:url" content="[^"]*/Trips/Coast%202019/b\.jpg"~', $taPhoto2) === 1 && preg_match('~<meta property="og:url" content="[^"]*/Trips"~', $taFold2) === 1);
+[, $taChk0] = http_post("$baseTa/?admin", ['action' => 'tidy_check', 'on' => '', 'csrf_token' => $taCsrf], ['X-Requested-With: gallery-fetch', "Cookie: $taCk"]);
+[, $taHome3] = $taGet('/');
+check('[tidy links] a check that finds the rule gone puts the long forms back', str_contains($taHome3, 'href="?folder=Trips"') && str_contains($taHome3, 'const galleryTidy = false'));
+[, $taForged] = http_post("$baseTa/?admin", ['action' => 'tidy_check', 'on' => '1'], ['X-Requested-With: gallery-fetch', "Cookie: $taCk"]);
+[, $taForged2] = http_post("$baseTa/?admin", ['action' => 'tidy_check', 'on' => '1', 'csrf_token' => $taCsrf], ['X-Requested-With: gallery-fetch']);
+check('[tidy links] only the signed-in owner\'s page can record the check (no security token, or no sign-in: nothing changes)', !str_contains((string) $taForged, '"ok":true') && !str_contains((string) $taForged2, '"ok":true') && str_contains($taGet('/')[1], 'const galleryTidy = false'));
+$taSrc = (string) file_get_contents($indexSrc);
+check('[tidy] full and orig are reserved words (never taken for a share or photo address on their own)', preg_match("~\\\$words = \\['cover', 'pk', 'full', 'orig',~", $taSrc) === 1);
+
 echo "== renamed photos keep their settings; a private photo that can't be matched holds back what might be it ==\n";
 
 $fxRn = new_fixture_dir('renamed'); foreach (['A', 'B', 'C', 'D'] as $d) mkdir("$fxRn/$d", 0775, true);

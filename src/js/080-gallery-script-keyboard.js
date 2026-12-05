@@ -150,11 +150,11 @@
     // folder cover card's is a real "?folder=..." link instead (no
     // hash) — copy whichever one this button actually has.
     // A link made on a folder's page must keep pointing at that folder (and nothing else of the address, such as ?photo=).
-    const folderQuery = () => { const f = new URLSearchParams(window.location.search).get('folder'); return f ? '?folder=' + encodeURIComponent(f) : ''; };
+    // (galleryFolder: the folder this page shows, whichever way its address is written, tidy or ?folder=)
     // (In the admin's frame the page's own script makes every link a full address with inframe=1 added, so the link is worked out from the address it is, and inframe is left out.)
     const hrefUrl = () => { try { return new URL(link.getAttribute('href'), window.location.href); } catch (x) { return null; } };
     const cleanUrl = link.hash
-      ? window.location.origin + window.location.pathname + folderQuery() + link.hash
+      ? galleryFolderUrl(galleryFolder) + link.hash
       : (() => { const u = hrefUrl(); if (!u) return window.location.origin + window.location.pathname + link.getAttribute('href'); const q = u.search.slice(1).split('&').filter(p => p && p !== 'inframe=1'); return u.origin + u.pathname + (q.length ? '?' + q.join('&') : ''); })();
     copyToClipboard(cleanUrl).then((ok) => { if (ok) flashCopied(link); });
   });
@@ -163,9 +163,8 @@
   document.addEventListener('click', (e) => {
     const b = e.target.closest('.label-copy');
     if (!b) return;
-    const f = new URLSearchParams(window.location.search).get('folder');
     const id = b.getAttribute('data-anchor');
-    const url = window.location.origin + window.location.pathname + (f ? '?folder=' + encodeURIComponent(f) : '') + '#' + id;
+    const url = galleryFolderUrl(galleryFolder) + '#' + id;
     copyToClipboard(url).then((ok) => {
       const t = b.querySelector('.lc-t');
       if (!ok || !t || b.classList.contains('copied')) return;
@@ -180,9 +179,7 @@
   // is, not from the address this visitor arrived by (a link copied after clicking in from the front page, or after typing a folder's address, used to differ).
   const lightboxCopyBtn = document.getElementById('lightbox-copy-btn');
   const copyPhotoLink = () => {
-    const file = files[current], slash = file.lastIndexOf('/');
-    const root = new URL(galleryRootHref, window.location.href);
-    const url = root.origin + root.pathname + (slash > 0 ? '?folder=' + encodeURIComponent(file.slice(0, slash)) + '&photo=' : '?photo=') + encodeURIComponent(file);
+    const url = galleryPhotoUrl(files[current], '');
     copyToClipboard(url).then((ok) => { if (ok) flashCopied(lightboxCopyBtn); });
   };
   lightboxCopyBtn.addEventListener('click', () => {

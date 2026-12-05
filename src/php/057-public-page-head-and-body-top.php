@@ -101,7 +101,7 @@ foreach ($folderGroupKeys as $folderKey => $_true) {
     }
     $folderMeta[$folderKey] = ['description' => $m['description'], 'dates' => $m['dates']];
     if (!folder_style_flat()) {
-        $folderMentionLinks[$folderKey] = '?folder=' . rawurlencode($folderKey);
+        $folderMentionLinks[$folderKey] = gallery_folder_href($folderKey);
     }
 }
 $rootItemsData = items_read($dir);
@@ -183,7 +183,7 @@ if ($currentFolderPath !== null) {
     // $pageTitle is already folder-prefixed (see the ?folder= validation
     // block above), so $ogTitle below already picked that up — only the
     // url/description/image need their own folder-scoped values here.
-    $ogUrl = $baseUrl . '/?folder=' . rawurlencode($currentFolderPath);
+    $ogUrl = tidy_addresses_on() ? $baseUrl . '/' . implode('/', array_map('rawurlencode', explode('/', $currentFolderPath))) : $baseUrl . '/?folder=' . rawurlencode($currentFolderPath);
     $folderMemberFiles = $currentFolderFiles;
     $ogDescription = media_count_label($folderMemberFiles);
     if ($currentFolderMeta['description'] !== '') {
@@ -214,7 +214,7 @@ if (isset($_GET['cover']) && !$requestedPhoto && empty($openMapOnLoad)) {
 }
 if ($requestedPhoto) {
     $ogImageUrl = $baseUrl . '/' . img_url($requestedPhoto, 'share');
-    $ogUrl = $photoPass !== null ? $baseUrl . '/?' . rawurlencode((string) $_GET['k']) : $baseUrl . '/?photo=' . rawurlencode($requestedPhoto);
+    $ogUrl = $photoPass !== null ? $baseUrl . '/?' . rawurlencode((string) $_GET['k']) : (tidy_addresses_on() ? $baseUrl . '/' . implode('/', array_map('rawurlencode', explode('/', $requestedPhoto))) : $baseUrl . '/?photo=' . rawurlencode($requestedPhoto));
     $photoGroupKey = group_key($requestedPhoto);
     if (isset($groups[$photoGroupKey]) && $photoPass === null) {   // (an Only me photo's own page is previewed by the gallery's title: the photo's name says where it lives)
         $ogTitle = $photoGroupKey . ' — ' . $pageTitle;

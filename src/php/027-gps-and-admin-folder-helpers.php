@@ -900,7 +900,12 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
     if (strncmp($action, 'collection_', 11) === 0 || $action === 'toggle_collection_flag' || ($action === 'save_folder_identity' && $adminFolderPath !== null && collection_at($dir, $adminFolderPath, $files) !== null)) collections_admin_action($action, $dir, $adminFolderPath, $files);   // (collections: a record in one file; answers JSON and ends the request)
     if (strncmp($action, 'update_', 7) === 0) update_admin_action($action);   // the Health check's new-version buttons (answers JSON and ends the request)
     if (strncmp($action, 'geo_', 4) === 0) geo_admin_action($action);
-    if (strncmp($action, 'passkey', 7) === 0) passkey_admin_action($action);   // Settings > Signing in: passkeys and Sign in with passkeys only (answers JSON and ends the request)   // Settings > Signing in: the country file (answers JSON and ends the request)
+    if (strncmp($action, 'passkey', 7) === 0) passkey_admin_action($action);
+    if ($action === 'tidy_check') {   // the admin's check of the tidy addresses, from the owner's browser: the gallery's links use them only while it last found them working
+        $on = ($_POST['on'] ?? '') === '1'; $base = gallery_base_path();
+        json_file_update(tidy_state_path(), [], function (&$d) use ($on, $base) { $d = ['ok' => $on, 'base' => $base, 'at' => time()]; });
+        admin_json_exit(['ok' => empty($GLOBALS['__data_write_failed'])]);
+    }   // Settings > Signing in: passkeys and Sign in with passkeys only (answers JSON and ends the request)   // Settings > Signing in: the country file (answers JSON and ends the request)
     if ($action === 'browser_ack') {   // "Looks fine": that flag is cleared until something new raises it
         $bid = (string) ($_POST['id'] ?? ''); $bflag = (string) ($_POST['flag'] ?? '');
         if (!preg_match('/^[0-9a-f]{12}$/', $bid) || !in_array($bflag, ['device', 'family', 'country', 'networks'], true)) admin_json_exit(['ok' => false, 'text' => 'Unknown flag.']);

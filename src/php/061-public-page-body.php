@@ -53,7 +53,7 @@ if ((ADMIN_PASSWORD !== '' || (PRIVATE_VIEW_PASSWORD !== '' && $hasPrivateItems)
     </nav>
     <?php else: ?>
     <?php // A folder with no sibling has no row of folders beside it, so nothing would say where you are but the title: it gets its own pill, the same blue one, after the way up. ?>
-    <nav class="folder-pills" aria-label="This folder"><a href="?folder=<?= htmlspecialchars(rawurlencode($currentFolderPath), ENT_QUOTES, 'UTF-8') ?>" class="current" aria-current="page"><?= htmlspecialchars($currentFolderName, ENT_QUOTES, 'UTF-8') ?></a></nav>
+    <nav class="folder-pills" aria-label="This folder"><a href="<?= htmlspecialchars(gallery_folder_href($currentFolderPath), ENT_QUOTES, 'UTF-8') ?>" class="current" aria-current="page"><?= htmlspecialchars($currentFolderName, ENT_QUOTES, 'UTF-8') ?></a></nav>
     <?php endif; ?>
     </div>
 </div>
@@ -200,7 +200,7 @@ if ($currentFolderPath !== null) {
         elseif ($currentCollectionPage !== null) $groupLabels[$childName] = basename($childName);   // (on a collection's page a member folder is named by its full path: show its own name)
         if ($m['cover'] !== null) $folderCovers[$childName] = $m['cover'];
         $folderMeta[$childName] = ['description' => $m['description'], 'dates' => $m['dates']];
-        $folderMentionLinks[$childName] = '?folder=' . rawurlencode($folderPrefix . $childName);
+        $folderMentionLinks[$childName] = gallery_folder_href($folderPrefix . $childName);
     }
 
     $bareBaseCounts = [];
@@ -693,6 +693,18 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
   ?>;
   const initialPhoto = <?= js_json($requestedPhoto === null ? null : photo_ref($requestedPhoto)) ?>;
   const galleryRootHref = <?= js_json(gallery_root_href()) ?>;
+  // The addresses a person copies: tidy (/photos/Trips/Coast, …/IMG_0412.jpg, ?full, ?orig) while the admin last found the server's rule in place, else the long forms.
+  const galleryTidy = <?= tidy_addresses_on() ? 'true' : 'false' ?>, galleryBase = <?= js_json(gallery_base_path()) ?>, galleryFolder = <?= js_json($currentFolderPath ?? '') ?>;
+  function galleryRootUrl() { const r = new URL(galleryRootHref, window.location.href); return r.origin + r.pathname; }
+  function galleryTidyUrl(rel) { return window.location.origin + galleryBase + rel.split('/').map(encodeURIComponent).join('/'); }
+  function galleryFolderUrl(f) { return !f ? galleryRootUrl() : galleryTidy ? galleryTidyUrl(f) : galleryRootUrl() + '?folder=' + encodeURIComponent(f); }
+  function galleryPhotoUrl(file, kind) {   // kind: '' (the photo in the viewer), 'full' (its picture, or a video's file), 'orig' (the original)
+    const video = /\.(mov|mp4|m4v)$/i.test(file), slash = file.lastIndexOf('/');
+    if (galleryTidy) return galleryTidyUrl(file) + (kind === 'full' ? '?full' : kind === 'orig' ? '?orig' : '');
+    if (kind === 'full') return galleryRootUrl() + (video ? '?video=' : '?img=') + encodeURIComponent(file) + (video ? '' : '&size=full');
+    if (kind === 'orig') return galleryRootUrl() + '?original=' + encodeURIComponent(file);
+    return galleryRootUrl() + (slash > 0 ? '?folder=' + encodeURIComponent(file.slice(0, slash)) + '&photo=' : '?photo=') + encodeURIComponent(file);
+  }
   const passQ = <?= js_json($photoPass !== null ? '&k=' . rawurlencode((string) $_GET['k']) : '') ?>;   // (on a photo's own address, the viewer's own requests for it carry the code too)
   const trackingEnabled = <?= TRACK_VIEWS ? 'true' : 'false' ?>;
   const showCountsPublicly = <?= view_counts_shown() ? 'true' : 'false' ?>;

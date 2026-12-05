@@ -1302,7 +1302,7 @@ function request_route($reset = false) {
 /** The words a bare query (?word, nothing else) means for the gallery itself. Any other single word is an address someone typed: a share link's or a
  *  Only me photo's (see bare_query_as_address). */
 function reserved_query_words() {
-    $words = ['cover', 'pk', 'index.php', 'map', 'archive', 'all', 'csv', 'file', 'folder', 'hidden', 'name', 'photo', 'size', 'sort', 'tab', 'what', 'warm', 'shell', 'item', 'exact', 'prefix', 'inframe', 'csrf', 'k',
+    $words = ['cover', 'pk', 'full', 'orig', 'index.php', 'map', 'archive', 'all', 'csv', 'file', 'folder', 'hidden', 'name', 'photo', 'size', 'sort', 'tab', 'what', 'warm', 'shell', 'item', 'exact', 'prefix', 'inframe', 'csrf', 'k',
         'view', 'accelcheck', 'browserhist', 'filesdownload', 'backupdownload', 'linkcover', 'linkphotos', 'linkpreview', 'q', 'visits', 'visitsexport', 'tz', 'linkspanel', 'browserspanel', 'changed', 'changes_list', 'changes_entry', 'changes_find', 'since', 'after', 'pbcounts', 'privcounts', 'scope_type',
         'shellcounts', 'shellmeta', 'shelltree'];
     foreach (request_routes() as $r) foreach ($r['params'] as $p) $words[] = $p;
@@ -12042,7 +12042,12 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
     if (strncmp($action, 'collection_', 11) === 0 || $action === 'toggle_collection_flag' || ($action === 'save_folder_identity' && $adminFolderPath !== null && collection_at($dir, $adminFolderPath, $files) !== null)) collections_admin_action($action, $dir, $adminFolderPath, $files);   // (collections: a record in one file; answers JSON and ends the request)
     if (strncmp($action, 'update_', 7) === 0) update_admin_action($action);   // the Health check's new-version buttons (answers JSON and ends the request)
     if (strncmp($action, 'geo_', 4) === 0) geo_admin_action($action);
-    if (strncmp($action, 'passkey', 7) === 0) passkey_admin_action($action);   // Settings > Signing in: passkeys and Sign in with passkeys only (answers JSON and ends the request)   // Settings > Signing in: the country file (answers JSON and ends the request)
+    if (strncmp($action, 'passkey', 7) === 0) passkey_admin_action($action);
+    if ($action === 'tidy_check') {   // the admin's check of the tidy addresses, from the owner's browser: the gallery's links use them only while it last found them working
+        $on = ($_POST['on'] ?? '') === '1'; $base = gallery_base_path();
+        json_file_update(tidy_state_path(), [], function (&$d) use ($on, $base) { $d = ['ok' => $on, 'base' => $base, 'at' => time()]; });
+        admin_json_exit(['ok' => empty($GLOBALS['__data_write_failed'])]);
+    }   // Settings > Signing in: passkeys and Sign in with passkeys only (answers JSON and ends the request)   // Settings > Signing in: the country file (answers JSON and ends the request)
     if ($action === 'browser_ack') {   // "Looks fine": that flag is cleared until something new raises it
         $bid = (string) ($_POST['id'] ?? ''); $bflag = (string) ($_POST['flag'] ?? '');
         if (!preg_match('/^[0-9a-f]{12}$/', $bid) || !in_array($bflag, ['device', 'family', 'country', 'networks'], true)) admin_json_exit(['ok' => false, 'text' => 'Unknown flag.']);
@@ -13031,12 +13036,12 @@ function lock_probe_targets($dir, $files) {
     foreach ($files as $f) {   // (a photo brought in from elsewhere on the server has no address of its own to ask for)
         if (preg_match('/\.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)$/i', $f) && file_is_under_web_root(resolve_real_path($dir, $f), $f)) { $out['photo'] = $base . $enc($f); $out['file'] = $f; break; }
     }
-    foreach ($files as $f) {   // a folder anyone may open, for the tidy-link check (/kb/Folder/)
+    foreach ($files as $f) {   // a folder anyone may open, for the tidy-address check (/kb/Folder, no closing slash)
         $slash = strpos($f, '/');
         if ($slash === false) continue;
         $top = substr($f, 0, $slash);
         if (folder_restriction_cached($dir, $top) === 'private' || folder_above_is_private($dir, $f)) continue;
-        $out['folder'] = $top; $out['folderUrl'] = $base . $enc($top) . '/';
+        $out['folder'] = $top; $out['folderUrl'] = $base . $enc($top);
         break;
     }
     $cached = @glob(rtrim($dir, '/') . '/.gallery-cache/*.jpg');
@@ -13078,7 +13083,7 @@ function web_server_kind() {
 }
 
 /** Every web server rule the gallery can use, written for this gallery's address, as one block for nginx and one for Apache: [$nginx, $apache, $base, $loc].
- *  Each block has the same parts, marked "needed" (the photo files and the data files can't be fetched by address) and "optional" (tidy folder links, tidy share
+ *  Each block has the same parts, marked "needed" (the photo files and the data files can't be fetched by address) and "optional" (tidy addresses, tidy share
  *  addresses when share links are on), between a begin and an end line. The one place this text is made: Settings shows it, and everything else points there. */
 function web_server_rule_texts() {
     $base = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
@@ -13121,7 +13126,7 @@ function render_web_server_rules() {
     $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
     [$nginx, $apache, $base, $loc] = web_server_rule_texts();
     $kind = web_server_kind();
-    $chips = [['lock', 'Private photos'], ['tidy', 'Tidy folder links']];
+    $chips = [['lock', 'Private photos'], ['tidy', 'Tidy addresses']];
     if (ENABLE_SHARE_LINKS) $chips[] = ['sharetidy', 'Tidy share addresses'];
     $chips[] = ['accel', 'nginx redirect'];
     $folds = [
@@ -15952,7 +15957,7 @@ function link_capability_text_html($l, $cap, $report, $map, $index, $dir, $rootF
 /** The files the gallery makes beside index.php, by exact name: name => kind. */
 function owned_top_names() {
     return ['.gallery-config.php' => 'settings', '.gallery-links.php' => 'links', '.gallery-collections.php' => 'collections', '.gallery-secret.php' => 'secret', '.gallery-stay.php' => 'signin', '.gallery-browsers.php' => 'signin', '.gallery-browsers-log.php' => 'signin',
-            '.gallery-login-attempts.php' => 'signin', '.gallery-passkeys.php' => 'passkeys', '.gallery-passkeys-used.php' => 'signin', '.gallery-lockouts.php' => 'lockouts', '.gallery-health.php' => 'health', '.gallery-backup.php' => 'backup', '.gallery-health-cache.php' => 'health', '.gallery-update.php' => 'update', '.gallery-previous.php' => 'previous', '.gallery-geo.php' => 'geo', '.gallery-geo-state.php' => 'geo', '.gallery-geo-state.php.lock' => 'geo', '.gallery-backup.lock' => 'backup',
+            '.gallery-login-attempts.php' => 'signin', '.gallery-passkeys.php' => 'passkeys', '.gallery-passkeys-used.php' => 'signin', '.gallery-lockouts.php' => 'lockouts', '.gallery-health.php' => 'health', '.gallery-tidy.php' => 'health', '.gallery-backup.php' => 'backup', '.gallery-health-cache.php' => 'health', '.gallery-update.php' => 'update', '.gallery-previous.php' => 'previous', '.gallery-geo.php' => 'geo', '.gallery-geo-state.php' => 'geo', '.gallery-geo-state.php.lock' => 'geo', '.gallery-backup.lock' => 'backup',
             '.gallery-ffmpeg.php' => 'work', '.gallery-ffmpeg.lock' => 'work', '.gallery-archive-1.lock' => 'work', '.gallery-archive-2.lock' => 'work'];
 }
 
@@ -20390,7 +20395,7 @@ function render_admin_health_panel() {
       <?php endforeach; ?>
       <div class="health-group all-quiet" data-health-group="web">
         <h3 class="subhead">Web server (tested by your browser, just now)</h3>
-        <?php foreach (array_merge([['lock', 'Private photos can\'t be fetched by their address'], ['tidy', 'Tidy folder links'], ['accel', 'nginx internal redirect']], ENABLE_SHARE_LINKS ? [['sharetidy', 'Tidy share addresses']] : [], is_file(visitlog_path()) ? [['visitlog', 'The visitor log can\'t be fetched by its address']] : [], backup_find() !== null ? [['backupfile', 'The backup can\'t be fetched by its address']] : [], is_file(__DIR__ . '/.gallery-stats.sqlite') ? [['statsfile', 'The view counts can\'t be fetched by their address']] : []) as [$key, $label]): ?>
+        <?php foreach (array_merge([['lock', 'Private photos can\'t be fetched by their address'], ['tidy', 'Tidy addresses'], ['accel', 'nginx internal redirect']], ENABLE_SHARE_LINKS ? [['sharetidy', 'Tidy share addresses']] : [], is_file(visitlog_path()) ? [['visitlog', 'The visitor log can\'t be fetched by its address']] : [], backup_find() !== null ? [['backupfile', 'The backup can\'t be fetched by its address']] : [], is_file(__DIR__ . '/.gallery-stats.sqlite') ? [['statsfile', 'The view counts can\'t be fetched by their address']] : []) as [$key, $label]): ?>
           <div class="health-row health-info quiet pending" data-health-row="<?= $key ?>"<?= ($key === 'lock' && !empty($GLOBALS['__lock_probe']['anyPrivate'])) ? '' : ' data-optional="1"' ?>>
             <span class="health-mark muted">&bull;</span>
             <div><div class="health-label"><?= $esc($label) ?></div><div class="health-detail" data-health="<?= $key ?>">Checking&hellip;</div><?php if (in_array($key, ['tidy', 'sharetidy', 'accel'], true)): ?><a class="health-more" href="#site" onclick="return adminGoToRules();">&rarr; Web server rules</a><?php endif; ?><?php if ($key === 'visitlog' || $key === 'backupfile' || $key === 'statsfile') echo health_how_html(health_how_gallery_files(), $key, true); ?></div>
@@ -23508,14 +23513,14 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
       if (warn) warn.hidden = !risk;
     };
     const mirrorLater = function () {
-      if (photo) { if (!folderUrl) { mirror('tidy', '', 'No folder to test with (turn on "Show subfolders" and add a folder with photos).'); wrChip('tidy', 'grey', 'Tidy folder links: no folder to test with', '', 'Turn on "Show subfolders" and add a folder with photos.'); } return; }
+      if (photo) { if (!folderUrl) { mirror('tidy', '', 'No folder to test with (turn on "Show subfolders" and add a folder with photos).'); wrChip('tidy', 'grey', 'Tidy addresses: no folder to test with', '', 'Turn on "Show subfolders" and add a folder with photos.'); } return; }
       wrHide('accel');
       if (hasFiles) {
         mirror('lock', 'ok-text', 'Not needed: every photo and video here comes from folders outside the gallery\'s own address, so none can be fetched by its address.');
         mirror('accel', 'ok-text', 'Doesn\'t apply here: files from outside the gallery\'s own address are always sent by the gallery itself, whatever this is set to.');
         accelSay('ok-text', 'Doesn\'t apply here: every photo and video comes from folders outside the gallery\'s own address, and those are always sent by the gallery itself, whatever this is set to.', false);
-        if (!folderUrl) { mirror('tidy', '', 'No folder to test with (turn on "Show subfolders" and add a folder with photos).'); wrChip('tidy', 'grey', 'Tidy folder links: no folder to test with', '', 'Turn on "Show subfolders" and add a folder with photos.'); }
-      } else { ['lock', 'tidy', 'accel'].forEach(function (k) { mirror(k, '', 'Nothing to test with yet (no photos).'); }); accelSay('muted', 'Nothing to test with yet (no photos).', false); wrChip('lock', 'grey', 'Private photos: nothing to test with yet', '', 'There are no photos yet.'); wrChip('tidy', 'grey', 'Tidy folder links: nothing to test with yet', '', 'There are no photos yet.'); }
+        if (!folderUrl) { mirror('tidy', '', 'No folder to test with (turn on "Show subfolders" and add a folder with photos).'); wrChip('tidy', 'grey', 'Tidy addresses: no folder to test with', '', 'Turn on "Show subfolders" and add a folder with photos.'); }
+      } else { ['lock', 'tidy', 'accel'].forEach(function (k) { mirror(k, '', 'Nothing to test with yet (no photos).'); }); accelSay('muted', 'Nothing to test with yet (no photos).', false); wrChip('lock', 'grey', 'Private photos: nothing to test with yet', '', 'There are no photos yet.'); wrChip('tidy', 'grey', 'Tidy addresses: nothing to test with yet', '', 'There are no photos yet.'); }
     };
     const hideAll = function (sel, on) { document.querySelectorAll(sel).forEach(function (el) { el.hidden = on; }); };
     // One line in the Web server rules says which rules this browser found working: a chip each, green when it works, red when it should and doesn't, grey when it isn't
@@ -23541,6 +23546,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
         .then(function (r) { return r.status === 405 || r.status === 501 ? fetch(target, { headers: { Range: 'bytes=0-0' }, cache: 'no-store', credentials: 'omit', redirect: 'manual' }) : r; })
         .then(function (r) {
           if (r.type === 'opaqueredirect') return 'unknown';
+          if (r.headers.get('X-Gallery-Tidy')) return 'blocked';   // (the gallery answered for the address, with its page: the server's tidy rule handed it over, the file itself wasn't sent)
           if (r.status === 401 || r.status === 403 || r.status === 404 || r.status === 410) return 'blocked';
           if (r.status >= 200 && r.status < 300) return 'open';
           return 'unknown';
@@ -23987,34 +23993,46 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
           else wrChip('sharetidy', 'grey', 'Tidy share addresses: couldn\'t check', 'Couldn\'t check tidy share addresses from this browser just now.', '');
         });
     };
+    // Tidy addresses: the folder by its address without the closing slash, and a photo by its own address, both reach the gallery (it marks its answer).
+    // A clear answer is kept on the server (tidy_check), and the gallery's pages, menus and previews use the tidy forms only while it holds.
+    const tidyKeep = function (on) {
+      const csrf = (document.querySelector('input[name=csrf_token]') || {}).value;
+      if (!csrf) return;
+      const body = new URLSearchParams(); body.set('csrf_token', csrf); body.set('action', 'tidy_check'); body.set('on', on ? '1' : '');
+      fetch(location.href, { method: 'POST', credentials: 'same-origin', body: body.toString(), headers: { 'X-Requested-With': 'gallery-fetch', 'Content-Type': 'application/x-www-form-urlencoded' } }).catch(function () {});
+    };
     const runTidy = function () {
       if (!folderUrl) return;
+      const photoTidy = photo ? fetch(photo + (photo.indexOf('?') < 0 ? '?' : '&') + 'tidycheck=' + Date.now(), { method: 'HEAD', cache: 'no-store', credentials: 'omit', redirect: 'manual' })
+        .then(function (r) { return r.headers.get('X-Gallery-Tidy') ? 'works' : r.status >= 400 && r.status < 500 ? 'no' : 'unknown'; }).catch(function () { return 'unknown'; }) : Promise.resolve('works');
       fetch(folderUrl, { cache: 'no-store', credentials: 'omit', redirect: 'manual' })
         .then(function (r) {
           if (r.type === 'opaqueredirect') return 'unknown';
-          if (r.status === 200) return r.text().then(function (t) { return t.indexOf('name="gallery-folder"') >= 0 ? 'works' : 'no'; });
+          if (r.status === 200) return r.text().then(function (t) { return t.indexOf('name="gallery-folder"') >= 0 && r.headers.get('X-Gallery-Tidy') ? 'works' : 'no'; });
           // A closed gallery turns a visitor who isn't signed in away with the invalid-link page, which only the gallery sends (a server
           // without the rule answers with its own 404): so that answer says the address does reach the gallery.
           if (r.status === 404 && r.headers.get('X-Gallery-Link') === 'invalid') return 'closed';
           return r.status >= 400 && r.status < 500 ? 'no' : 'unknown';
         })
         .catch(function () { return 'unknown'; })
+        .then(function (state) { return photoTidy.then(function (p) { return state === 'works' && p !== 'works' ? (p === 'no' ? 'no' : 'unknown') : state; }); })
         .then(function (state) {
+          if (state === 'works' || state === 'closed') tidyKeep(true); else if (state === 'no') tidyKeep(false);   // (a doubtful answer changes nothing)
           if (state === 'closed') {
             mirror('tidy', 'ok-text', folderUrl + ' reaches the gallery. It is closed, so this check (which sends no sign-in) is shown the invalid-link page.');
-            wrChip('tidy', 'ok', 'Tidy folder links', '', folderUrl + ' reaches the gallery (checked just now from this browser). The gallery is closed, so this check, which sends no sign-in, is shown the invalid-link page.');
+            wrChip('tidy', 'ok', 'Tidy addresses', '', folderUrl + ' reaches the gallery (checked just now from this browser). The gallery is closed, so this check, which sends no sign-in, is shown the invalid-link page.');
             return;
           }
           // With a private or Only me folder, the missing rule is more than a tidiness: the web server answers an address of a folder that exists itself (a redirect,
           // a 403 or a file list) and a missing one with a 404, so a stranger can tell which private names exist, and the gallery's own identical "not found" never gets asked.
           const hiddenLeak = state === 'no' && probe.getAttribute('data-any-hidden-folder') === '1';
-          const leakSay = 'A private or Only me folder can be told from a missing one by anyone who asks for its address: your web server answers a folder that exists by itself (a redirect, a 403 or a file list) and a missing one with a 404, so the gallery never gets to give both the same answer. Add the "tidy folder links" rule (in the block below).';
+          const leakSay = 'A private or Only me folder can be told from a missing one by anyone who asks for its address: your web server answers a folder that exists by itself (a redirect, a 403 or a file list) and a missing one with a 404, so the gallery never gets to give both the same answer. Add the "tidy addresses" rule (in the block below).';
           mirror('tidy', state === 'works' ? 'ok-text' : hiddenLeak ? 'warn-text' : state === 'no' ? 'note-text' : '', state === 'works' ? folderUrl + ' opens that folder.'
             : hiddenLeak ? leakSay : state === 'no' ? 'Not set up (optional): ' + folderUrl + ' doesn\'t open that folder; the ?folder= links work regardless.' : 'Couldn\'t tell (the request failed or was redirected).');
-          if (state === 'works') wrChip('tidy', 'ok', 'Tidy folder links', '', folderUrl + ' opens that folder (checked just now from this browser).');
-          else if (hiddenLeak) wrChip('tidy', 'bad', 'Tidy folder links: not set up', leakSay, '', true);
-          else if (state === 'no') wrChip('tidy', 'grey', 'Tidy folder links: not set up', 'Optional: ' + folderUrl + ' does not open that folder yet. The gallery works without them, with ?folder= links. The rule is in the block below.', '', true);
-          else wrChip('tidy', 'grey', 'Tidy folder links: couldn\'t check', 'Couldn\'t check tidy folder links from this browser just now.', '');
+          if (state === 'works') wrChip('tidy', 'ok', 'Tidy addresses', '', folderUrl + ' opens that folder (checked just now from this browser).');
+          else if (hiddenLeak) wrChip('tidy', 'bad', 'Tidy addresses: not set up', leakSay, '', true);
+          else if (state === 'no') wrChip('tidy', 'grey', 'Tidy addresses: not set up', 'Optional: ' + folderUrl + ' does not open that folder yet. The gallery works without them, with ?folder= links. The rule is in the block below.', '', true);
+          else wrChip('tidy', 'grey', 'Tidy addresses: couldn\'t check', 'Couldn\'t check tidy addresses from this browser just now.', '');
         });
     };
     // "nginx internal redirect": asks the gallery to answer a request the way it would with that setting, and sees whether
@@ -28371,11 +28389,11 @@ if (isset($_GET['folder'])) {
         if (count($pillNames) > 10) {
             $pillStart = max(0, min(($pillAt === false ? 0 : $pillAt) - 4, count($pillNames) - 9));
             $pillShown = array_slice($pillNames, $pillStart, 9);
-            $folderPillsAll = $pillParent === '' ? gallery_root_href() : '?folder=' . rawurlencode($pillParent);
+            $folderPillsAll = gallery_folder_href($pillParent);
         }
         foreach ($pillShown as $pillName) {
             $pillLabel = folder_display_meta($dir, $pillPrefix . $pillName)['label'];
-            $folderPills[] = ['?folder=' . rawurlencode($pillPrefix . $pillName), $pillLabel !== '' ? $pillLabel : $pillName, $pillName === $pillHere, owner_folder_privacy($dir, $files, $pillPrefix . $pillName, false)['state']];
+            $folderPills[] = [gallery_folder_href($pillPrefix . $pillName), $pillLabel !== '' ? $pillLabel : $pillName, $pillName === $pillHere, owner_folder_privacy($dir, $files, $pillPrefix . $pillName, false)['state']];
         }
     }
     $currentFolderMeta = folder_display_meta($dir, $currentFolderPath);
@@ -28395,14 +28413,14 @@ if (isset($_GET['folder'])) {
     foreach ($segments as $segment) {
         $ancestor = $ancestor === '' ? $segment : $ancestor . '/' . $segment;
         $ancestorMeta = folder_display_meta($dir, $ancestor);
-        $folderCrumbs[] = ['?folder=' . rawurlencode($ancestor), $ancestorMeta['label'] !== '' ? $ancestorMeta['label'] : $segment, $ancestor];
+        $folderCrumbs[] = [gallery_folder_href($ancestor), $ancestorMeta['label'] !== '' ? $ancestorMeta['label'] : $segment, $ancestor];
     }
     // Someone who arrived inside a folder marked "Gallery of its own" is offered nothing above it, nor beside it: the way back stops at that folder
     // (the page is simply built without them, so their names are not in it).
     $navTop = nav_top($dir, $currentFolderPath);
     if ($navTop !== '') {
         $folderCrumbs = array_values(array_filter($folderCrumbs, function ($c) use ($navTop) { return strncmp($c[2], $navTop . '/', strlen($navTop) + 1) === 0; }));
-        if ($currentFolderPath !== $navTop) { $topMeta = folder_display_meta($dir, $navTop); $navBack = ['?folder=' . rawurlencode($navTop), $topMeta['label'] !== '' ? $topMeta['label'] : basename($navTop)]; }
+        if ($currentFolderPath !== $navTop) { $topMeta = folder_display_meta($dir, $navTop); $navBack = [gallery_folder_href($navTop), $topMeta['label'] !== '' ? $topMeta['label'] : basename($navTop)]; }
         else { $folderPills = []; $folderPillsAll = null; }
         if ($currentFolderPath !== $navTop && strncmp($currentFolderPath, $navTop . '/', strlen($navTop) + 1) !== 0) { $folderPills = []; $folderPillsAll = null; }   // (the top is a collection and this is a folder of its own elsewhere: the folders beside it on disk are not offered)
     }
@@ -29816,7 +29834,7 @@ function media_count_label($files) {
 function render_folder_cover_card($folderPath, $label, $recursiveFiles, $manualCover = null, $idKey = null, $meta = null, $status = '', $accentColor = null) {
     global $dir;
     $priv = owner_folder_privacy($dir, $recursiveFiles, $folderPath);   // the owner's lock and count; empty for everyone else
-    $folderUrl = htmlspecialchars('?folder=' . rawurlencode($folderPath), ENT_QUOTES, 'UTF-8');
+    $folderUrl = htmlspecialchars(gallery_folder_href($folderPath), ENT_QUOTES, 'UTF-8');
     $coverFile = pick_folder_cover($recursiveFiles, $manualCover, $folderPath);
     $count = count($recursiveFiles);
     $slug = slugify($idKey ?? $folderPath);
@@ -29831,7 +29849,7 @@ function render_folder_cover_card($folderPath, $label, $recursiveFiles, $manualC
     }
     $html = '<div class="folder-cover' . ($status ? ' ' . $status : '') . ($priv['state'] !== '' || $quietPill !== '' ? ' has-priv' : '') . '" id="group-' . htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') . '"' . $style . '>';
     $coverParts = $coverFile !== null ? video_tile_parts($coverFile) : ['attrs' => '', 'inner' => ''];
-    $html .= '<a class="folder-cover-link' . ($coverParts['inner'] !== '' ? ' vtile' : '') . '" href="' . $folderUrl . '">';
+    $html .= '<a class="folder-cover-link' . ($coverParts['inner'] !== '' ? ' vtile' : '') . '" href="' . $folderUrl . '" data-folder-path="' . htmlspecialchars($folderPath, ENT_QUOTES, 'UTF-8') . '">';   // (the path itself, for scripts: the link may be tidy or long)
     if ($status === 'sold') $html .= '<span class="sold-badge-corner">SOLD</span>';
     elseif ($status === 'reserved') $html .= '<span class="reserved-badge-corner">RESERVED</span>';
     // Only the owner sees this: solid red when the folder is private on its own, dashed when only a folder above it is.
@@ -30090,6 +30108,44 @@ function home_screen_app_tags($title) {
          . '<link rel="manifest" href="' . $root . '?manifest&amp;name=' . htmlspecialchars(rawurlencode($title), ENT_QUOTES, 'UTF-8') . '">' . "\n";
 }
 
+/** Where the tidy addresses' check is kept: whether the admin found the web server handing tidy addresses to the gallery, for which address. */
+function tidy_state_path() { return __DIR__ . '/.gallery-tidy.php'; }
+
+/** Whether links on pages, in the menus and in previews use the tidy forms (/photos/Trips/Coast, /photos/Trips/Coast/IMG_0412.jpg): only while the
+ *  admin's check (from the owner's browser, on each admin visit) last found the server's rule in place, for this gallery's own address. Otherwise the
+ *  long forms, which always work. */
+function tidy_addresses_on() {
+    static $on = null;
+    if ($on !== null) return $on;
+    $d = is_file(tidy_state_path()) ? json_file_read(tidy_state_path(), []) : [];
+    return $on = is_array($d) && ($d['ok'] ?? false) === true && ($d['base'] ?? null) === gallery_base_path();
+}
+
+/** The gallery's own address, as a path from the top of the site, ending in a slash (/photos/), every part encoded. */
+function gallery_base_path() {
+    $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+    $dir = rtrim(dirname($script === '' ? '/index.php' : $script), '/');
+    return implode('/', array_map('rawurlencode', explode('/', $dir))) . '/';
+}
+
+/** The address of a path inside the gallery, every part encoded: /photos/Trips/Coast%202019 (for the tidy forms). */
+function gallery_tidy_href($rel) {
+    return gallery_base_path() . implode('/', array_map('rawurlencode', explode('/', $rel)));
+}
+
+/** A folder's page: /photos/Trips/Coast when tidy addresses are on, ?folder=Trips%2FCoast otherwise (the gallery's front page for ''). */
+function gallery_folder_href($folder) {
+    if ($folder === '' || $folder === null) return gallery_root_href();
+    return tidy_addresses_on() ? gallery_tidy_href($folder) : '?folder=' . rawurlencode($folder);
+}
+
+/** A photo's page (the gallery with it open in the viewer): /photos/Trips/Coast/IMG_0412.jpg when tidy addresses are on, else ?folder=…&photo=…. */
+function gallery_photo_href($file) {
+    if (tidy_addresses_on()) return gallery_tidy_href($file);
+    $slash = strrpos($file, '/');
+    return ($slash !== false ? '?folder=' . rawurlencode(substr($file, 0, $slash)) . '&photo=' : '?photo=') . rawurlencode($file);
+}
+
 /** Builds the current request's scheme://host/path, for absolute OG image URLs. */
 function current_base_url() {
     $scheme = is_https_request() ? 'https' : 'http';
@@ -30276,7 +30332,7 @@ foreach ($folderGroupKeys as $folderKey => $_true) {
     }
     $folderMeta[$folderKey] = ['description' => $m['description'], 'dates' => $m['dates']];
     if (!folder_style_flat()) {
-        $folderMentionLinks[$folderKey] = '?folder=' . rawurlencode($folderKey);
+        $folderMentionLinks[$folderKey] = gallery_folder_href($folderKey);
     }
 }
 $rootItemsData = items_read($dir);
@@ -30358,7 +30414,7 @@ if ($currentFolderPath !== null) {
     // $pageTitle is already folder-prefixed (see the ?folder= validation
     // block above), so $ogTitle below already picked that up — only the
     // url/description/image need their own folder-scoped values here.
-    $ogUrl = $baseUrl . '/?folder=' . rawurlencode($currentFolderPath);
+    $ogUrl = tidy_addresses_on() ? $baseUrl . '/' . implode('/', array_map('rawurlencode', explode('/', $currentFolderPath))) : $baseUrl . '/?folder=' . rawurlencode($currentFolderPath);
     $folderMemberFiles = $currentFolderFiles;
     $ogDescription = media_count_label($folderMemberFiles);
     if ($currentFolderMeta['description'] !== '') {
@@ -30389,7 +30445,7 @@ if (isset($_GET['cover']) && !$requestedPhoto && empty($openMapOnLoad)) {
 }
 if ($requestedPhoto) {
     $ogImageUrl = $baseUrl . '/' . img_url($requestedPhoto, 'share');
-    $ogUrl = $photoPass !== null ? $baseUrl . '/?' . rawurlencode((string) $_GET['k']) : $baseUrl . '/?photo=' . rawurlencode($requestedPhoto);
+    $ogUrl = $photoPass !== null ? $baseUrl . '/?' . rawurlencode((string) $_GET['k']) : (tidy_addresses_on() ? $baseUrl . '/' . implode('/', array_map('rawurlencode', explode('/', $requestedPhoto))) : $baseUrl . '/?photo=' . rawurlencode($requestedPhoto));
     $photoGroupKey = group_key($requestedPhoto);
     if (isset($groups[$photoGroupKey]) && $photoPass === null) {   // (an Only me photo's own page is previewed by the gallery's title: the photo's name says where it lives)
         $ogTitle = $photoGroupKey . ' — ' . $pageTitle;
@@ -31748,7 +31804,7 @@ if ((ADMIN_PASSWORD !== '' || (PRIVATE_VIEW_PASSWORD !== '' && $hasPrivateItems)
     </nav>
     <?php else: ?>
     <?php // A folder with no sibling has no row of folders beside it, so nothing would say where you are but the title: it gets its own pill, the same blue one, after the way up. ?>
-    <nav class="folder-pills" aria-label="This folder"><a href="?folder=<?= htmlspecialchars(rawurlencode($currentFolderPath), ENT_QUOTES, 'UTF-8') ?>" class="current" aria-current="page"><?= htmlspecialchars($currentFolderName, ENT_QUOTES, 'UTF-8') ?></a></nav>
+    <nav class="folder-pills" aria-label="This folder"><a href="<?= htmlspecialchars(gallery_folder_href($currentFolderPath), ENT_QUOTES, 'UTF-8') ?>" class="current" aria-current="page"><?= htmlspecialchars($currentFolderName, ENT_QUOTES, 'UTF-8') ?></a></nav>
     <?php endif; ?>
     </div>
 </div>
@@ -31895,7 +31951,7 @@ if ($currentFolderPath !== null) {
         elseif ($currentCollectionPage !== null) $groupLabels[$childName] = basename($childName);   // (on a collection's page a member folder is named by its full path: show its own name)
         if ($m['cover'] !== null) $folderCovers[$childName] = $m['cover'];
         $folderMeta[$childName] = ['description' => $m['description'], 'dates' => $m['dates']];
-        $folderMentionLinks[$childName] = '?folder=' . rawurlencode($folderPrefix . $childName);
+        $folderMentionLinks[$childName] = gallery_folder_href($folderPrefix . $childName);
     }
 
     $bareBaseCounts = [];
@@ -32388,6 +32444,18 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
   ?>;
   const initialPhoto = <?= js_json($requestedPhoto === null ? null : photo_ref($requestedPhoto)) ?>;
   const galleryRootHref = <?= js_json(gallery_root_href()) ?>;
+  // The addresses a person copies: tidy (/photos/Trips/Coast, …/IMG_0412.jpg, ?full, ?orig) while the admin last found the server's rule in place, else the long forms.
+  const galleryTidy = <?= tidy_addresses_on() ? 'true' : 'false' ?>, galleryBase = <?= js_json(gallery_base_path()) ?>, galleryFolder = <?= js_json($currentFolderPath ?? '') ?>;
+  function galleryRootUrl() { const r = new URL(galleryRootHref, window.location.href); return r.origin + r.pathname; }
+  function galleryTidyUrl(rel) { return window.location.origin + galleryBase + rel.split('/').map(encodeURIComponent).join('/'); }
+  function galleryFolderUrl(f) { return !f ? galleryRootUrl() : galleryTidy ? galleryTidyUrl(f) : galleryRootUrl() + '?folder=' + encodeURIComponent(f); }
+  function galleryPhotoUrl(file, kind) {   // kind: '' (the photo in the viewer), 'full' (its picture, or a video's file), 'orig' (the original)
+    const video = /\.(mov|mp4|m4v)$/i.test(file), slash = file.lastIndexOf('/');
+    if (galleryTidy) return galleryTidyUrl(file) + (kind === 'full' ? '?full' : kind === 'orig' ? '?orig' : '');
+    if (kind === 'full') return galleryRootUrl() + (video ? '?video=' : '?img=') + encodeURIComponent(file) + (video ? '' : '&size=full');
+    if (kind === 'orig') return galleryRootUrl() + '?original=' + encodeURIComponent(file);
+    return galleryRootUrl() + (slash > 0 ? '?folder=' + encodeURIComponent(file.slice(0, slash)) + '&photo=' : '?photo=') + encodeURIComponent(file);
+  }
   const passQ = <?= js_json($photoPass !== null ? '&k=' . rawurlencode((string) $_GET['k']) : '') ?>;   // (on a photo's own address, the viewer's own requests for it carry the code too)
   const trackingEnabled = <?= TRACK_VIEWS ? 'true' : 'false' ?>;
   const showCountsPublicly = <?= view_counts_shown() ? 'true' : 'false' ?>;
@@ -33926,7 +33994,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
     window.addEventListener('hashchange', peek);
     const peekShare = document.getElementById('map-peek-share');
     if (peekShare) peekShare.addEventListener('click', function () {
-      copyToClipboard(location.origin + location.pathname + peekShare.getAttribute('data-href')).then(function (ok) { if (ok) flashCopied(peekShare); });
+      copyToClipboard(galleryRootUrl() + peekShare.getAttribute('data-href')).then(function (ok) { if (ok) flashCopied(peekShare); });
     });
   })();
 
@@ -33970,7 +34038,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
     });
     const share = document.getElementById('map-share');
     if (share) share.addEventListener('click', function () {
-      copyToClipboard(location.origin + location.pathname + share.getAttribute('data-href')).then(function (ok) { if (ok) flashCopied(share); });
+      copyToClipboard(galleryRootUrl() + share.getAttribute('data-href')).then(function (ok) { if (ok) flashCopied(share); });
     });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !modal.hidden) close(); });
     if (<?= !empty($openMapOnLoad) ? 'true' : 'false' ?>) show();
@@ -34354,11 +34422,11 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
     // folder cover card's is a real "?folder=..." link instead (no
     // hash) — copy whichever one this button actually has.
     // A link made on a folder's page must keep pointing at that folder (and nothing else of the address, such as ?photo=).
-    const folderQuery = () => { const f = new URLSearchParams(window.location.search).get('folder'); return f ? '?folder=' + encodeURIComponent(f) : ''; };
+    // (galleryFolder: the folder this page shows, whichever way its address is written, tidy or ?folder=)
     // (In the admin's frame the page's own script makes every link a full address with inframe=1 added, so the link is worked out from the address it is, and inframe is left out.)
     const hrefUrl = () => { try { return new URL(link.getAttribute('href'), window.location.href); } catch (x) { return null; } };
     const cleanUrl = link.hash
-      ? window.location.origin + window.location.pathname + folderQuery() + link.hash
+      ? galleryFolderUrl(galleryFolder) + link.hash
       : (() => { const u = hrefUrl(); if (!u) return window.location.origin + window.location.pathname + link.getAttribute('href'); const q = u.search.slice(1).split('&').filter(p => p && p !== 'inframe=1'); return u.origin + u.pathname + (q.length ? '?' + q.join('&') : ''); })();
     copyToClipboard(cleanUrl).then((ok) => { if (ok) flashCopied(link); });
   });
@@ -34367,9 +34435,8 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
   document.addEventListener('click', (e) => {
     const b = e.target.closest('.label-copy');
     if (!b) return;
-    const f = new URLSearchParams(window.location.search).get('folder');
     const id = b.getAttribute('data-anchor');
-    const url = window.location.origin + window.location.pathname + (f ? '?folder=' + encodeURIComponent(f) : '') + '#' + id;
+    const url = galleryFolderUrl(galleryFolder) + '#' + id;
     copyToClipboard(url).then((ok) => {
       const t = b.querySelector('.lc-t');
       if (!ok || !t || b.classList.contains('copied')) return;
@@ -34384,9 +34451,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
   // is, not from the address this visitor arrived by (a link copied after clicking in from the front page, or after typing a folder's address, used to differ).
   const lightboxCopyBtn = document.getElementById('lightbox-copy-btn');
   const copyPhotoLink = () => {
-    const file = files[current], slash = file.lastIndexOf('/');
-    const root = new URL(galleryRootHref, window.location.href);
-    const url = root.origin + root.pathname + (slash > 0 ? '?folder=' + encodeURIComponent(file.slice(0, slash)) + '&photo=' : '?photo=') + encodeURIComponent(file);
+    const url = galleryPhotoUrl(files[current], '');
     copyToClipboard(url).then((ok) => { if (ok) flashCopied(lightboxCopyBtn); });
   };
   lightboxCopyBtn.addEventListener('click', () => {
@@ -34521,7 +34586,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
     if (c.gone > 0) p.push('−' + n(c.gone, 'folder', 'folders'));
     return !p.length ? '' : p.length > 2 ? 'changed' : p.join(', ');
   }
-  function cardPath(card) { var a = card.querySelector('a[href*="folder="]'); if (!a) return null; var m = /[?&]folder=([^&#]*)/.exec(a.getAttribute('href')); return m ? decodeURIComponent(m[1]) : null; }
+  function cardPath(card) { var d = card.querySelector('[data-folder-path]'); if (d) return d.getAttribute('data-folder-path'); var a = card.querySelector('a[href*="folder="]'); if (!a) return null; var m = /[?&]folder=([^&#]*)/.exec(a.getAttribute('href')); return m ? decodeURIComponent(m[1]) : null; }
   function updateCards(entries) {
     var sum = {};   // path => counts from this page's lifetime, for the folder and every folder above it
     (entries || []).forEach(function (e) {
@@ -34951,12 +35016,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
     }
     return rows;
   }
-  function ownerLinkUrl(file, kind) {
-    const root = new URL(galleryRootHref, window.location.href), base = root.origin + root.pathname, slash = file.lastIndexOf('/');
-    if (kind === 'picture') return base + (/\.(mov|mp4)$/i.test(file) ? '?video=' : '?img=') + encodeURIComponent(file) + (/\.(mov|mp4)$/i.test(file) ? '' : '&size=full');
-    if (kind === 'original') return base + '?original=' + encodeURIComponent(file);
-    return base + (slash > 0 ? '?folder=' + encodeURIComponent(file.slice(0, slash)) + '&photo=' : '?photo=') + encodeURIComponent(file);
-  }
+  function ownerLinkUrl(file, kind) { return galleryPhotoUrl(file, kind === 'picture' ? 'full' : kind === 'original' ? 'orig' : ''); }   // (tidy forms while the server's rule is confirmed)
   function openOwnerLinkMenu(file, anchor) {
     if (linkPop) { const same = linkPopFrom === anchor; closeLinkPopup(); if (same) return; }
     const rows = ownerLinkRows(file), icons = { link: '<?= ui_icon('link') ?>', gallery: '<?= ui_icon('gallery') ?>', video: '<?= ui_icon('video') ?>', download: '<?= ui_icon('download') ?>', share: '<?= ui_icon('share') ?>' };
