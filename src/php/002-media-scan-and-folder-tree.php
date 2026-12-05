@@ -553,6 +553,52 @@ function sign_in_redirect() {
     exit;
 }
 
+/** Tidy addresses: /photos/Trips/Coast (a folder), /photos/Trips/Coast/IMG_0412.jpg (a photo in the viewer; ?full its picture, ?orig its original),
+ *  /photos/carol (one word: a share link's name, the sign-in, or a top-level folder). The web server's rule hands such a path to this script
+ *  unchanged (REQUEST_URI keeps it), so no name ever passes through a rewrite: the path is read here and turned into the gallery's own address
+ *  (?folder=, ?photo=, ?img=, ?original=, ?link=), and everything after that is exactly what that address does, every check included. What a path
+ *  is decided by its shape alone (a media file's extension, one word or more), never by whether something is there, so a private or missing
+ *  photo or folder can't be told apart. A request that already names something itself (a thumbnail or a folder link asked from a tidy page,
+ *  ?img=…, ?folder=…) is left as it is. Returns the path inside the gallery, null when the address is not a tidy one, or false for one that can be
+ *  nothing in the gallery (a hidden or dot part, a broken name). */
+function tidy_request_rel() {
+    static $done = false, $rel = null;
+    if ($done) return $rel;
+    $done = true;
+    $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+    $uri = parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+    if ($script === '' || !is_string($uri) || $uri === '') return null;
+    $base = rtrim(dirname($script), '/') . '/';
+    if ($uri === $script || $uri === $base || strncmp($uri, $base, strlen($base)) !== 0) return null;
+    $r = rawurldecode(substr($uri, strlen($base)));
+    if (substr($r, -1) === '/') { $r = substr($r, 0, -1); $GLOBALS['__tidy_slash'] = true; }   // (the older form, with the closing slash: always a folder)
+    $bad = strlen($r) > 1024 || strpbrk($r, "\0\\") !== false || preg_match('//u', $r) !== 1;
+    foreach (explode('/', $r) as $seg) if ($seg === '' || $seg[0] === '.') $bad = true;   // (no empty, dot or hidden parts: nothing the gallery shows starts with a dot)
+    return $rel = $bad ? false : $r;   // (false: an address under the gallery that can be nothing in it, answered as not found)
+}
+/** Turns a tidy address into the gallery's own, in $_GET (see tidy_request_rel). Sets $GLOBALS['__tidy'] to what it became, for the answer's header. */
+function tidy_request_translate() {
+    global $mediaExtensions;
+    $rel = tidy_request_rel();
+    if ($rel === null || request_route() !== '' || isset($_GET['folder']) || isset($_GET['photo'])) return;
+    if ($rel === false) { render_link_invalid_page(); exit; }   // (the same answer as any address that is nothing here)
+    $ext = strtolower((string) pathinfo($rel, PATHINFO_EXTENSION));
+    if (empty($GLOBALS['__tidy_slash']) && $ext !== '' && in_array($ext, $mediaExtensions, true)) {   // a photo or a video, by its name
+        $video = function_exists('is_video_file') && is_video_file($rel);
+        if (isset($_GET['full'])) { if ($video) $_GET['video'] = $rel; else { $_GET['img'] = $rel; $_GET['size'] = 'full'; } $GLOBALS['__tidy'] = 'full'; }
+        elseif (isset($_GET['orig'])) { $_GET['original'] = $rel; $GLOBALS['__tidy'] = 'orig'; }
+        else { $_GET['photo'] = $rel; if (strpos($rel, '/') !== false) $_GET['folder'] = dirname($rel); $GLOBALS['__tidy'] = 'photo'; }
+    } elseif (strpos($rel, '/') === false && empty($GLOBALS['__tidy_slash'])) {   // one word: what the share-address route makes of it (a link, the sign-in, an Only me photo's code, or a folder: see 003)
+        $_GET['link'] = $rel; $GLOBALS['__tidy'] = 'word';
+    } else {
+        $_GET['folder'] = $rel; $GLOBALS['__tidy'] = 'folder';
+    }
+    request_route(true);
+    unset($_GET['full'], $_GET['orig']);
+    if (!headers_sent()) header('X-Gallery-Tidy: 1');   // (the admin's check that the server hands tidy addresses here: it says nothing about what is there)
+}
+tidy_request_translate();
+
 // A closed gallery: before anything is read or served (a photo, a thumbnail, a folder, the map), a stranger gets the page of a link
 // that isn't valid, the same as for any bad address, so nothing says there is a gallery here. Still open to everyone: the sign-in, the
 // admin, a share link's own address, and the preview picture of a live link. "/admin/" (a folder address) is the sign-in as well.

@@ -38,8 +38,8 @@ def free_port():
     s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 
 
-def curl(port, path):
-    out = subprocess.run(["curl", "-s", "-o", "-", "-D", "/dev/stderr", "-w", "\n%{http_code}", f"http://127.0.0.1:{port}{path}"], capture_output=True, text=True)
+def curl(port, path, auth=None):
+    out = subprocess.run(["curl", "-s", "-o", "-", "-D", "/dev/stderr", "-w", "\n%{http_code}"] + (["-u", auth] if auth else []) + [f"http://127.0.0.1:{port}{path}"], capture_output=True, text=True, errors="replace")
     body, _, code = out.stdout.rpartition("\n")
     return code.strip(), body, out.stderr
 
@@ -48,14 +48,25 @@ def main():
     fetch_packages()
     W = tempfile.mkdtemp(prefix="gallery-rules-")
     S = W + "/photos"
-    os.makedirs(S + "/Rome")
-    for p in (S + "/Rome/a.jpg", S + "/top.jpg"):
+    os.makedirs(S + "/Rome"); os.makedirs(S + "/Secret"); os.makedirs(S + "/Trip.2019")
+    for p in (S + "/Rome/a.jpg", S + "/top.jpg", S + "/Secret/s.jpg", S + "/Trip.2019/t.jpg"):
         subprocess.run(["php", "-r", '$i=imagecreatetruecolor(300,200); imagejpeg($i,$argv[1]);', p], check=True)
     pw = subprocess.run(["php", "-r", "echo password_hash($argv[1], PASSWORD_BCRYPT);", "rules-pw-1234"], capture_output=True, text=True).stdout
     shutil.copy(INDEX, S + "/index.php"); os.utime(S + "/index.php", (time.time() - 3600,) * 2)
     open(S + "/.gallery-config.php", "w").write(GUARD + json.dumps({"ADMIN_PASSWORD": pw, "AUTO_GROUP_BY_FOLDER": True, "ENABLE_SHARE_LINKS": True}) + "\n")
+    open(S + "/Secret/.gallery-items.php", "w").write(GUARD + json.dumps({"restriction": "private", "items": {}, "groups": []}) + "\n")
+    # PHP's built-in server stands in for php-fpm. The servers proxy to it, which passes on the address as rewritten, where php-fpm passes the
+    # original (REQUEST_URI, what tidy addresses are read from): each server sends the original request line along, and this router puts it back.
+    open(W + "/router.php", "w").write("""<?php
+$asked = (string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);   // (what the server in front asked for: the script)
+$f = __DIR__ . $asked;
+if (substr($f, -4) !== '.php' || !is_file($f)) return false;
+if (isset($_SERVER['HTTP_X_THE_REQUEST']) && preg_match('#^[A-Z]+ (\\S+) HTTP/#', $_SERVER['HTTP_X_THE_REQUEST'], $m)) $_SERVER['REQUEST_URI'] = $m[1];
+$_SERVER['SCRIPT_NAME'] = $_SERVER['PHP_SELF'] = $asked; $_SERVER['SCRIPT_FILENAME'] = $f;
+chdir(dirname($f)); require $f; return true;
+""")
     php_port = free_port()
-    php = subprocess.Popen(["php", "-S", f"127.0.0.1:{php_port}", "-t", W], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    php = subprocess.Popen(["php", "-S", f"127.0.0.1:{php_port}", "-t", W, W + "/router.php"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     procs = [php]; failed = []
     try:
         time.sleep(1.0)
@@ -71,9 +82,26 @@ def main():
                 print("FAIL no %s block on the admin page" % kind); return 1
             block[kind] = html.unescape(m.group(1))
 
+        nf = {}   # the answers that must be the same (a private photo or folder, and one that isn't there)
+        def same_as_missing(key):
+            def ok(c, h, b):
+                nf[key] = (c, b)
+                return c == "404" and "X-Gallery-Tidy" in h
+            return ok
         checks = [
-            ("a photo asked for by its address is refused", "/photos/Rome/a.jpg", lambda c, h, b: c in ("403", "404")),
-            ("a photo at the gallery's top is refused", "/photos/top.jpg", lambda c, h, b: c in ("403", "404")),
+            ("a photo's address opens it in the gallery's viewer, never the file itself", "/photos/Rome/a.jpg", lambda c, h, b: c == "200" and "X-Gallery-Tidy" in h and 'name="gallery-folder"' in b and "image/jpeg" not in h.lower()),
+            ("a photo at the gallery's top opens in the viewer too", "/photos/top.jpg", lambda c, h, b: c == "200" and "X-Gallery-Tidy" in h and "<html" in b.lower()),
+            ("?full gives the picture as the viewer shows it", "/photos/Rome/a.jpg?full", lambda c, h, b: c == "200" and "image/jpeg" in h.lower()),
+            ("?orig is refused while visitors may not download originals", "/photos/Rome/a.jpg?orig", lambda c, h, b: c == "404"),
+            # (nginx opens it; Apache first adds the closing slash to a real directory itself, one redirect, and the slash form opens it)
+            ("a folder without its closing slash opens it (Apache: one redirect to the slash form)", "/photos/Rome", lambda c, h, b: (c == "200" and 'name="gallery-folder"' in b) or (c == "301" and re.search(r"(?im)^Location: \S*/photos/Rome/\s*$", h) is not None)),
+            ("a folder with a dot in its name opens it (likewise)", "/photos/Trip.2019", lambda c, h, b: (c == "200" and 'name="gallery-folder"' in b) or (c == "301" and re.search(r"(?im)^Location: \S*/photos/Trip\.2019/\s*$", h) is not None)),
+            ("a photo in a private folder answers as one that isn't there", "/photos/Secret/s.jpg", same_as_missing("ps")),
+            ("a photo that isn't there", "/photos/Rome/none.jpg", same_as_missing("pm")),
+            ("a private folder answers as one that isn't there", "/photos/Secret/Deeper", same_as_missing("fs")),
+            ("a folder that isn't there", "/photos/Nope/Deeper", same_as_missing("fm")),
+            ("a cached thumbnail is refused", "/photos/.gallery-cache/x.jpg", lambda c, h, b: c in ("403", "404")),
+            ("the gallery's own script is still PHP, not its source", "/photos/index.php", lambda c, h, b: c == "200" and "<?php" not in b),
             ("a data file is refused", "/photos/.gallery-config.php", lambda c, h, b: c in ("403", "404")),
             ("the gallery opens", "/photos/", lambda c, h, b: c == "200" and "gallery" in b.lower()),
             ("a tidy folder link opens the folder", "/photos/Rome/", lambda c, h, b: c == "200" and 'name="gallery-folder"' in b),
@@ -82,11 +110,15 @@ def main():
         ]
 
         def run(label, port):
+            nf.clear()
             for name, path, ok in checks:
                 code, body, hdr = curl(port, path)
                 good = ok(code, hdr, body)
                 print(("PASS " if good else "FAIL ") + label + ": " + name + " (" + code + ")")
                 if not good: failed.append(label + ": " + name)
+            good = len(nf) == 4 and nf["ps"] == nf["pm"] and nf["fs"] == nf["fm"]
+            print(("PASS " if good else "FAIL ") + label + ": the private and the missing answers are byte for byte the same")
+            if not good: failed.append(label + ": private vs missing")
 
         # --- nginx
         ng = CACHE + "/nginx/usr/sbin/nginx"
@@ -95,14 +127,20 @@ def main():
 http {{ access_log off; client_body_temp_path {W}/t1; proxy_temp_path {W}/t2; fastcgi_temp_path {W}/t3; uwsgi_temp_path {W}/t4; scgi_temp_path {W}/t5;
 server {{ listen 127.0.0.1:{np}; root {W}; index index.php;
 {block['nginx']}
-location ~ \\.php$ {{ proxy_pass http://127.0.0.1:{php_port}; proxy_set_header Host $http_host; }}
+location ~ \\.php$ {{ proxy_pass http://127.0.0.1:{php_port}; proxy_set_header Host $http_host; proxy_set_header X-The-Request $request; }}
 }} }}""")
         r = subprocess.run([ng, "-t", "-c", W + "/ng.conf", "-p", W], capture_output=True, text=True)
         print(("PASS " if r.returncode == 0 else "FAIL ") + "nginx accepts the block (nginx -t)")
         if r.returncode != 0: failed.append("nginx -t: " + r.stderr[-300:])
         else:
             p = subprocess.Popen([ng, "-c", W + "/ng.conf", "-p", W], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); procs.append(p); time.sleep(1.0)
-            run("nginx", np); p.terminate(); p.wait(5)
+            run("nginx", np)
+            # the internal redirect (the "nginx internal redirect" setting): the gallery hands a photo to nginx, which sends it, through the same location
+            c, b, h = curl(np, "/photos/?admin&accelcheck=1&prefix=/photos", "x:rules-pw-1234")
+            good = c == "200" and "image/jpeg" in h.lower() and len(b) > 100
+            print(("PASS " if good else "FAIL ") + "nginx: the internal redirect still sends the photo (%s)" % c)
+            if not good: failed.append("nginx: internal redirect")
+            p.terminate(); p.wait(5)
 
         # --- Apache (the .htaccess is the block as it stands)
         AP = CACHE + "/apache"; M = AP + "/usr/lib/apache2/modules"; ap = AP + "/usr/sbin/apache2"
@@ -120,6 +158,7 @@ Listen 127.0.0.1:{apport}
     Require all granted
 </Directory>
 DirectoryIndex index.php
+RequestHeader set X-The-Request "expr=%{{THE_REQUEST}}"
 ProxyPassMatch "^/(photos/.*\\.php)$" "http://127.0.0.1:{php_port}/$1"
 """)
         env = dict(os.environ, LD_LIBRARY_PATH=AP + "/usr/lib/x86_64-linux-gnu")

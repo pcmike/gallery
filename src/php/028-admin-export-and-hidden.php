@@ -134,9 +134,18 @@ function lock_probe_targets($dir, $files) {
     return $out;
 }
 
-/** The nginx location that keeps the photo and video files from being fetched by address (and that the internal redirect needs), for an address like /kb/. */
+/** The nginx locations for the photo and video files, for an address like /kb/: a file is never sent by its address (only the gallery sends it, through
+ *  the internal redirect, which uses this same location); a visitor asking for one is handed to the gallery instead, which opens it in the viewer
+ *  (the tidy photo address). The named location is the gallery's way in for tidy addresses. */
 function nginx_internal_location_rule($loc) {
-    return "location ~* ^" . $loc . ".*\\.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)\$ {\n    internal;\n}\n";
+    $named = nginx_tidy_named_location($loc);
+    return "location ~* ^" . $loc . ".*\\.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)\$ {\n    internal;\n    error_page 404 = " . $named . ";\n}\n"
+        . "location " . $named . " {\n    rewrite ^ " . $loc . "index.php last;\n}\n";
+}
+/** The name of that way in, one per gallery address (two galleries on one server don't share it). */
+function nginx_tidy_named_location($loc) {
+    $slug = trim(preg_replace('/[^A-Za-z0-9]+/', '_', $loc), '_');
+    return '@gallery_' . ($slug !== '' ? substr($slug, 0, 40) . '_' : '') . substr(md5($loc), 0, 6);
 }
 
 /** The nginx rule that keeps the gallery's generated data files (anything starting .gallery-) from being fetched: the Health check's "How to fix" folds use it too. */
@@ -164,36 +173,34 @@ function web_server_kind() {
 function web_server_rule_texts() {
     $base = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
     $loc = $base === '' ? '/' : $base . '/';
-    $shape = '[A-Za-z0-9][A-Za-z0-9-]{2,38}[A-Za-z0-9]';   // a random share address or a custom name: 4 to 40 letters, digits and hyphens, none at either end
     $begin = '# ===== gallery rules: begin (for ' . $loc . ') =====';
     $end = '# ===== gallery rules: end =====';
+    $named = nginx_tidy_named_location($loc);
+    $media = 'jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v';
     $nginx = $begin . "\n\n"
         . "# needed: the gallery's data files (everything starting .gallery-) are never public\n"
         . "# (a second layer: the .php ones already answer 404 on their own)\n"
         . gallery_files_rule_nginx() . "\n"
-        . "# needed: the photo and video files themselves are reachable only through index.php\n"
-        . "# (the \"nginx internal redirect\" setting uses this same location)\n"
+        . "# needed: a photo or video file is never sent by its address; the address opens it in the gallery instead\n"
+        . "# (the \"nginx internal redirect\" setting uses this same location to send the files)\n"
         . nginx_internal_location_rule($loc) . "\n"
-        . "# optional: tidy folder links, " . $loc . "Europe/France/\n"
-        . "location ~ ^" . $loc . ".+/\$ {\n    rewrite ^" . $loc . "(.+)/\$ " . $loc . "index.php?folder=\$1 last;\n}\n\n";
-    if (ENABLE_SHARE_LINKS)   // (nginx reads a { in an unquoted pattern as the start of a block, so both patterns are quoted)
-        $nginx .= "# optional: tidy share addresses, " . $loc . "k7QpR2mX, a name of your own, and " . $loc . "admin\n"
-            . "location ~ \"^" . $loc . $shape . "\$\" {\n    rewrite \"^" . $loc . "(" . $shape . ")\$\" " . $loc . "index.php?link=\$1 last;\n}\n\n";
+        . "# optional: tidy addresses: " . $loc . "Europe/France (a folder), " . $loc . "Europe/France/IMG_0412.jpg (a photo)" . (ENABLE_SHARE_LINKS ? ", " . $loc . "k7QpR2mX (a share link)" : '') . "\n"
+        . "# (any path under " . $loc . " that is not a file of its own, nor PHP, goes to the gallery; other files there are left alone)\n"
+        . "location ~ \"^" . $loc . "(?!.*\\.php\$).\" {\n    try_files \$uri " . $named . ";\n}\n\n";
     $nginx .= $end . "\n";
     $apache = $begin . "\n\n"
-        . "# needed: the photo and video files themselves are reachable only through index.php\n"
-        . "# ((?i) matters: camera files are often IMG_0412.JPG)\n"
-        . "<FilesMatch \"(?i)\\.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)\$\">\n    Require all denied\n</FilesMatch>\n\n"
         . "# needed: the gallery's data files (everything starting .gallery-) are never public (a second layer)\n"
         . gallery_files_rule_apache() . "\n"
-        . "# optional: the tidy addresses below need mod_rewrite (without it they are skipped)\n"
+        . "# needed: a photo or video file is never sent by its address\n"
+        . "# (with mod_rewrite, below, its address opens it in the gallery instead; (?i) matters: camera files are often IMG_0412.JPG)\n"
+        . "<IfModule !mod_rewrite.c>\n<FilesMatch \"(?i)\\.(" . $media . ")\$\">\n    Require all denied\n</FilesMatch>\n</IfModule>\n\n"
         . "<IfModule mod_rewrite.c>\nRewriteEngine On\n\n"
-        . "# optional: tidy folder links, " . $loc . "Europe/France/\n"
-        . "RewriteRule ^(.+)/\$ index.php?folder=\$1 [B,L,QSA]\n";
-    if (ENABLE_SHARE_LINKS)
-        $apache .= "\n# optional: tidy share addresses, " . $loc . "k7QpR2mX, a name of your own, and " . $loc . "admin\n"
-            . "RewriteCond %{REQUEST_FILENAME} !-f\nRewriteRule ^(" . $shape . ")\$ index.php?link=\$1 [L,QSA]\n";
-    $apache .= "</IfModule>\n\n" . $end . "\n";
+        . "# needed: a photo or video file's address opens it in the gallery, never the file itself\n"
+        . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\nRewriteRule \\.(" . $media . ")\$ " . $loc . "index.php [NC,L,QSA]\n\n"
+        . "# optional: tidy addresses: " . $loc . "Europe/France (a folder), " . $loc . "Europe/France/IMG_0412.jpg (a photo)" . (ENABLE_SHARE_LINKS ? ", " . $loc . "k7QpR2mX (a share link)" : '') . "\n"
+        . "# (any path that is not a file of its own goes to the gallery, a folder with or without its closing slash; other files are left alone)\n"
+        . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\nRewriteCond %{REQUEST_URI} !^" . preg_quote($loc, '/') . "\$\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteRule ^ " . $loc . "index.php [L,QSA]\n"
+        . "</IfModule>\n\n" . $end . "\n";
     return [$nginx, $apache, $base, $loc];
 }
 

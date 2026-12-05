@@ -704,6 +704,30 @@ function link_guess_failed($dir, $token) {
     login_throttle_record_failure($dir, 'link', client_ip(), LINK_GUESS_LIMIT);
 }
 
+/** Whether a one-word address belongs to the share-address route whatever folders exist: a link's address or kept old name, or the sign-in. */
+function tidy_word_is_link_or_signin($token) {
+    if (in_array(strtolower($token), ['admin', 'reveal'], true)) return true;
+    if (!ENABLE_SHARE_LINKS || !link_token_format_ok($token)) return false;
+    $all = links_read();
+    return link_find_by_token($all, $token) !== null || link_find_by_alias($all, $token) !== null;
+}
+
+/** Whether a one-word address is a folder this visitor could open: a real top-level folder (or one brought in from elsewhere) that holds something
+ *  they may see. A private, Only me or empty folder, a directory that is no gallery folder, and anything at all for a stranger to a closed gallery
+ *  are answered as a name that is not there (or which names exist would show). The owner may open any. */
+function link_word_folder_open($dir, $token) {
+    $mayLook = !gallery_is_closed() || is_revealed() || is_admin_browser() || link_viewer() !== null;   // (a closed gallery doesn't tell a stranger which folders exist)
+    if ($mayLook && !is_admin_browser() && (is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token])) && folder_is_unlisted($dir, $token)) $mayLook = false;   // (nor does it say an Only me folder is there: it answers as for a name that isn't)
+    $isFolder = is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token]);
+    if ($isFolder && $mayLook && !is_admin_browser()) {
+        // Sent on only to a folder this visitor could open (it holds something they may see): a private folder, an empty one and a directory that is not
+        // a gallery folder are answered as a name that is not there, or the redirect would say which names exist. The owner is sent on to any.
+        $mayLook = false;
+        foreach (folder_files_under($GLOBALS['files'] ?? [], $token) as $folderFile) if (viewer_may_see_item($dir, $folderFile, $GLOBALS['itemsData'] ?? [])) { $mayLook = true; break; }
+    }
+    return $mayLook && $isFolder;
+}
+
 /** ?link=<token> (and the tidy address the server rule maps onto it). */
 function run_link_route($dir) {
     geo_maybe_refresh();
@@ -715,16 +739,7 @@ function run_link_route($dir) {
         $isLink = false;
         if (ENABLE_SHARE_LINKS && link_token_format_ok($token)) { $all = links_read(); $isLink = link_find_by_token($all, $token) !== null || link_find_by_alias($all, $token) !== null; }
         if (!$isLink && in_array(strtolower($token), ['admin', 'reveal'], true) && !is_dir($dir . '/' . $token)) sign_in_redirect();
-        $mayLook = !gallery_is_closed() || is_revealed() || is_admin_browser() || link_viewer() !== null;   // (a closed gallery doesn't tell a stranger which folders exist)
-        if ($mayLook && !is_admin_browser() && (is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token])) && folder_is_unlisted($dir, $token)) $mayLook = false;   // (nor does it say an Only me folder is there: it answers as for a name that isn't)
-        $isFolder = is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token]);
-        if ($isFolder && $mayLook && !is_admin_browser()) {
-            // Sent on only to a folder this visitor could open (it holds something they may see): a private folder, an empty one and a directory that is not
-            // a gallery folder are answered as a name that is not there, or the redirect would say which names exist. The owner is sent on to any.
-            $mayLook = false;
-            foreach (folder_files_under($GLOBALS['files'] ?? [], $token) as $folderFile) if (viewer_may_see_item($dir, $folderFile, $GLOBALS['itemsData'] ?? [])) { $mayLook = true; break; }
-        }
-        if (!$isLink && $mayLook && $isFolder) {
+        if (!$isLink && link_word_folder_open($dir, $token)) {
             header('Cache-Control: no-store');
             header('Location: ' . gallery_root_href() . rawurlencode($token) . '/', true, 302);
             return;

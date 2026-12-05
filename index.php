@@ -1203,6 +1203,52 @@ function sign_in_redirect() {
     exit;
 }
 
+/** Tidy addresses: /photos/Trips/Coast (a folder), /photos/Trips/Coast/IMG_0412.jpg (a photo in the viewer; ?full its picture, ?orig its original),
+ *  /photos/carol (one word: a share link's name, the sign-in, or a top-level folder). The web server's rule hands such a path to this script
+ *  unchanged (REQUEST_URI keeps it), so no name ever passes through a rewrite: the path is read here and turned into the gallery's own address
+ *  (?folder=, ?photo=, ?img=, ?original=, ?link=), and everything after that is exactly what that address does, every check included. What a path
+ *  is decided by its shape alone (a media file's extension, one word or more), never by whether something is there, so a private or missing
+ *  photo or folder can't be told apart. A request that already names something itself (a thumbnail or a folder link asked from a tidy page,
+ *  ?img=…, ?folder=…) is left as it is. Returns the path inside the gallery, null when the address is not a tidy one, or false for one that can be
+ *  nothing in the gallery (a hidden or dot part, a broken name). */
+function tidy_request_rel() {
+    static $done = false, $rel = null;
+    if ($done) return $rel;
+    $done = true;
+    $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+    $uri = parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+    if ($script === '' || !is_string($uri) || $uri === '') return null;
+    $base = rtrim(dirname($script), '/') . '/';
+    if ($uri === $script || $uri === $base || strncmp($uri, $base, strlen($base)) !== 0) return null;
+    $r = rawurldecode(substr($uri, strlen($base)));
+    if (substr($r, -1) === '/') { $r = substr($r, 0, -1); $GLOBALS['__tidy_slash'] = true; }   // (the older form, with the closing slash: always a folder)
+    $bad = strlen($r) > 1024 || strpbrk($r, "\0\\") !== false || preg_match('//u', $r) !== 1;
+    foreach (explode('/', $r) as $seg) if ($seg === '' || $seg[0] === '.') $bad = true;   // (no empty, dot or hidden parts: nothing the gallery shows starts with a dot)
+    return $rel = $bad ? false : $r;   // (false: an address under the gallery that can be nothing in it, answered as not found)
+}
+/** Turns a tidy address into the gallery's own, in $_GET (see tidy_request_rel). Sets $GLOBALS['__tidy'] to what it became, for the answer's header. */
+function tidy_request_translate() {
+    global $mediaExtensions;
+    $rel = tidy_request_rel();
+    if ($rel === null || request_route() !== '' || isset($_GET['folder']) || isset($_GET['photo'])) return;
+    if ($rel === false) { render_link_invalid_page(); exit; }   // (the same answer as any address that is nothing here)
+    $ext = strtolower((string) pathinfo($rel, PATHINFO_EXTENSION));
+    if (empty($GLOBALS['__tidy_slash']) && $ext !== '' && in_array($ext, $mediaExtensions, true)) {   // a photo or a video, by its name
+        $video = function_exists('is_video_file') && is_video_file($rel);
+        if (isset($_GET['full'])) { if ($video) $_GET['video'] = $rel; else { $_GET['img'] = $rel; $_GET['size'] = 'full'; } $GLOBALS['__tidy'] = 'full'; }
+        elseif (isset($_GET['orig'])) { $_GET['original'] = $rel; $GLOBALS['__tidy'] = 'orig'; }
+        else { $_GET['photo'] = $rel; if (strpos($rel, '/') !== false) $_GET['folder'] = dirname($rel); $GLOBALS['__tidy'] = 'photo'; }
+    } elseif (strpos($rel, '/') === false && empty($GLOBALS['__tidy_slash'])) {   // one word: what the share-address route makes of it (a link, the sign-in, an Only me photo's code, or a folder: see 003)
+        $_GET['link'] = $rel; $GLOBALS['__tidy'] = 'word';
+    } else {
+        $_GET['folder'] = $rel; $GLOBALS['__tidy'] = 'folder';
+    }
+    request_route(true);
+    unset($_GET['full'], $_GET['orig']);
+    if (!headers_sent()) header('X-Gallery-Tidy: 1');   // (the admin's check that the server hands tidy addresses here: it says nothing about what is there)
+}
+tidy_request_translate();
+
 // A closed gallery: before anything is read or served (a photo, a thumbnail, a folder, the map), a stranger gets the page of a link
 // that isn't valid, the same as for any bad address, so nothing says there is a gallery here. Still open to everyone: the sign-in, the
 // admin, a share link's own address, and the preview picture of a live link. "/admin/" (a folder address) is the sign-in as well.
@@ -1595,8 +1641,15 @@ if (request_route() === 'reveal') {
 
 // ?link=<token> — a share link (see the "Share links" section). Early, like ?reveal: it needs nothing from the scan below.
 if (request_route() === 'link') {
-    run_link_route($dir);
-    exit;
+    // A tidy one-word address (/photos/sunrises) that is no link, nor the sign-in, but a folder this visitor may open: that folder, here, at this
+    // address (the share-address route would send it on to /photos/sunrises/). Anything else is answered by the route, as before.
+    $tidyWord = (string) ($_GET['link'] ?? '');
+    if (($GLOBALS['__tidy'] ?? '') === 'word' && preg_match('/^[A-Za-z0-9][A-Za-z0-9-]*$/', $tidyWord) !== 1 || ($GLOBALS['__tidy'] ?? '') === 'word' && !tidy_word_is_link_or_signin($tidyWord) && link_word_folder_open($dir, $tidyWord)) {
+        $_GET['folder'] = $tidyWord; unset($_GET['link']); $GLOBALS['__tidy'] = 'folder'; request_route(true);
+    } else {
+        run_link_route($dir);
+        exit;
+    }
 }
 
 /* -----------------------------------------------------------------------
@@ -8606,6 +8659,30 @@ function link_guess_failed($dir, $token) {
     login_throttle_record_failure($dir, 'link', client_ip(), LINK_GUESS_LIMIT);
 }
 
+/** Whether a one-word address belongs to the share-address route whatever folders exist: a link's address or kept old name, or the sign-in. */
+function tidy_word_is_link_or_signin($token) {
+    if (in_array(strtolower($token), ['admin', 'reveal'], true)) return true;
+    if (!ENABLE_SHARE_LINKS || !link_token_format_ok($token)) return false;
+    $all = links_read();
+    return link_find_by_token($all, $token) !== null || link_find_by_alias($all, $token) !== null;
+}
+
+/** Whether a one-word address is a folder this visitor could open: a real top-level folder (or one brought in from elsewhere) that holds something
+ *  they may see. A private, Only me or empty folder, a directory that is no gallery folder, and anything at all for a stranger to a closed gallery
+ *  are answered as a name that is not there (or which names exist would show). The owner may open any. */
+function link_word_folder_open($dir, $token) {
+    $mayLook = !gallery_is_closed() || is_revealed() || is_admin_browser() || link_viewer() !== null;   // (a closed gallery doesn't tell a stranger which folders exist)
+    if ($mayLook && !is_admin_browser() && (is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token])) && folder_is_unlisted($dir, $token)) $mayLook = false;   // (nor does it say an Only me folder is there: it answers as for a name that isn't)
+    $isFolder = is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token]);
+    if ($isFolder && $mayLook && !is_admin_browser()) {
+        // Sent on only to a folder this visitor could open (it holds something they may see): a private folder, an empty one and a directory that is not
+        // a gallery folder are answered as a name that is not there, or the redirect would say which names exist. The owner is sent on to any.
+        $mayLook = false;
+        foreach (folder_files_under($GLOBALS['files'] ?? [], $token) as $folderFile) if (viewer_may_see_item($dir, $folderFile, $GLOBALS['itemsData'] ?? [])) { $mayLook = true; break; }
+    }
+    return $mayLook && $isFolder;
+}
+
 /** ?link=<token> (and the tidy address the server rule maps onto it). */
 function run_link_route($dir) {
     geo_maybe_refresh();
@@ -8617,16 +8694,7 @@ function run_link_route($dir) {
         $isLink = false;
         if (ENABLE_SHARE_LINKS && link_token_format_ok($token)) { $all = links_read(); $isLink = link_find_by_token($all, $token) !== null || link_find_by_alias($all, $token) !== null; }
         if (!$isLink && in_array(strtolower($token), ['admin', 'reveal'], true) && !is_dir($dir . '/' . $token)) sign_in_redirect();
-        $mayLook = !gallery_is_closed() || is_revealed() || is_admin_browser() || link_viewer() !== null;   // (a closed gallery doesn't tell a stranger which folders exist)
-        if ($mayLook && !is_admin_browser() && (is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token])) && folder_is_unlisted($dir, $token)) $mayLook = false;   // (nor does it say an Only me folder is there: it answers as for a name that isn't)
-        $isFolder = is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token]);
-        if ($isFolder && $mayLook && !is_admin_browser()) {
-            // Sent on only to a folder this visitor could open (it holds something they may see): a private folder, an empty one and a directory that is not
-            // a gallery folder are answered as a name that is not there, or the redirect would say which names exist. The owner is sent on to any.
-            $mayLook = false;
-            foreach (folder_files_under($GLOBALS['files'] ?? [], $token) as $folderFile) if (viewer_may_see_item($dir, $folderFile, $GLOBALS['itemsData'] ?? [])) { $mayLook = true; break; }
-        }
-        if (!$isLink && $mayLook && $isFolder) {
+        if (!$isLink && link_word_folder_open($dir, $token)) {
             header('Cache-Control: no-store');
             header('Location: ' . gallery_root_href() . rawurlencode($token) . '/', true, 302);
             return;
@@ -12976,9 +13044,18 @@ function lock_probe_targets($dir, $files) {
     return $out;
 }
 
-/** The nginx location that keeps the photo and video files from being fetched by address (and that the internal redirect needs), for an address like /kb/. */
+/** The nginx locations for the photo and video files, for an address like /kb/: a file is never sent by its address (only the gallery sends it, through
+ *  the internal redirect, which uses this same location); a visitor asking for one is handed to the gallery instead, which opens it in the viewer
+ *  (the tidy photo address). The named location is the gallery's way in for tidy addresses. */
 function nginx_internal_location_rule($loc) {
-    return "location ~* ^" . $loc . ".*\\.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)\$ {\n    internal;\n}\n";
+    $named = nginx_tidy_named_location($loc);
+    return "location ~* ^" . $loc . ".*\\.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)\$ {\n    internal;\n    error_page 404 = " . $named . ";\n}\n"
+        . "location " . $named . " {\n    rewrite ^ " . $loc . "index.php last;\n}\n";
+}
+/** The name of that way in, one per gallery address (two galleries on one server don't share it). */
+function nginx_tidy_named_location($loc) {
+    $slug = trim(preg_replace('/[^A-Za-z0-9]+/', '_', $loc), '_');
+    return '@gallery_' . ($slug !== '' ? substr($slug, 0, 40) . '_' : '') . substr(md5($loc), 0, 6);
 }
 
 /** The nginx rule that keeps the gallery's generated data files (anything starting .gallery-) from being fetched: the Health check's "How to fix" folds use it too. */
@@ -13006,36 +13083,34 @@ function web_server_kind() {
 function web_server_rule_texts() {
     $base = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
     $loc = $base === '' ? '/' : $base . '/';
-    $shape = '[A-Za-z0-9][A-Za-z0-9-]{2,38}[A-Za-z0-9]';   // a random share address or a custom name: 4 to 40 letters, digits and hyphens, none at either end
     $begin = '# ===== gallery rules: begin (for ' . $loc . ') =====';
     $end = '# ===== gallery rules: end =====';
+    $named = nginx_tidy_named_location($loc);
+    $media = 'jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v';
     $nginx = $begin . "\n\n"
         . "# needed: the gallery's data files (everything starting .gallery-) are never public\n"
         . "# (a second layer: the .php ones already answer 404 on their own)\n"
         . gallery_files_rule_nginx() . "\n"
-        . "# needed: the photo and video files themselves are reachable only through index.php\n"
-        . "# (the \"nginx internal redirect\" setting uses this same location)\n"
+        . "# needed: a photo or video file is never sent by its address; the address opens it in the gallery instead\n"
+        . "# (the \"nginx internal redirect\" setting uses this same location to send the files)\n"
         . nginx_internal_location_rule($loc) . "\n"
-        . "# optional: tidy folder links, " . $loc . "Europe/France/\n"
-        . "location ~ ^" . $loc . ".+/\$ {\n    rewrite ^" . $loc . "(.+)/\$ " . $loc . "index.php?folder=\$1 last;\n}\n\n";
-    if (ENABLE_SHARE_LINKS)   // (nginx reads a { in an unquoted pattern as the start of a block, so both patterns are quoted)
-        $nginx .= "# optional: tidy share addresses, " . $loc . "k7QpR2mX, a name of your own, and " . $loc . "admin\n"
-            . "location ~ \"^" . $loc . $shape . "\$\" {\n    rewrite \"^" . $loc . "(" . $shape . ")\$\" " . $loc . "index.php?link=\$1 last;\n}\n\n";
+        . "# optional: tidy addresses: " . $loc . "Europe/France (a folder), " . $loc . "Europe/France/IMG_0412.jpg (a photo)" . (ENABLE_SHARE_LINKS ? ", " . $loc . "k7QpR2mX (a share link)" : '') . "\n"
+        . "# (any path under " . $loc . " that is not a file of its own, nor PHP, goes to the gallery; other files there are left alone)\n"
+        . "location ~ \"^" . $loc . "(?!.*\\.php\$).\" {\n    try_files \$uri " . $named . ";\n}\n\n";
     $nginx .= $end . "\n";
     $apache = $begin . "\n\n"
-        . "# needed: the photo and video files themselves are reachable only through index.php\n"
-        . "# ((?i) matters: camera files are often IMG_0412.JPG)\n"
-        . "<FilesMatch \"(?i)\\.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)\$\">\n    Require all denied\n</FilesMatch>\n\n"
         . "# needed: the gallery's data files (everything starting .gallery-) are never public (a second layer)\n"
         . gallery_files_rule_apache() . "\n"
-        . "# optional: the tidy addresses below need mod_rewrite (without it they are skipped)\n"
+        . "# needed: a photo or video file is never sent by its address\n"
+        . "# (with mod_rewrite, below, its address opens it in the gallery instead; (?i) matters: camera files are often IMG_0412.JPG)\n"
+        . "<IfModule !mod_rewrite.c>\n<FilesMatch \"(?i)\\.(" . $media . ")\$\">\n    Require all denied\n</FilesMatch>\n</IfModule>\n\n"
         . "<IfModule mod_rewrite.c>\nRewriteEngine On\n\n"
-        . "# optional: tidy folder links, " . $loc . "Europe/France/\n"
-        . "RewriteRule ^(.+)/\$ index.php?folder=\$1 [B,L,QSA]\n";
-    if (ENABLE_SHARE_LINKS)
-        $apache .= "\n# optional: tidy share addresses, " . $loc . "k7QpR2mX, a name of your own, and " . $loc . "admin\n"
-            . "RewriteCond %{REQUEST_FILENAME} !-f\nRewriteRule ^(" . $shape . ")\$ index.php?link=\$1 [L,QSA]\n";
-    $apache .= "</IfModule>\n\n" . $end . "\n";
+        . "# needed: a photo or video file's address opens it in the gallery, never the file itself\n"
+        . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\nRewriteRule \\.(" . $media . ")\$ " . $loc . "index.php [NC,L,QSA]\n\n"
+        . "# optional: tidy addresses: " . $loc . "Europe/France (a folder), " . $loc . "Europe/France/IMG_0412.jpg (a photo)" . (ENABLE_SHARE_LINKS ? ", " . $loc . "k7QpR2mX (a share link)" : '') . "\n"
+        . "# (any path that is not a file of its own goes to the gallery, a folder with or without its closing slash; other files are left alone)\n"
+        . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\nRewriteCond %{REQUEST_URI} !^" . preg_quote($loc, '/') . "\$\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteRule ^ " . $loc . "index.php [L,QSA]\n"
+        . "</IfModule>\n\n" . $end . "\n";
     return [$nginx, $apache, $base, $loc];
 }
 
