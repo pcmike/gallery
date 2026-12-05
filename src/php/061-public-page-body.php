@@ -694,13 +694,13 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
   const initialPhoto = <?= js_json($requestedPhoto === null ? null : photo_ref($requestedPhoto)) ?>;
   const galleryRootHref = <?= js_json(gallery_root_href()) ?>;
   // The addresses a person copies: tidy (/photos/Trips/Coast, …/IMG_0412.jpg, ?full, ?orig) while the admin last found the server's rule in place, else the long forms.
-  const galleryTidy = <?= tidy_addresses_on() ? 'true' : 'false' ?>, galleryBase = <?= js_json(gallery_base_path()) ?>, galleryFolder = <?= js_json($currentFolderPath ?? '') ?>;
+  const galleryTidy = <?= tidy_addresses_on() ? 'true' : 'false' ?>, galleryTidyPhotos = <?= tidy_addresses_on('photos') ? 'true' : 'false' ?>, galleryTidySlash = <?= tidy_addresses_on('slash') ? 'true' : 'false' ?>, galleryBase = <?= js_json(gallery_base_path()) ?>, galleryFolder = <?= js_json($currentFolderPath ?? '') ?>;
   function galleryRootUrl() { const r = new URL(galleryRootHref, window.location.href); return r.origin + r.pathname; }
   function galleryTidyUrl(rel) { return window.location.origin + galleryBase + rel.split('/').map(encodeURIComponent).join('/'); }
-  function galleryFolderUrl(f) { return !f ? galleryRootUrl() : galleryTidy ? galleryTidyUrl(f) : galleryRootUrl() + '?folder=' + encodeURIComponent(f); }
+  function galleryFolderUrl(f) { return !f ? galleryRootUrl() : galleryTidy ? galleryTidyUrl(f) + (galleryTidySlash ? '/' : '') : galleryRootUrl() + '?folder=' + encodeURIComponent(f); }
   function galleryPhotoUrl(file, kind) {   // kind: '' (the photo in the viewer), 'full' (its picture, or a video's file), 'orig' (the original)
     const video = /\.(mov|mp4|m4v)$/i.test(file), slash = file.lastIndexOf('/');
-    if (galleryTidy) return galleryTidyUrl(file) + (kind === 'full' ? '?full' : kind === 'orig' ? '?orig' : '');
+    if (galleryTidyPhotos) return galleryTidyUrl(file) + (kind === 'full' ? '?full' : kind === 'orig' ? '?orig' : '');
     if (kind === 'full') return galleryRootUrl() + (video ? '?video=' : '?img=') + encodeURIComponent(file) + (video ? '' : '&size=full');
     if (kind === 'orig') return galleryRootUrl() + '?original=' + encodeURIComponent(file);
     return galleryRootUrl() + (slash > 0 ? '?folder=' + encodeURIComponent(file.slice(0, slash)) + '&photo=' : '?photo=') + encodeURIComponent(file);

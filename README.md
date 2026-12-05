@@ -67,6 +67,7 @@ More: [Getting started](docs/guide/getting-started.md), with recipes for a plain
 ## What it does
 
 - **Albums and notes:** folders (as cover cards, or flattened into one page, folder by folder, with pills to jump between them), captions, places, Markdown notes with sold/reserved markers, photo order you control. [Notes, folders and the viewer](docs/guide/notes-and-folders.md)
+- **Tidy addresses:** with the server rules in place, `/photos/Europe/France`, and on nginx `/photos/Europe/France/IMG_0412.jpg` (add `?full` or `?orig`); the gallery's own links use them. [The server](docs/guide/server.md#locking-down-the-files)
 - **Private items and share links:** hide photos, then send links that show only what you choose, and see who looked at what in the Visitors tab (it needs PHP's SQLite). [Private items, share links and sharing](docs/guide/private-and-sharing.md)
 - **The admin:** a shell on computers, a bottom bar on phones, a health check, a list of every signed-in browser with its address history, and passkeys (sign in with your fingerprint or face; optionally passkeys only). [The admin](docs/guide/admin.md)
 - **Settings:** every setting, its default and where to change it. [Settings](docs/guide/settings.md)

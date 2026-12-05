@@ -699,13 +699,15 @@ function home_screen_app_tags($title) {
 function tidy_state_path() { return __DIR__ . '/.gallery-tidy.php'; }
 
 /** Whether links on pages, in the menus and in previews use the tidy forms (/photos/Trips/Coast, /photos/Trips/Coast/IMG_0412.jpg): only while the
- *  admin's check (from the owner's browser, on each admin visit) last found the server's rule in place, for this gallery's own address. Otherwise the
- *  long forms, which always work. */
-function tidy_addresses_on() {
-    static $on = null;
-    if ($on !== null) return $on;
-    $d = is_file(tidy_state_path()) ? json_file_read(tidy_state_path(), []) : [];
-    return $on = is_array($d) && ($d['ok'] ?? false) === true && ($d['base'] ?? null) === gallery_base_path();
+ *  admin's check (from the owner's browser, on each admin visit) last found the server's rule in place, for this gallery's own address, and only for
+ *  what it found working (on Apache a photo's address stays refused, so photos keep their long addresses there). Otherwise the long forms, which always work. */
+function tidy_addresses_on($what = 'folders') {   // 'folders' (a folder's address; also 'slash': whether the server wants the closing slash on it) or 'photos' (a photo's, ?full, ?orig)
+    static $d = null;
+    if ($d === null) {
+        $d = is_file(tidy_state_path()) ? json_file_read(tidy_state_path(), []) : [];
+        if (!is_array($d) || ($d['base'] ?? null) !== gallery_base_path()) $d = [];
+    }
+    return ($d[$what] ?? false) === true;
 }
 
 /** The gallery's own address, as a path from the top of the site, ending in a slash (/photos/), every part encoded. */
@@ -723,12 +725,12 @@ function gallery_tidy_href($rel) {
 /** A folder's page: /photos/Trips/Coast when tidy addresses are on, ?folder=Trips%2FCoast otherwise (the gallery's front page for ''). */
 function gallery_folder_href($folder) {
     if ($folder === '' || $folder === null) return gallery_root_href();
-    return tidy_addresses_on() ? gallery_tidy_href($folder) : '?folder=' . rawurlencode($folder);
+    return tidy_addresses_on() ? gallery_tidy_href($folder) . (tidy_addresses_on('slash') ? '/' : '') : '?folder=' . rawurlencode($folder);
 }
 
 /** A photo's page (the gallery with it open in the viewer): /photos/Trips/Coast/IMG_0412.jpg when tidy addresses are on, else ?folder=…&photo=…. */
 function gallery_photo_href($file) {
-    if (tidy_addresses_on()) return gallery_tidy_href($file);
+    if (tidy_addresses_on('photos')) return gallery_tidy_href($file);
     $slash = strrpos($file, '/');
     return ($slash !== false ? '?folder=' . rawurlencode(substr($file, 0, $slash)) . '&photo=' : '?photo=') . rawurlencode($file);
 }

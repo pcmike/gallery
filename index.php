@@ -1245,7 +1245,10 @@ function tidy_request_translate() {
     }
     request_route(true);
     unset($_GET['full'], $_GET['orig']);
-    if (!headers_sent()) header('X-Gallery-Tidy: 1');   // (the admin's check that the server hands tidy addresses here: it says nothing about what is there)
+    if (!headers_sent()) {
+        header('X-Gallery-Tidy: 1');   // (the admin's check that the server hands tidy addresses here: it says nothing about what is there)
+        if (!in_array($GLOBALS['__tidy'] ?? '', ['full', 'orig'], true)) header('Cache-Control: private, no-cache');   // (a page at an address that looks like a picture's: a cache that ignores the query string must not mix it with the picture; a page that sets its own answer still does)
+    }
 }
 tidy_request_translate();
 
@@ -1644,7 +1647,9 @@ if (request_route() === 'link') {
     // A tidy one-word address (/photos/sunrises) that is no link, nor the sign-in, but a folder this visitor may open: that folder, here, at this
     // address (the share-address route would send it on to /photos/sunrises/). Anything else is answered by the route, as before.
     $tidyWord = (string) ($_GET['link'] ?? '');
-    if (($GLOBALS['__tidy'] ?? '') === 'word' && preg_match('/^[A-Za-z0-9][A-Za-z0-9-]*$/', $tidyWord) !== 1 || ($GLOBALS['__tidy'] ?? '') === 'word' && !tidy_word_is_link_or_signin($tidyWord) && link_word_folder_open($dir, $tidyWord)) {
+    // (whatever the word's characters: the folder is served here only after the same checks the route makes, the closed gallery's among them, since the gate before
+    // this let the word through as a share address)
+    if (($GLOBALS['__tidy'] ?? '') === 'word' && !tidy_word_is_link_or_signin($tidyWord) && link_word_folder_open($dir, $tidyWord)) {
         $_GET['folder'] = $tidyWord; unset($_GET['link']); $GLOBALS['__tidy'] = 'folder'; request_route(true);
     } else {
         run_link_route($dir);
@@ -12044,8 +12049,9 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
     if (strncmp($action, 'geo_', 4) === 0) geo_admin_action($action);
     if (strncmp($action, 'passkey', 7) === 0) passkey_admin_action($action);
     if ($action === 'tidy_check') {   // the admin's check of the tidy addresses, from the owner's browser: the gallery's links use them only while it last found them working
-        $on = ($_POST['on'] ?? '') === '1'; $base = gallery_base_path();
-        json_file_update(tidy_state_path(), [], function (&$d) use ($on, $base) { $d = ['ok' => $on, 'base' => $base, 'at' => time()]; });
+        $st = ['folders' => ($_POST['folders'] ?? '') === '1', 'photos' => ($_POST['photos'] ?? '') === '1', 'slash' => ($_POST['slash'] ?? '') === '1', 'base' => gallery_base_path()];
+        $was = is_file(tidy_state_path()) ? json_file_read(tidy_state_path(), []) : [];
+        if (!is_array($was) || $st != array_intersect_key($was, $st)) json_file_update(tidy_state_path(), [], function (&$d) use ($st) { $d = $st + ['at' => time()]; });   // (written only when it changed)
         admin_json_exit(['ok' => empty($GLOBALS['__data_write_failed'])]);
     }   // Settings > Signing in: passkeys and Sign in with passkeys only (answers JSON and ends the request)   // Settings > Signing in: the country file (answers JSON and ends the request)
     if ($action === 'browser_ack') {   // "Looks fine": that flag is cleared until something new raises it
@@ -13104,16 +13110,14 @@ function web_server_rule_texts() {
         . "location ~ \"^" . $loc . "(?!.*\\.php\$).\" {\n    try_files \$uri " . $named . ";\n}\n\n";
     $nginx .= $end . "\n";
     $apache = $begin . "\n\n"
+        . "# needed: the photo and video files themselves are never sent by their address, whatever else rewrites the request\n"
+        . "# ((?i) matters: camera files are often IMG_0412.JPG; on Apache a photo's own address therefore stays refused: the tidy photo address needs nginx)\n"
+        . "<FilesMatch \"(?i)\\.(" . $media . ")\$\">\n    Require all denied\n</FilesMatch>\n\n"
         . "# needed: the gallery's data files (everything starting .gallery-) are never public (a second layer)\n"
         . gallery_files_rule_apache() . "\n"
-        . "# needed: a photo or video file is never sent by its address\n"
-        . "# (with mod_rewrite, below, its address opens it in the gallery instead; (?i) matters: camera files are often IMG_0412.JPG)\n"
-        . "<IfModule !mod_rewrite.c>\n<FilesMatch \"(?i)\\.(" . $media . ")\$\">\n    Require all denied\n</FilesMatch>\n</IfModule>\n\n"
-        . "<IfModule mod_rewrite.c>\nRewriteEngine On\n\n"
-        . "# needed: a photo or video file's address opens it in the gallery, never the file itself\n"
-        . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\nRewriteRule \\.(" . $media . ")\$ " . $loc . "index.php [NC,L,QSA]\n\n"
-        . "# optional: tidy addresses: " . $loc . "Europe/France (a folder), " . $loc . "Europe/France/IMG_0412.jpg (a photo)" . (ENABLE_SHARE_LINKS ? ", " . $loc . "k7QpR2mX (a share link)" : '') . "\n"
-        . "# (any path that is not a file of its own goes to the gallery, a folder with or without its closing slash; other files are left alone)\n"
+        . "# optional: tidy addresses: " . $loc . "Europe/France (a folder)" . (ENABLE_SHARE_LINKS ? ", " . $loc . "k7QpR2mX (a share link)" : '') . " (needs mod_rewrite; without it this part is skipped)\n"
+        . "# (any path that is not a file of its own goes to the gallery; other files are left alone)\n"
+        . "<IfModule mod_rewrite.c>\nRewriteEngine On\n"
         . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\nRewriteCond %{REQUEST_URI} !^" . preg_quote($loc, '/') . "\$\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteRule ^ " . $loc . "index.php [L,QSA]\n"
         . "</IfModule>\n\n" . $end . "\n";
     return [$nginx, $apache, $base, $loc];
@@ -13135,16 +13139,17 @@ function render_web_server_rules() {
                 . ($base === '' ? ' <strong>At the top of the site the photo rule would block every image on it, and the optional ones would catch other addresses: narrow their paths first.</strong>' : '') . '</p>',
             $nginx,
             ['Then set <em>nginx internal redirect</em> (above) to <code>' . $esc($base === '' ? '/' : $base) . '</code>.',
-             'Test: <code>curl -I https://yoursite.com' . $esc($loc) . 'some-photo.jpg</code> should answer 404.',
-             'The folder rule matches only paths ending in <code>/</code> and needs php-fpm to pass the original <code>REQUEST_URI</code> (the standard <code>fastcgi_param</code> does). Behind <code>proxy_pass</code> instead of php-fpm, pass the real client address and protocol on.']
-            + (ENABLE_SHARE_LINKS ? [3 => 'The share-address rule matches one word of 4 to 40 letters, digits and hyphens, with no dot and no closing slash: a photo (it has a dot) and a folder\'s own address (it ends in a slash) are never touched, and a folder typed without its slash is sent on to the folder by the gallery. If you added the older rule for exactly ' . (int) LINK_TOKEN_LENGTH . ' letters and digits, remove it: this one replaces it.'] : [])],
+             'Test: <code>curl -I https://yoursite.com' . $esc($loc) . 'some-photo.jpg</code> should answer with the gallery\'s page (it carries <code>X-Gallery-Tidy: 1</code>), or 404 for a photo that isn\'t there: never the picture itself.',
+             'The tidy rule hands the gallery any path under <code>' . $esc($loc) . '</code> that is not a file of its own (nor PHP); the gallery reads it from the original <code>REQUEST_URI</code>, which php-fpm passes on (the standard <code>fastcgi_param</code> does). Behind <code>proxy_pass</code> instead of php-fpm the gallery sees the rewritten address, so tidy addresses don\'t work there (the check above says so, and links stay in the long form); pass the real client address and protocol on.',
+             'If you added the older rules (a folder rule for paths ending in <code>/</code>, a share-address rule), remove them: this block replaces them.']],
         'apache' => ['Apache', '(works on FTP-only hosting)',
             '<p>Save as <code>.htaccess</code> in the gallery\'s folder. If one is there already, add this at the end.</p>',
             $apache,
-            ['It only works if the server reads <code>.htaccess</code> here (<code>AllowOverride All</code>; the tidy addresses need <code>AllowOverride FileInfo</code>). Check with <code>curl -I</code>: a bare photo address should then answer 403, and the gallery works as before.',
-             'Keep the <code>B</code> flag on the folder rule: it escapes spaces, <code>&amp;</code>, <code>+</code> and <code>#</code>.',
-             'Scripts that log in with an <code>Authorization</code> header on PHP-FPM also need <code>CGIPassAuth On</code>.']
-            + (ENABLE_SHARE_LINKS ? [3 => 'The share-address rule matches one word of 4 to 40 letters, digits and hyphens, with no dot and no closing slash. A real folder with the same name as a link doesn\'t hide it: the folder\'s own address (with the closing slash) still opens the folder. If you added the older rule for exactly ' . (int) LINK_TOKEN_LENGTH . ' letters and digits, remove it: this one replaces it.'] : [])],
+            ['It only works if the server reads <code>.htaccess</code> here (<code>AllowOverride All</code>; the rewrite needs <code>AllowOverride FileInfo</code>). Check with <code>curl -I</code>: a bare photo address should then answer 403, and the gallery works as before.',
+             'On Apache a photo\'s own address stays refused (the refusal comes before any rewrite, which is what keeps the files safe whatever else rewrites the request), so photos keep their long addresses; folders and share addresses are tidy. A real folder typed without its closing slash is first sent to the slash form by Apache itself (one redirect), which also lets anyone tell a private folder from a missing one by that redirect: that is Apache\'s, the gallery can\'t change it.',
+             'If MultiViews is on for this folder, turn it off (<code>Options -MultiViews</code>): it can say that a file exists under a name asked without its extension.',
+             'Scripts that log in with an <code>Authorization</code> header on PHP-FPM also need <code>CGIPassAuth On</code>.',
+             'If you added the older rules (a folder rewrite for paths ending in <code>/</code>, a share-address rewrite), remove them: this block replaces them.']],
     ];
     $order = $kind === 'apache' ? ['apache', 'nginx'] : ['nginx', 'apache'];
     ob_start();
@@ -23995,19 +24000,21 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     };
     // Tidy addresses: the folder by its address without the closing slash, and a photo by its own address, both reach the gallery (it marks its answer).
     // A clear answer is kept on the server (tidy_check), and the gallery's pages, menus and previews use the tidy forms only while it holds.
-    const tidyKeep = function (on) {
+    const tidyKeep = function (folders, photos, slash) {
       const csrf = (document.querySelector('input[name=csrf_token]') || {}).value;
       if (!csrf) return;
-      const body = new URLSearchParams(); body.set('csrf_token', csrf); body.set('action', 'tidy_check'); body.set('on', on ? '1' : '');
+      const body = new URLSearchParams(); body.set('csrf_token', csrf); body.set('action', 'tidy_check'); body.set('folders', folders ? '1' : ''); body.set('photos', photos ? '1' : ''); body.set('slash', slash ? '1' : '');
       fetch(location.href, { method: 'POST', credentials: 'same-origin', body: body.toString(), headers: { 'X-Requested-With': 'gallery-fetch', 'Content-Type': 'application/x-www-form-urlencoded' } }).catch(function () {});
     };
     const runTidy = function () {
       if (!folderUrl) return;
       const photoTidy = photo ? fetch(photo + (photo.indexOf('?') < 0 ? '?' : '&') + 'tidycheck=' + Date.now(), { method: 'HEAD', cache: 'no-store', credentials: 'omit', redirect: 'manual' })
         .then(function (r) { return r.headers.get('X-Gallery-Tidy') ? 'works' : r.status >= 400 && r.status < 500 ? 'no' : 'unknown'; }).catch(function () { return 'unknown'; }) : Promise.resolve('works');
-      fetch(folderUrl, { cache: 'no-store', credentials: 'omit', redirect: 'manual' })
+      let slash = false, photoState = 'unknown';
+      // (followed: Apache sends a real folder typed without its closing slash to the slash form first; then the folder links carry the slash)
+      fetch(folderUrl, { cache: 'no-store', credentials: 'omit', redirect: 'follow' })
         .then(function (r) {
-          if (r.type === 'opaqueredirect') return 'unknown';
+          slash = r.redirected && /\/$/.test(new URL(r.url).pathname);
           if (r.status === 200) return r.text().then(function (t) { return t.indexOf('name="gallery-folder"') >= 0 && r.headers.get('X-Gallery-Tidy') ? 'works' : 'no'; });
           // A closed gallery turns a visitor who isn't signed in away with the invalid-link page, which only the gallery sends (a server
           // without the rule answers with its own 404): so that answer says the address does reach the gallery.
@@ -24015,9 +24022,10 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
           return r.status >= 400 && r.status < 500 ? 'no' : 'unknown';
         })
         .catch(function () { return 'unknown'; })
-        .then(function (state) { return photoTidy.then(function (p) { return state === 'works' && p !== 'works' ? (p === 'no' ? 'no' : 'unknown') : state; }); })
+        .then(function (state) { return photoTidy.then(function (p) { photoState = p; return state; }); })
         .then(function (state) {
-          if (state === 'works' || state === 'closed') tidyKeep(true); else if (state === 'no') tidyKeep(false);   // (a doubtful answer changes nothing)
+          // (kept on the server: folders, and photos only where a photo's address reaches the gallery, which on Apache it doesn't; a doubtful answer changes nothing)
+          if (state === 'works' || state === 'closed') tidyKeep(true, photoState === 'works', slash); else if (state === 'no') tidyKeep(false, false, false);
           if (state === 'closed') {
             mirror('tidy', 'ok-text', folderUrl + ' reaches the gallery. It is closed, so this check (which sends no sign-in) is shown the invalid-link page.');
             wrChip('tidy', 'ok', 'Tidy addresses', '', folderUrl + ' reaches the gallery (checked just now from this browser). The gallery is closed, so this check, which sends no sign-in, is shown the invalid-link page.');
@@ -24027,9 +24035,10 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
           // a 403 or a file list) and a missing one with a 404, so a stranger can tell which private names exist, and the gallery's own identical "not found" never gets asked.
           const hiddenLeak = state === 'no' && probe.getAttribute('data-any-hidden-folder') === '1';
           const leakSay = 'A private or Only me folder can be told from a missing one by anyone who asks for its address: your web server answers a folder that exists by itself (a redirect, a 403 or a file list) and a missing one with a 404, so the gallery never gets to give both the same answer. Add the "tidy addresses" rule (in the block below).';
-          mirror('tidy', state === 'works' ? 'ok-text' : hiddenLeak ? 'warn-text' : state === 'no' ? 'note-text' : '', state === 'works' ? folderUrl + ' opens that folder.'
+          const photoSay = photoState === 'works' ? ' A photo\'s own address opens it in the viewer.' : ' A photo\'s own address is refused by this server (Apache refuses it before any rewrite), so photos keep their long addresses.';
+          mirror('tidy', state === 'works' ? 'ok-text' : hiddenLeak ? 'warn-text' : state === 'no' ? 'note-text' : '', state === 'works' ? folderUrl + ' opens that folder.' + photoSay
             : hiddenLeak ? leakSay : state === 'no' ? 'Not set up (optional): ' + folderUrl + ' doesn\'t open that folder; the ?folder= links work regardless.' : 'Couldn\'t tell (the request failed or was redirected).');
-          if (state === 'works') wrChip('tidy', 'ok', 'Tidy addresses', '', folderUrl + ' opens that folder (checked just now from this browser).');
+          if (state === 'works') wrChip('tidy', 'ok', 'Tidy addresses', '', folderUrl + ' opens that folder (checked just now from this browser).' + photoSay);
           else if (hiddenLeak) wrChip('tidy', 'bad', 'Tidy addresses: not set up', leakSay, '', true);
           else if (state === 'no') wrChip('tidy', 'grey', 'Tidy addresses: not set up', 'Optional: ' + folderUrl + ' does not open that folder yet. The gallery works without them, with ?folder= links. The rule is in the block below.', '', true);
           else wrChip('tidy', 'grey', 'Tidy addresses: couldn\'t check', 'Couldn\'t check tidy addresses from this browser just now.', '');
@@ -30112,13 +30121,15 @@ function home_screen_app_tags($title) {
 function tidy_state_path() { return __DIR__ . '/.gallery-tidy.php'; }
 
 /** Whether links on pages, in the menus and in previews use the tidy forms (/photos/Trips/Coast, /photos/Trips/Coast/IMG_0412.jpg): only while the
- *  admin's check (from the owner's browser, on each admin visit) last found the server's rule in place, for this gallery's own address. Otherwise the
- *  long forms, which always work. */
-function tidy_addresses_on() {
-    static $on = null;
-    if ($on !== null) return $on;
-    $d = is_file(tidy_state_path()) ? json_file_read(tidy_state_path(), []) : [];
-    return $on = is_array($d) && ($d['ok'] ?? false) === true && ($d['base'] ?? null) === gallery_base_path();
+ *  admin's check (from the owner's browser, on each admin visit) last found the server's rule in place, for this gallery's own address, and only for
+ *  what it found working (on Apache a photo's address stays refused, so photos keep their long addresses there). Otherwise the long forms, which always work. */
+function tidy_addresses_on($what = 'folders') {   // 'folders' (a folder's address; also 'slash': whether the server wants the closing slash on it) or 'photos' (a photo's, ?full, ?orig)
+    static $d = null;
+    if ($d === null) {
+        $d = is_file(tidy_state_path()) ? json_file_read(tidy_state_path(), []) : [];
+        if (!is_array($d) || ($d['base'] ?? null) !== gallery_base_path()) $d = [];
+    }
+    return ($d[$what] ?? false) === true;
 }
 
 /** The gallery's own address, as a path from the top of the site, ending in a slash (/photos/), every part encoded. */
@@ -30136,12 +30147,12 @@ function gallery_tidy_href($rel) {
 /** A folder's page: /photos/Trips/Coast when tidy addresses are on, ?folder=Trips%2FCoast otherwise (the gallery's front page for ''). */
 function gallery_folder_href($folder) {
     if ($folder === '' || $folder === null) return gallery_root_href();
-    return tidy_addresses_on() ? gallery_tidy_href($folder) : '?folder=' . rawurlencode($folder);
+    return tidy_addresses_on() ? gallery_tidy_href($folder) . (tidy_addresses_on('slash') ? '/' : '') : '?folder=' . rawurlencode($folder);
 }
 
 /** A photo's page (the gallery with it open in the viewer): /photos/Trips/Coast/IMG_0412.jpg when tidy addresses are on, else ?folder=…&photo=…. */
 function gallery_photo_href($file) {
-    if (tidy_addresses_on()) return gallery_tidy_href($file);
+    if (tidy_addresses_on('photos')) return gallery_tidy_href($file);
     $slash = strrpos($file, '/');
     return ($slash !== false ? '?folder=' . rawurlencode(substr($file, 0, $slash)) . '&photo=' : '?photo=') . rawurlencode($file);
 }
@@ -30414,7 +30425,7 @@ if ($currentFolderPath !== null) {
     // $pageTitle is already folder-prefixed (see the ?folder= validation
     // block above), so $ogTitle below already picked that up — only the
     // url/description/image need their own folder-scoped values here.
-    $ogUrl = tidy_addresses_on() ? $baseUrl . '/' . implode('/', array_map('rawurlencode', explode('/', $currentFolderPath))) : $baseUrl . '/?folder=' . rawurlencode($currentFolderPath);
+    $ogUrl = tidy_addresses_on() ? $baseUrl . '/' . implode('/', array_map('rawurlencode', explode('/', $currentFolderPath))) . (tidy_addresses_on('slash') ? '/' : '') : $baseUrl . '/?folder=' . rawurlencode($currentFolderPath);
     $folderMemberFiles = $currentFolderFiles;
     $ogDescription = media_count_label($folderMemberFiles);
     if ($currentFolderMeta['description'] !== '') {
@@ -30445,7 +30456,7 @@ if (isset($_GET['cover']) && !$requestedPhoto && empty($openMapOnLoad)) {
 }
 if ($requestedPhoto) {
     $ogImageUrl = $baseUrl . '/' . img_url($requestedPhoto, 'share');
-    $ogUrl = $photoPass !== null ? $baseUrl . '/?' . rawurlencode((string) $_GET['k']) : (tidy_addresses_on() ? $baseUrl . '/' . implode('/', array_map('rawurlencode', explode('/', $requestedPhoto))) : $baseUrl . '/?photo=' . rawurlencode($requestedPhoto));
+    $ogUrl = $photoPass !== null ? $baseUrl . '/?' . rawurlencode((string) $_GET['k']) : (tidy_addresses_on('photos') ? $baseUrl . '/' . implode('/', array_map('rawurlencode', explode('/', $requestedPhoto))) : $baseUrl . '/?photo=' . rawurlencode($requestedPhoto));
     $photoGroupKey = group_key($requestedPhoto);
     if (isset($groups[$photoGroupKey]) && $photoPass === null) {   // (an Only me photo's own page is previewed by the gallery's title: the photo's name says where it lives)
         $ogTitle = $photoGroupKey . ' — ' . $pageTitle;
@@ -32445,13 +32456,13 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
   const initialPhoto = <?= js_json($requestedPhoto === null ? null : photo_ref($requestedPhoto)) ?>;
   const galleryRootHref = <?= js_json(gallery_root_href()) ?>;
   // The addresses a person copies: tidy (/photos/Trips/Coast, …/IMG_0412.jpg, ?full, ?orig) while the admin last found the server's rule in place, else the long forms.
-  const galleryTidy = <?= tidy_addresses_on() ? 'true' : 'false' ?>, galleryBase = <?= js_json(gallery_base_path()) ?>, galleryFolder = <?= js_json($currentFolderPath ?? '') ?>;
+  const galleryTidy = <?= tidy_addresses_on() ? 'true' : 'false' ?>, galleryTidyPhotos = <?= tidy_addresses_on('photos') ? 'true' : 'false' ?>, galleryTidySlash = <?= tidy_addresses_on('slash') ? 'true' : 'false' ?>, galleryBase = <?= js_json(gallery_base_path()) ?>, galleryFolder = <?= js_json($currentFolderPath ?? '') ?>;
   function galleryRootUrl() { const r = new URL(galleryRootHref, window.location.href); return r.origin + r.pathname; }
   function galleryTidyUrl(rel) { return window.location.origin + galleryBase + rel.split('/').map(encodeURIComponent).join('/'); }
-  function galleryFolderUrl(f) { return !f ? galleryRootUrl() : galleryTidy ? galleryTidyUrl(f) : galleryRootUrl() + '?folder=' + encodeURIComponent(f); }
+  function galleryFolderUrl(f) { return !f ? galleryRootUrl() : galleryTidy ? galleryTidyUrl(f) + (galleryTidySlash ? '/' : '') : galleryRootUrl() + '?folder=' + encodeURIComponent(f); }
   function galleryPhotoUrl(file, kind) {   // kind: '' (the photo in the viewer), 'full' (its picture, or a video's file), 'orig' (the original)
     const video = /\.(mov|mp4|m4v)$/i.test(file), slash = file.lastIndexOf('/');
-    if (galleryTidy) return galleryTidyUrl(file) + (kind === 'full' ? '?full' : kind === 'orig' ? '?orig' : '');
+    if (galleryTidyPhotos) return galleryTidyUrl(file) + (kind === 'full' ? '?full' : kind === 'orig' ? '?orig' : '');
     if (kind === 'full') return galleryRootUrl() + (video ? '?video=' : '?img=') + encodeURIComponent(file) + (video ? '' : '&size=full');
     if (kind === 'orig') return galleryRootUrl() + '?original=' + encodeURIComponent(file);
     return galleryRootUrl() + (slash > 0 ? '?folder=' + encodeURIComponent(file.slice(0, slash)) + '&photo=' : '?photo=') + encodeURIComponent(file);

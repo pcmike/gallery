@@ -595,7 +595,10 @@ function tidy_request_translate() {
     }
     request_route(true);
     unset($_GET['full'], $_GET['orig']);
-    if (!headers_sent()) header('X-Gallery-Tidy: 1');   // (the admin's check that the server hands tidy addresses here: it says nothing about what is there)
+    if (!headers_sent()) {
+        header('X-Gallery-Tidy: 1');   // (the admin's check that the server hands tidy addresses here: it says nothing about what is there)
+        if (!in_array($GLOBALS['__tidy'] ?? '', ['full', 'orig'], true)) header('Cache-Control: private, no-cache');   // (a page at an address that looks like a picture's: a cache that ignores the query string must not mix it with the picture; a page that sets its own answer still does)
+    }
 }
 tidy_request_translate();
 

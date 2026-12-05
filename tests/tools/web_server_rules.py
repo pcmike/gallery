@@ -84,15 +84,17 @@ chdir(dirname($f)); require $f; return true;
 
         nf = {}   # the answers that must be the same (a private photo or folder, and one that isn't there)
         def same_as_missing(key):
-            def ok(c, h, b):
+            def ok(c, h, b, srv):
                 nf[key] = (c, b)
+                if srv == "Apache" and key in ("ps", "pm"): return c == "403"   # (Apache refuses every photo-shaped address itself, private or missing alike)
                 return c == "404" and "X-Gallery-Tidy" in h
             return ok
         checks = [
-            ("a photo's address opens it in the gallery's viewer, never the file itself", "/photos/Rome/a.jpg", lambda c, h, b: c == "200" and "X-Gallery-Tidy" in h and 'name="gallery-folder"' in b and "image/jpeg" not in h.lower()),
-            ("a photo at the gallery's top opens in the viewer too", "/photos/top.jpg", lambda c, h, b: c == "200" and "X-Gallery-Tidy" in h and "<html" in b.lower()),
-            ("?full gives the picture as the viewer shows it", "/photos/Rome/a.jpg?full", lambda c, h, b: c == "200" and "image/jpeg" in h.lower()),
-            ("?orig is refused while visitors may not download originals", "/photos/Rome/a.jpg?orig", lambda c, h, b: c == "404"),
+            # (nginx: a photo's address opens it in the viewer; Apache refuses it before any rewrite, which keeps the files safe whatever else rewrites the request)
+            ("a photo's address opens it in the gallery's viewer (nginx) or is refused (Apache), never the file itself", "/photos/Rome/a.jpg", lambda c, h, b, srv: (c == "200" and "X-Gallery-Tidy" in h and 'name="gallery-folder"' in b) if srv == "nginx" else c == "403"),
+            ("a photo at the gallery's top likewise", "/photos/top.jpg", lambda c, h, b, srv: (c == "200" and "X-Gallery-Tidy" in h and "<html" in b.lower()) if srv == "nginx" else c == "403"),
+            ("?full gives the picture as the viewer shows it (nginx; Apache refuses)", "/photos/Rome/a.jpg?full", lambda c, h, b, srv: (c == "200" and "image/jpeg" in h.lower()) if srv == "nginx" else c == "403"),
+            ("?orig is refused while visitors may not download originals", "/photos/Rome/a.jpg?orig", lambda c, h, b, srv: c in ("403", "404")),
             # (nginx opens it; Apache first adds the closing slash to a real directory itself, one redirect, and the slash form opens it)
             ("a folder without its closing slash opens it (Apache: one redirect to the slash form)", "/photos/Rome", lambda c, h, b: (c == "200" and 'name="gallery-folder"' in b) or (c == "301" and re.search(r"(?im)^Location: \S*/photos/Rome/\s*$", h) is not None)),
             ("a folder with a dot in its name opens it (likewise)", "/photos/Trip.2019", lambda c, h, b: (c == "200" and 'name="gallery-folder"' in b) or (c == "301" and re.search(r"(?im)^Location: \S*/photos/Trip\.2019/\s*$", h) is not None)),
@@ -101,6 +103,15 @@ chdir(dirname($f)); require $f; return true;
             ("a private folder answers as one that isn't there", "/photos/Secret/Deeper", same_as_missing("fs")),
             ("a folder that isn't there", "/photos/Nope/Deeper", same_as_missing("fm")),
             ("a cached thumbnail is refused", "/photos/.gallery-cache/x.jpg", lambda c, h, b: c in ("403", "404")),
+            # odd paths: none of them may ever hand out a private file's bytes
+            ("a private photo with a slash after it is not sent", "/photos/Secret/s.jpg/", lambda c, h, b: not b.startswith("\xff\xd8") and "image/jpeg" not in h.lower()),
+            ("a private photo with more path after it is not sent", "/photos/Secret/s.jpg/x", lambda c, h, b: not b.startswith("\xff\xd8") and "image/jpeg" not in h.lower()),
+            ("an encoded slash is not sent", "/photos/Secret%2Fs.jpg", lambda c, h, b: not b.startswith("\xff\xd8")),
+            ("encoded dots don't climb out", "/photos/Rome/%2E%2E/Secret/s.jpg", lambda c, h, b: not b.startswith("\xff\xd8")),
+            ("a backslash is not sent", "/photos/Secret%5Cs.jpg", lambda c, h, b: not b.startswith("\xff\xd8")),
+            ("index.php with a photo after it is not sent", "/photos/index.php/Secret/s.jpg", lambda c, h, b: not b.startswith("\xff\xd8")),
+            ("a double slash is not sent", "/photos//Secret/s.jpg", lambda c, h, b: not b.startswith("\xff\xd8")),
+            ("a private photo's own address is not sent", "/photos/Secret/s.jpg", lambda c, h, b: not b.startswith("\xff\xd8") and c in ("200", "403", "404")),
             ("the gallery's own script is still PHP, not its source", "/photos/index.php", lambda c, h, b: c == "200" and "<?php" not in b),
             ("a data file is refused", "/photos/.gallery-config.php", lambda c, h, b: c in ("403", "404")),
             ("the gallery opens", "/photos/", lambda c, h, b: c == "200" and "gallery" in b.lower()),
@@ -113,7 +124,7 @@ chdir(dirname($f)); require $f; return true;
             nf.clear()
             for name, path, ok in checks:
                 code, body, hdr = curl(port, path)
-                good = ok(code, hdr, body)
+                good = ok(code, hdr, body, label) if ok.__code__.co_argcount == 4 else ok(code, hdr, body)
                 print(("PASS " if good else "FAIL ") + label + ": " + name + " (" + code + ")")
                 if not good: failed.append(label + ": " + name)
             good = len(nf) == 4 and nf["ps"] == nf["pm"] and nf["fs"] == nf["fm"]

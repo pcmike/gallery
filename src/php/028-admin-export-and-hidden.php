@@ -189,16 +189,14 @@ function web_server_rule_texts() {
         . "location ~ \"^" . $loc . "(?!.*\\.php\$).\" {\n    try_files \$uri " . $named . ";\n}\n\n";
     $nginx .= $end . "\n";
     $apache = $begin . "\n\n"
+        . "# needed: the photo and video files themselves are never sent by their address, whatever else rewrites the request\n"
+        . "# ((?i) matters: camera files are often IMG_0412.JPG; on Apache a photo's own address therefore stays refused: the tidy photo address needs nginx)\n"
+        . "<FilesMatch \"(?i)\\.(" . $media . ")\$\">\n    Require all denied\n</FilesMatch>\n\n"
         . "# needed: the gallery's data files (everything starting .gallery-) are never public (a second layer)\n"
         . gallery_files_rule_apache() . "\n"
-        . "# needed: a photo or video file is never sent by its address\n"
-        . "# (with mod_rewrite, below, its address opens it in the gallery instead; (?i) matters: camera files are often IMG_0412.JPG)\n"
-        . "<IfModule !mod_rewrite.c>\n<FilesMatch \"(?i)\\.(" . $media . ")\$\">\n    Require all denied\n</FilesMatch>\n</IfModule>\n\n"
-        . "<IfModule mod_rewrite.c>\nRewriteEngine On\n\n"
-        . "# needed: a photo or video file's address opens it in the gallery, never the file itself\n"
-        . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\nRewriteRule \\.(" . $media . ")\$ " . $loc . "index.php [NC,L,QSA]\n\n"
-        . "# optional: tidy addresses: " . $loc . "Europe/France (a folder), " . $loc . "Europe/France/IMG_0412.jpg (a photo)" . (ENABLE_SHARE_LINKS ? ", " . $loc . "k7QpR2mX (a share link)" : '') . "\n"
-        . "# (any path that is not a file of its own goes to the gallery, a folder with or without its closing slash; other files are left alone)\n"
+        . "# optional: tidy addresses: " . $loc . "Europe/France (a folder)" . (ENABLE_SHARE_LINKS ? ", " . $loc . "k7QpR2mX (a share link)" : '') . " (needs mod_rewrite; without it this part is skipped)\n"
+        . "# (any path that is not a file of its own goes to the gallery; other files are left alone)\n"
+        . "<IfModule mod_rewrite.c>\nRewriteEngine On\n"
         . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\nRewriteCond %{REQUEST_URI} !^" . preg_quote($loc, '/') . "\$\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteRule ^ " . $loc . "index.php [L,QSA]\n"
         . "</IfModule>\n\n" . $end . "\n";
     return [$nginx, $apache, $base, $loc];
@@ -220,16 +218,17 @@ function render_web_server_rules() {
                 . ($base === '' ? ' <strong>At the top of the site the photo rule would block every image on it, and the optional ones would catch other addresses: narrow their paths first.</strong>' : '') . '</p>',
             $nginx,
             ['Then set <em>nginx internal redirect</em> (above) to <code>' . $esc($base === '' ? '/' : $base) . '</code>.',
-             'Test: <code>curl -I https://yoursite.com' . $esc($loc) . 'some-photo.jpg</code> should answer 404.',
-             'The folder rule matches only paths ending in <code>/</code> and needs php-fpm to pass the original <code>REQUEST_URI</code> (the standard <code>fastcgi_param</code> does). Behind <code>proxy_pass</code> instead of php-fpm, pass the real client address and protocol on.']
-            + (ENABLE_SHARE_LINKS ? [3 => 'The share-address rule matches one word of 4 to 40 letters, digits and hyphens, with no dot and no closing slash: a photo (it has a dot) and a folder\'s own address (it ends in a slash) are never touched, and a folder typed without its slash is sent on to the folder by the gallery. If you added the older rule for exactly ' . (int) LINK_TOKEN_LENGTH . ' letters and digits, remove it: this one replaces it.'] : [])],
+             'Test: <code>curl -I https://yoursite.com' . $esc($loc) . 'some-photo.jpg</code> should answer with the gallery\'s page (it carries <code>X-Gallery-Tidy: 1</code>), or 404 for a photo that isn\'t there: never the picture itself.',
+             'The tidy rule hands the gallery any path under <code>' . $esc($loc) . '</code> that is not a file of its own (nor PHP); the gallery reads it from the original <code>REQUEST_URI</code>, which php-fpm passes on (the standard <code>fastcgi_param</code> does). Behind <code>proxy_pass</code> instead of php-fpm the gallery sees the rewritten address, so tidy addresses don\'t work there (the check above says so, and links stay in the long form); pass the real client address and protocol on.',
+             'If you added the older rules (a folder rule for paths ending in <code>/</code>, a share-address rule), remove them: this block replaces them.']],
         'apache' => ['Apache', '(works on FTP-only hosting)',
             '<p>Save as <code>.htaccess</code> in the gallery\'s folder. If one is there already, add this at the end.</p>',
             $apache,
-            ['It only works if the server reads <code>.htaccess</code> here (<code>AllowOverride All</code>; the tidy addresses need <code>AllowOverride FileInfo</code>). Check with <code>curl -I</code>: a bare photo address should then answer 403, and the gallery works as before.',
-             'Keep the <code>B</code> flag on the folder rule: it escapes spaces, <code>&amp;</code>, <code>+</code> and <code>#</code>.',
-             'Scripts that log in with an <code>Authorization</code> header on PHP-FPM also need <code>CGIPassAuth On</code>.']
-            + (ENABLE_SHARE_LINKS ? [3 => 'The share-address rule matches one word of 4 to 40 letters, digits and hyphens, with no dot and no closing slash. A real folder with the same name as a link doesn\'t hide it: the folder\'s own address (with the closing slash) still opens the folder. If you added the older rule for exactly ' . (int) LINK_TOKEN_LENGTH . ' letters and digits, remove it: this one replaces it.'] : [])],
+            ['It only works if the server reads <code>.htaccess</code> here (<code>AllowOverride All</code>; the rewrite needs <code>AllowOverride FileInfo</code>). Check with <code>curl -I</code>: a bare photo address should then answer 403, and the gallery works as before.',
+             'On Apache a photo\'s own address stays refused (the refusal comes before any rewrite, which is what keeps the files safe whatever else rewrites the request), so photos keep their long addresses; folders and share addresses are tidy. A real folder typed without its closing slash is first sent to the slash form by Apache itself (one redirect), which also lets anyone tell a private folder from a missing one by that redirect: that is Apache\'s, the gallery can\'t change it.',
+             'If MultiViews is on for this folder, turn it off (<code>Options -MultiViews</code>): it can say that a file exists under a name asked without its extension.',
+             'Scripts that log in with an <code>Authorization</code> header on PHP-FPM also need <code>CGIPassAuth On</code>.',
+             'If you added the older rules (a folder rewrite for paths ending in <code>/</code>, a share-address rewrite), remove them: this block replaces them.']],
     ];
     $order = $kind === 'apache' ? ['apache', 'nginx'] : ['nginx', 'apache'];
     ob_start();

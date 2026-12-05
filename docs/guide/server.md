@@ -6,12 +6,21 @@ Server rules for nginx and Apache, what to check when something is wrong, and th
 
 ## Locking down the files
 
-Everything above governs requests that go through `index.php`. **A photo is still an ordinary static file** that the web server serves to anyone who knows its address (`yoursite.com/kb/IMG_0412.jpg`), and sequential filenames show where something is missing. Only a server rule stops that.
+Everything above governs requests that go through `index.php`. **A photo is still an ordinary static file** that the web server would hand to anyone who knows its address (`yoursite.com/kb/IMG_0412.jpg`), and sequential filenames show where something is missing. Only a server rule stops that. The same rules also give the gallery its **tidy addresses**:
 
-**Settings → Server setup → Web server rules** has everything the gallery can use, written for your gallery's address: one block for nginx and one for Apache, each in a fold with a single Copy button (the one that looks like your server is first and tagged). Above them one line says which rules this browser found working. Each block has the same parts between a begin and an end line, marked in comments: **needed** (the photo and video files can't be fetched by address; the gallery's `.gallery-` data files never public) and **optional** (tidy folder links such as `/kb/Europe/France/` (which stop being optional once you have a private or Only me folder, see below), and, while share links are on, tidy share addresses such as `/kb/k7QpR2mX`, a name of your own, and `/kb/admin`). For a gallery at `/kb/`:
+| Address | What it opens |
+|---|---|
+| `/kb/Europe/France` (or with the closing slash) | the folder |
+| `/kb/Europe/France/IMG_0412.jpg` | the photo, in the viewer on its folder's page (never the file itself; nginx) |
+| `/kb/Europe/France/IMG_0412.jpg?full` | the picture as the viewer shows it (a video's file) |
+| `/kb/Europe/France/IMG_0412.jpg?orig` | the original, only where [visitors may download originals](private-and-sharing.md) |
+| `/kb/k7QpR2mX`, `/kb/carol` | a share link; or, when no link has that name, a top-level folder |
+
+They are the same pages as the long forms (`?folder=`, `?folder=…&photo=`, `?img=…&size=full`, `?original=`), which keep working: the gallery turns a tidy address into its long form and does exactly what that does, every check included. **To a stranger, a private, Only me or missing photo or folder answers the same "not found"**, byte for byte, in every shape, so guessing names tells nothing (on nginx; on Apache, see below). On Apache a photo's own address stays refused, so photos keep their long addresses there.
+
+**Settings → Server setup → Web server rules** has everything the gallery can use, written for your gallery's address: one block for nginx and one for Apache, each in a fold with a single Copy button (the one that looks like your server is first and tagged). Above them one line says which rules this browser found working. Each block has the same parts between a begin and an end line, marked in comments: **needed** (the gallery's `.gallery-` data files are never public; a photo or video file is never sent by its address, which opens it in the gallery instead) and **optional** (the tidy addresses). **This block replaces the older rules** (a folder rule for paths ending in `/`, a share-address rule): replace the whole block.
 
 **nginx** (strongest; needs shell access). Add inside the `server { }` block, then `sudo nginx -t && sudo systemctl reload nginx`:
-
 ```nginx
 # ===== gallery rules: begin (for /kb/) =====
 
@@ -21,38 +30,38 @@ location ~ /\.gallery- {
     return 404;
 }
 
-# needed: the photo and video files themselves are reachable only through index.php
-# (the "nginx internal redirect" setting uses this same location)
+# needed: a photo or video file is never sent by its address; the address opens it in the gallery instead
+# (the "nginx internal redirect" setting uses this same location to send the files)
 location ~* ^/kb/.*\.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)$ {
     internal;
+    error_page 404 = @gallery_kb_9f30a1;
+}
+location @gallery_kb_9f30a1 {
+    rewrite ^ /kb/index.php last;
 }
 
-# optional: tidy folder links, /kb/Europe/France/
-location ~ ^/kb/.+/$ {
-    rewrite ^/kb/(.+)/$ /kb/index.php?folder=$1 last;
-}
-
-# optional: tidy share addresses, /kb/k7QpR2mX, a name of your own, and /kb/admin
-location ~ "^/kb/[A-Za-z0-9][A-Za-z0-9-]{2,38}[A-Za-z0-9]$" {
-    rewrite "^/kb/([A-Za-z0-9][A-Za-z0-9-]{2,38}[A-Za-z0-9])$" /kb/index.php?link=$1 last;
+# optional: tidy addresses: /kb/Europe/France (a folder), /kb/Europe/France/IMG_0412.jpg (a photo), /kb/k7QpR2mX (a share link)
+# (any path under /kb/ that is not a file of its own, nor PHP, goes to the gallery; other files there are left alone)
+location ~ "^/kb/(?!.*\.php$)." {
+    try_files $uri @gallery_kb_9f30a1;
 }
 
 # ===== gallery rules: end =====
 ```
 
-**Private and Only me folders need the tidy folder rule.** Without it your web server answers an address such as `/kb/SecretDrawer` itself, before the gallery runs: a folder that exists gets a redirect, a 403 or a file listing, one that doesn't gets 404. That difference lets anyone who guesses a name tell that the private folder is there, and the gallery's own identical "not found" never gets asked. The status line under *Web server rules* turns red when a private or Only me folder exists and your browser finds the rule missing.
+How it works: a photo's own address stays `internal`, so nginx never sends the file to a visitor; nginx answers such a request with "not found", which `error_page` hands to the gallery instead (that is the tidy photo address). The gallery itself still has nginx send the files through the internal redirect, which uses this same location, so **`NGINX_ACCEL_REDIRECT_PREFIX` stays as it is** (`/kb` here). Any other path under `/kb/` that is not a file of its own, nor PHP, goes to the gallery (`try_files`); other files there (another app's) are left alone. The gallery reads the address from the original `REQUEST_URI`, which php-fpm passes on (the standard `fastcgi_param` does): no name passes through a rewrite, so spaces, `&`, `#` and `%` in names are safe.
 
-Check: `curl -I https://yoursite.com/kb/IMG_0412.jpg` should answer 404. The rules assume the usual `index index.php;` and a `location ~ \.php$` for php-fpm; the folder rule needs php-fpm to pass the original `REQUEST_URI` (the standard `fastcgi_param` does). Behind `proxy_pass` instead of php-fpm, pass the real client address and protocol on. Then set **`NGINX_ACCEL_REDIRECT_PREFIX`** to `/kb`, matching the location: the gallery then answers with `X-Accel-Redirect` and nginx sends the file itself, which is faster and gives videos nginx's own Range handling. Leave it empty and PHP sends files (correct everywhere, just slower). The setting's row says whether it works (a test photo is asked for through it) and points at the block; the status line has a chip for it on nginx. It says *Doesn't apply here* when every photo comes from folders elsewhere on the server.
+Check: `curl -I https://yoursite.com/kb/IMG_0412.jpg` should answer with the gallery's page (it carries `X-Gallery-Tidy: 1`), or 404 for a photo that isn't there: never the picture. The rules assume the usual `index index.php;` and a `location ~ \.php$` for php-fpm. Behind `proxy_pass` instead of php-fpm the gallery sees the rewritten address, so the tidy addresses don't work there (the files stay locked, the check says tidy addresses aren't working, and the links stay in the long form); pass the real client address and protocol on. Set **`NGINX_ACCEL_REDIRECT_PREFIX`** to `/kb`, matching the location: the gallery then answers with `X-Accel-Redirect` and nginx sends the file itself.
 
 nginx can only send files under the gallery's own folder, so photos from [Archive elsewhere](getting-started.md#archive-elsewhere) are always sent by the gallery, with the setting on or off (they have no address of their own on the web server, so there is nothing to lock for them).
 
-**Apache** (blunter; works on FTP-only hosting). Save as `.htaccess` in the gallery's folder (add to the end if there is one):
+**Apache** (works on FTP-only hosting). Save as `.htaccess` in the gallery's folder (add to the end if there is one):
 
 ```apache
 # ===== gallery rules: begin (for /kb/) =====
 
-# needed: the photo and video files themselves are reachable only through index.php
-# ((?i) matters: camera files are often IMG_0412.JPG)
+# needed: the photo and video files themselves are never sent by their address, whatever else rewrites the request
+# ((?i) matters: camera files are often IMG_0412.JPG; on Apache a photo's own address therefore stays refused: the tidy photo address needs nginx)
 <FilesMatch "(?i)\.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)$">
     Require all denied
 </FilesMatch>
@@ -62,26 +71,24 @@ nginx can only send files under the gallery's own folder, so photos from [Archiv
     Require all denied
 </FilesMatch>
 
-# optional: the tidy addresses below need mod_rewrite (without it they are skipped)
+# optional: tidy addresses: /kb/Europe/France (a folder), /kb/k7QpR2mX (a share link) (needs mod_rewrite; without it this part is skipped)
+# (any path that is not a file of its own goes to the gallery; other files are left alone)
 <IfModule mod_rewrite.c>
 RewriteEngine On
-
-# optional: tidy folder links, /kb/Europe/France/
-RewriteRule ^(.+)/$ index.php?folder=$1 [B,L,QSA]
-
-# optional: tidy share addresses, /kb/k7QpR2mX, a name of your own, and /kb/admin
+RewriteCond %{ENV:REDIRECT_STATUS} ^$
+RewriteCond %{REQUEST_URI} !^\/kb\/$
 RewriteCond %{REQUEST_FILENAME} !-f
-RewriteRule ^([A-Za-z0-9][A-Za-z0-9-]{2,38}[A-Za-z0-9])$ index.php?link=$1 [L,QSA]
+RewriteRule ^ /kb/index.php [L,QSA]
 </IfModule>
 
 # ===== gallery rules: end =====
 ```
 
-A bare photo address then answers 403 while the gallery works as before. **It depends on `AllowOverride`**: if the server doesn't read `.htaccess` there (`All`; the tidy addresses need `FileInfo`), the rules are silently ignored, so check with `curl -I` (expect 403). Keep the `B` flag on the folder rule: it escapes spaces, `&`, `+` and `#`. The data files stay safe regardless (their own guard; the visitor log, a SQLite file, and the backup, a ZIP, have a random name in place of a guard, and the Health check asks from your browser whether each can be fetched, so a server without the second rule says so: the backup holds password hashes, the install secret and IP addresses). A script that logs in with an `Authorization` header on PHP-FPM or CGI also needs `CGIPassAuth On` (Apache 2.4.13+); the sign-in form needs nothing.
+A bare photo address answers 403 whatever else rewrites the request (a subdomain or alias pointing at the folder, a folder's own `.htaccess`, extra path after the name): the refusal comes before any rewrite, which is what keeps the files safe. **So on Apache a photo keeps its long address** (`?folder=…&photo=…`, `?img=`, `?original=`); the tidy addresses are folders and share addresses, handed to the gallery by the rewrite (`REDIRECT_STATUS` keeps it to the visitor's own request), and without mod_rewrite the gallery works with its long addresses. The tidy photo address (and `?full`, `?orig`) needs nginx. **It depends on `AllowOverride`**: if the server doesn't read `.htaccess` there (`All`; the rewrite needs `FileInfo`), the rules are silently ignored, so check with `curl -I` (expect 403). A real folder typed without its closing slash is first sent to the slash form by Apache itself (one redirect), so the gallery's folder links carry the slash there; that redirect also lets anyone tell a private folder from a missing one, which is Apache's and the gallery can't change. If MultiViews is on for the folder, turn it off (`Options -MultiViews`): it can say that a file exists under a name asked without its extension. The data files stay safe regardless (their own guard; the visitor log, a SQLite file, and the backup, a ZIP, have a random name in place of a guard).
 
-**What the share-address rule matches.** One word of 4 to 40 letters, digits and hyphens, with no dot and no closing slash. A photo (it has a dot) and a folder's own address (it ends in a slash) are never touched. It **replaces** the older rule that matched exactly 16 letters and digits (a link made before still works): remove the old one. The nginx pattern is quoted because nginx reads an unquoted `{` as the start of a block and refuses the file. At the top of a site, the photo rule would block every image and the optional ones would catch other addresses: narrow their paths first.
+**Private and Only me folders need these rules.** Without them your web server answers an address such as `/kb/SecretDrawer` itself, before the gallery runs: a folder that exists gets a redirect, a 403 or a file listing, one that doesn't gets 404, which tells anyone who guesses a name that the private folder is there. The status line under *Web server rules* turns red when a private or Only me folder exists and the rules aren't in place.
 
-**The admin checks for you.** Each time it opens, your browser (not the server) asks, without signing in, for one photo and one cached thumbnail by their plain addresses (HEAD requests, nothing downloaded), for a folder by its tidy address and for a share address. The line above the blocks has a chip for each: green when it works, red when private photos should be locked and aren't, grey when an optional rule is not set up or the check couldn't be made. If one of the two pictures is handed out, a sentence under the line names it, and the Edited tab's red "Private isn't locked" warning stays, with a button that goes to the blocks; if both are refused (403, 404, 410) the warning is gone. When a rule is missing, the block that looks like your server's opens by itself (once; never again after you have opened or closed one yourself). The nginx redirect has a chip too, shown on nginx or once the setting is on: it says if it is working, or not set although nginx is ready for it (the row of the setting has a button to set it), or set but not working (in red). Nothing is hidden when a check can't be made. Photos from elsewhere on the server can't be tested this way, and the checks say "not needed". Each check covers only the address your browser uses. Nothing renames your files.
+**The admin checks for you.** Each time it opens, your browser (not the server) asks, without signing in, for one photo and one cached thumbnail by their plain addresses (HEAD requests, nothing downloaded), for a folder by its tidy address (no closing slash), a photo by its address, and a share address. The line above the blocks has a chip for each: green when it works, red when private photos should be locked and aren't, grey when an optional rule is not set up or the check couldn't be made. **The gallery's own links use the tidy addresses only while this check last found them working** (folder cards, the way up, the copy buttons, the photo link menu, message previews; for visitors too). If the check finds them gone (the rules removed, the site moved), the links go back to the long forms, which always work.
 
 ## Troubleshooting
 

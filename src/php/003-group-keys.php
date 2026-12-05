@@ -159,7 +159,9 @@ if (request_route() === 'link') {
     // A tidy one-word address (/photos/sunrises) that is no link, nor the sign-in, but a folder this visitor may open: that folder, here, at this
     // address (the share-address route would send it on to /photos/sunrises/). Anything else is answered by the route, as before.
     $tidyWord = (string) ($_GET['link'] ?? '');
-    if (($GLOBALS['__tidy'] ?? '') === 'word' && preg_match('/^[A-Za-z0-9][A-Za-z0-9-]*$/', $tidyWord) !== 1 || ($GLOBALS['__tidy'] ?? '') === 'word' && !tidy_word_is_link_or_signin($tidyWord) && link_word_folder_open($dir, $tidyWord)) {
+    // (whatever the word's characters: the folder is served here only after the same checks the route makes, the closed gallery's among them, since the gate before
+    // this let the word through as a share address)
+    if (($GLOBALS['__tidy'] ?? '') === 'word' && !tidy_word_is_link_or_signin($tidyWord) && link_word_folder_open($dir, $tidyWord)) {
         $_GET['folder'] = $tidyWord; unset($_GET['link']); $GLOBALS['__tidy'] = 'folder'; request_route(true);
     } else {
         run_link_route($dir);

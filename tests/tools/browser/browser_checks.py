@@ -1195,10 +1195,12 @@ try:
     open(SITE11 + "/.gallery-config.php", "w").write("<?php http_response_code(404); exit; ?>\n" + json.dumps({"ADMIN_PASSWORD": subprocess.run(["php", "-r", "echo password_hash($argv[1], PASSWORD_BCRYPT);", "lock-admin-pw"], capture_output=True, text=True).stdout, "AUTO_GROUP_BY_FOLDER": True}) + "\n")
     open(SITE11 + "/.gallery-items.php", "w").write("<?php http_response_code(404); exit; ?>\n" + json.dumps({"items": {"secret.jpg": {"restriction": "private"}}, "groups": [], "displayName": None, "cover": None, "locationEnabled": False}) + "\n")
     # a stand-in for the web server rules: direct photo and data-file requests refused, and /Folder/ sent to the gallery (what the nginx and Apache rules do)
+    # (the new rules, as nginx does them: a data file refused; a photo's own address and any path that is no file of its own handed to the gallery with the address unchanged)
     open(WORK + "/lockrouter.php", "w").write("<?php $p = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);\n"
-        "if (preg_match('/\\.(jpe?g|png|gif|webp|mp4|mov)$/i', $p) || strpos($p, '/.gallery-') !== false) { http_response_code(404); return true; }\n"
+        "if (strpos($p, '/.gallery-') !== false) { http_response_code(404); return true; }\n"
         "if ($p === '/trip/' && isset($_GET['accelcheck']) && ($_GET['prefix'] ?? '') === '/trip') { header('Content-Type: image/jpeg'); readfile(" + json.dumps(SITE11 + "/photo.jpg") + "); return true; }\n"   # (what nginx does with the gallery's X-Accel-Redirect)
-        "if (preg_match('#^/trip/(.+)/$#', $p, $m)) { $_GET['folder'] = rawurldecode($m[1]); $_SERVER['QUERY_STRING'] = 'folder=' . $m[1]; $_SERVER['SCRIPT_NAME'] = '/trip/index.php'; $_SERVER['PHP_SELF'] = '/trip/index.php'; chdir(" + json.dumps(SITE11) + "); require " + json.dumps(SITE11 + "/index.php") + "; return true; }\n"
+        "$f = " + json.dumps(WORK + "/site11root") + " . rawurldecode($p); $media = preg_match('/\\.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)$/i', $p) === 1;\n"
+        "if (strncmp($p, '/trip/', 6) === 0 && $p !== '/trip/' && ($media || !is_file($f))) { $_SERVER['SCRIPT_NAME'] = '/trip/index.php'; $_SERVER['PHP_SELF'] = '/trip/index.php'; $_SERVER['SCRIPT_FILENAME'] = " + json.dumps(SITE11 + "/index.php") + "; chdir(" + json.dumps(SITE11) + "); require " + json.dumps(SITE11 + "/index.php") + "; return true; }\n"
         "return false;\n")
     lockauth = {"Authorization": "Basic " + base64.b64encode(b"admin:lock-admin-pw").decode()}
     for variant, router, expect in (("open", None, False), ("refused", WORK + "/lockrouter.php", True)):
@@ -1217,7 +1219,7 @@ try:
                   panelHidden: [...document.querySelectorAll('[data-lock-rules-panel]')].every(e => e.hidden), chips: Object.fromEntries([...document.querySelectorAll('[data-wr-chip]')].map(c => [c.dataset.wrChip, {cls: c.className, text: c.textContent.trim(), hidden: c.hidden}])), msgs: Object.fromEntries([...document.querySelectorAll('[data-wr-msg]')].map(m => [m.dataset.wrMsg, {hidden: m.hidden, text: m.textContent}])),
                   accel: (document.querySelector('[data-accel-status]') || {}).textContent, accelCls: (document.querySelector('[data-accel-status]') || {}).className,
                   folds: [...document.querySelectorAll('.wr-fold')].map(f => f.open)}; })()""")
-            ok(st is not None and st["photo"].endswith(".jpg") and "/.gallery-cache/" in st["cache"] and st["folderUrl"] == "/trip/Trips/", f"[lock check, {variant}] the admin page hands the browser a photo address, a cached thumbnail address and a folder's tidy address to try", str(st))
+            ok(st is not None and st["photo"].endswith(".jpg") and "/.gallery-cache/" in st["cache"] and st["folderUrl"] == "/trip/Trips", f"[lock check, {variant}] the admin page hands the browser a photo address, a cached thumbnail address and a folder's tidy address to try", str(st))
             if expect:
                 ok(st is not None and st["locked"] and not st["open"] and "ok" in st["cls"].split() and "are refused" in st["status"] and st["again"], "[lock check] with the server refusing direct requests for photos and cache files, the warning is replaced by the \"Private is locked\" state", str(st))
                 b.js("document.querySelector('.side-hidden').click()"); b.drain(0.5)
@@ -1232,7 +1234,7 @@ try:
                 b.goto(B11 + "/trip/?admin", 2.5); b.drain(2.0)
                 aw = b.js("""(() => { const s = document.querySelector('[data-accel-status]'), w = document.querySelector('[data-accel-risk]'); return {cls: s.className, text: s.textContent, riskHidden: w.hidden}; })()""")
                 ok("ok-text" in aw["cls"] and aw["text"].startswith("Working") and aw["riskHidden"] is True, "[nginx redirect row] once the setting is on and nginx serves a test photo through it, the row says Working in green and the warning stays hidden", str(aw))
-                ok("ok" in st["chips"]["tidy"]["cls"].split() and st["chips"]["tidy"]["text"].endswith("Tidy folder links") and st["msgs"]["tidy"]["hidden"], "[tidy check] with /Folder/ sent to the gallery, the Web server rules say in green that tidy folder links work", str(st["chips"]))
+                ok("ok" in st["chips"]["tidy"]["cls"].split() and st["chips"]["tidy"]["text"].endswith("Tidy addresses") and st["msgs"]["tidy"]["hidden"], "[tidy check] with /Folder/ sent to the gallery, the Web server rules say in green that tidy addresses work", str(st["chips"]))
             else:
                 ok(st is not None and st["open"] and not st["locked"] and "error" in st["cls"].split() and "handed out" in st["status"], "[lock check] with nothing in place (the photo is served as a plain file) the warning stays, and says which address was handed out", str(st))
                 ok("bad" in st["chips"]["lock"]["cls"].split() and st["chips"]["lock"]["text"].endswith("Private photos not locked") and not st["msgs"]["lock"]["hidden"] and "handed out" in st["msgs"]["lock"]["text"] and not st["panelHidden"], "[lock check] ...and the Web server rules say in red that private photos are not locked, with one sentence under the line that says which address was handed out; the blocks are there", str(st))
@@ -1280,7 +1282,7 @@ try:
                 ok(nm["appearance"] == "textfield" and float(nm["width"].replace("px", "")) <= 120, "[inputs] a typed number has no up/down arrows and a small box", str(nm))
                 ok(nm["pill"] >= 20, "[inputs] choices are drawn as pills", str(nm))
                 ok(b.js("(() => { const a = document.createElement('a'); a.href = 'https://example.com/'; a.textContent = 'x'; document.body.appendChild(a); const c = getComputedStyle(a).color; a.remove(); return c; })()") == "rgb(170, 178, 255)", "[links] a plain link in the admin is the same periwinkle")
-                ok("grey" in st["chips"]["tidy"]["cls"].split() and st["chips"]["tidy"]["text"].endswith("Tidy folder links: not set up"), "[tidy check] with nothing in place, the Web server rules say tidy folder links are not set up (grey: optional)", str(st["chips"]))
+                ok("grey" in st["chips"]["tidy"]["cls"].split() and st["chips"]["tidy"]["text"].endswith("Tidy addresses: not set up"), "[tidy check] with nothing in place, the Web server rules say tidy addresses are not set up (grey: optional)", str(st["chips"]))
                 ff = b.js("(() => { const e = document.querySelector('.ffstatus'); return e ? {cls: e.className, text: e.textContent.slice(0, 40), color: getComputedStyle(e).color} : null; })()")
                 ok(ff is not None and "warn-text" in ff["cls"] and "not found" in ff["text"] and ff["color"] == "rgb(237, 66, 69)", "Settings says in red that ffmpeg was not found", str(ff))
                 hp = b.js("""(() => { const p = document.getElementById('health-panel'); const vis = [...p.querySelectorAll('.health-row')].filter(r => getComputedStyle(r).display !== 'none');
@@ -1314,7 +1316,7 @@ try:
         b.call("Network.setExtraHTTPHeaders", {"headers": {}}); b.goto(f"http://127.0.0.1:{P11P}/trip/", 2.5)
         b.call("Network.setExtraHTTPHeaders", {"headers": lockauth}); b.viewport(1280, 900); b.goto(f"http://127.0.0.1:{P11P}/trip/?admin", 2.5); b.drain(2.5)
         tp = b.js("""(() => { const c = document.querySelector('[data-wr-chip=tidy]'), m = document.querySelector('[data-wr-msg=tidy]'), pr = document.getElementById('server-probe'); return {cls: c ? c.className : '', text: c ? c.textContent.trim() : '', msg: m ? m.textContent : '', msgHidden: m ? m.hidden : null, probe: pr ? pr.dataset.anyHiddenFolder : null}; })()""")
-        ok(tp["probe"] == "1" and "bad" in tp["cls"].split() and tp["text"].endswith("Tidy folder links: not set up") and tp["msgHidden"] is False and "private or Only me folder" in tp["msg"], "[tidy check] with a private folder and the rule missing, the chip is red and says why (the web server tells a folder that exists from one that doesn't)", str(tp))
+        ok(tp["probe"] == "1" and "bad" in tp["cls"].split() and tp["text"].endswith("Tidy addresses: not set up") and tp["msgHidden"] is False and "private or Only me folder" in tp["msg"], "[tidy check] with a private folder and the rule missing, the chip is red and says why (the web server tells a folder that exists from one that doesn't)", str(tp))
     finally:
         srv11p.terminate(); srv11p.wait(); b.call("Network.setExtraHTTPHeaders", {"headers": {}})
     # the view-count database (.gallery-stats.sqlite) is asked for by its plain address the way a stranger would, and the Health row says what came back: open (a warning with the fix) or refused (a green yes)
@@ -1400,7 +1402,7 @@ try:
         b.viewport(1280, 900); b.goto(f"http://127.0.0.1:{P11C}/trip/?admin", 2.5); b.drain(2.5)
         tc = b.js("""(() => ({chip: (document.querySelector('[data-wr-chip=tidy]') || {}).className + '|' + ((document.querySelector('[data-wr-chip=tidy]') || {}).title || ''),
             row: [...document.querySelectorAll('[data-health-row]')].map(r => r.textContent.replace(/\\s+/g, ' ').trim().slice(0, 200))}))()""")
-        ok(tc["chip"].startswith("wr-chip ok|") and "gallery is closed" in tc["chip"] and any("reaches the gallery" in r for r in tc["row"]), "[tidy check, closed] with the gallery closed, the check (no sign-in) is shown the invalid-link page, and the Web server rules and the Health check still say tidy folder links work, and why", str(tc))
+        ok(tc["chip"].startswith("wr-chip ok|") and "gallery is closed" in tc["chip"] and any("reaches the gallery" in r for r in tc["row"]), "[tidy check, closed] with the gallery closed, the check (no sign-in) is shown the invalid-link page, and the Web server rules and the Health check still say tidy addresses work, and why", str(tc))
     finally:
         srv11c.terminate(); srv11c.wait()
     # a gallery whose photos all live in folders from elsewhere on the server: nothing there can be fetched by an address
@@ -1417,7 +1419,7 @@ try:
         ho = b.js("""(() => { const p = document.getElementById('health-panel'); const w = [...p.querySelectorAll('[data-health-row]:not([data-health-row=visitlog]):not([data-health-row=backupfile])')].map(r => ({t: r.querySelector('[data-health]').textContent.slice(0, 40), ico: !!r.querySelector('.health-mark svg use[href="#i-check"]') || !!r.querySelector('.health-mark svg'), cls: r.className}));
             return {summary: p.querySelector('.health-summary-text').textContent, loud: [...p.querySelectorAll('.health-row.loud')].filter(r => !['visitlog', 'backupfile'].includes(r.getAttribute('data-health-row'))).length, web: w}; })()""")
         byrow = {r["cls"].split("pending")[0]: r for r in ho["web"]}
-        ok(ho["loud"] == 0 and len(ho["web"]) == 3 and ho["web"][0]["t"].startswith("Not needed") and ho["web"][2]["t"].startswith("Doesn't apply") and ho["web"][1]["t"].startswith("Not set up") and "optional" in ho["web"][1]["cls"].split(), "[health] a gallery whose photos all come from elsewhere on the server is not flagged for the lock or the nginx redirect (they do not apply); the tidy links (no rewrite rule on this plain server) are only an optional grey row, so nothing counts as a problem", str(ho))
+        ok(ho["loud"] == 0 and len(ho["web"]) == 3 and ho["web"][0]["t"].startswith("Not needed") and ho["web"][2]["t"].startswith("Doesn't apply") and ho["web"][1]["t"].startswith("/Paris opens that folder"), "[health] a gallery whose photos all come from elsewhere on the server is not flagged for the lock or the nginx redirect (they do not apply); the tidy addresses work on this plain server (PHP's own server hands an unknown path to index.php with the address unchanged, which is all the gallery needs), so nothing counts as a problem", str(ho))
         ok(ho["web"][0]["ico"] and ho["web"][2]["ico"], "[health] ...and those two rows say why, with the green check mark", str(ho["web"]))
         ar = b.js("""(() => { const s = document.querySelector('[data-accel-status]'), w = document.querySelector('[data-accel-risk]'); return {cls: s.className, text: s.textContent, riskHidden: w.hidden}; })()""")
         ok("ok-text" in ar["cls"] and ar["text"].startswith("Doesn't apply here") and ar["riskHidden"] is True, "[nginx redirect row] with every photo from elsewhere and the setting on, the row says in green that it doesn't apply, and the \"photos stop loading\" warning stays hidden (the same answer as the Health check's row)", str(ar))
@@ -5917,6 +5919,72 @@ try:
         ok("Paris%2Fd-copy.jpg" in vis_ and "Paris%2Fcopy.jpg" not in vis_, "[held ui] a visitor sees the file that was made public, and never saw the private one", str(len(vis_)))
     finally:
         srvH2.terminate(); srvH2.wait()
+    print("== tidy addresses: the admin's check, then a visitor browsing and copying links ==")
+    SITE_TA = WORK + "/sitetidy"
+    for d_ in ("Trips/Coast 2019", "Amp & Co"): os.makedirs(SITE_TA + "/" + d_)
+    for i_, f_ in enumerate(("top.jpg", "Trips/Coast 2019/a.jpg", "Trips/Coast 2019/b.jpg", "Amp & Co/x #1.jpg")):
+        subprocess.run(["php", "-r", "$i=imagecreatetruecolor(300,200); imagefill($i,0,0,imagecolorallocate($i,%d,110,150)); imagejpeg($i,$argv[1]);" % (40 + 40 * i_), SITE_TA + "/" + f_], check=True)
+    shutil.copy(HERE + "/../../../index.php", SITE_TA + "/index.php"); os.utime(SITE_TA + "/index.php", (time.time() - 3600,) * 2)
+    tahash = subprocess.run(["php", "-r", "echo password_hash($argv[1], PASSWORD_BCRYPT);", "ta-admin-pw"], capture_output=True, text=True).stdout
+    open(SITE_TA + "/.gallery-config.php", "w").write("<?php http_response_code(404); exit; ?>\n" + json.dumps({"ADMIN_PASSWORD": tahash, "AUTO_GROUP_BY_FOLDER": True, "PUBLIC_DOWNLOAD_MODE": "some", "PUBLIC_DOWNLOAD_ROOT": True}) + "\n")
+    # (the web server's rule, as PHP's built-in server can do it: anything that is not a plain file of its own goes to index.php with the address unchanged)
+    open(WORK + "/tidy-router.php", "w").write("""<?php
+$root = %r;
+$path = rawurldecode((string) parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH));
+$media = preg_match('/\\.(jpe?g|png|gif|webp|bmp|heic|heif|mov|mp4|m4v)$/i', $path) === 1;
+if (!$media && $path !== '/' && is_file($root . $path) && substr($path, -4) !== '.php') return false;
+$_SERVER['SCRIPT_NAME'] = $_SERVER['PHP_SELF'] = '/index.php'; $_SERVER['SCRIPT_FILENAME'] = $root . '/index.php';
+chdir($root); require $root . '/index.php'; return true;
+""" % SITE_TA)
+    sta_ = socket.socket(); sta_.bind(("127.0.0.1", 0)); PTA = sta_.getsockname()[1]; sta_.close(); BTA = f"http://127.0.0.1:{PTA}"
+    srvTA = subprocess.Popen([os.environ.get("PHP_SERVER", "php"), "-S", f"127.0.0.1:{PTA}", "-t", SITE_TA, WORK + "/tidy-router.php"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    def ta_signout():
+        for c in b.call("Network.getAllCookies").get("cookies", []): b.call("Network.deleteCookies", {"name": c["name"], "domain": c["domain"], "path": c["path"]})
+    CLIP = "Object.defineProperty(navigator, 'clipboard', {value: {writeText: t => { window.__copied = t; return Promise.resolve(); }}, configurable: true})"
+    try:
+        b.call("Network.setExtraHTTPHeaders", {"headers": {}}); b.viewport(1280, 900)
+        ta_signout(); b.goto(BTA + "/", 2.0)
+        ok(b.js("document.querySelector('a.folder-cover-link').getAttribute('href')") == "?folder=Amp%20%26%20Co" or b.js("!!document.querySelector('a.folder-cover-link[href^=\"?folder=\"]')"), "[tidy] before the admin has checked the server, a visitor's folder links are the long ?folder= forms", b.js("document.querySelector('a.folder-cover-link').getAttribute('href')"))
+        # the owner opens the admin: its check finds the rule working and keeps that
+        b.goto(BTA + "/?admin", 1.5); b.js("document.getElementById('lens').focus()"); b.call("Input.insertText", {"text": "ta-admin-pw"}); b.js("document.querySelector('form').requestSubmit()"); b.drain(2.0)
+        b.goto(BTA + "/?admin&classic=1", 5.0)
+        st_ = json.loads(open(SITE_TA + "/.gallery-tidy.php").read().split("?>\n", 1)[1]) if os.path.exists(SITE_TA + "/.gallery-tidy.php") else {}
+        ok(st_.get("folders") is True and st_.get("photos") is True and st_.get("slash") is False and st_.get("base") == "/", "[tidy] the admin's check (from the owner's browser) finds tidy addresses working, for folders and photos, and keeps that", str(st_))
+        chip_ = b.js("(() => { const c = document.querySelector('[data-wr-chip=\"tidy\"]'); return c ? c.className + ' ' + (c.title || '') + ' ' + c.textContent : null; })()")
+        lock_ = b.js("(() => { const c = document.querySelector('[data-wr-chip=\"lock\"]'); return c ? c.className : null; })()")
+        ok(chip_ and " ok" in " " + chip_ and lock_ and "ok" in lock_, "[tidy] Settings says Tidy addresses work, and still that private photos can't be fetched by their address (the photo's address now opens the viewer, not the file)", str([chip_, lock_]))
+        # a visitor now browses by tidy addresses
+        ta_signout(); b.goto(BTA + "/", 2.0)
+        b.js("[...document.querySelectorAll('a.folder-cover-link')].find(a => a.getAttribute('data-folder-path') === 'Trips').click()"); b.drain(2.0)
+        ok(b.js("location.pathname") == "/Trips" and b.js("location.search") == "", "[tidy] a visitor clicking a folder lands on its tidy address", b.js("location.href"))
+        b.js("[...document.querySelectorAll('a.folder-cover-link')].find(a => a.getAttribute('data-folder-path') === 'Trips/Coast 2019').click()"); b.drain(2.0)
+        ok(b.js("location.pathname") == "/Trips/Coast%202019", "[tidy] ...and on into a folder with a space in its name", b.js("location.href"))
+        crumb_ = b.js("[...document.querySelectorAll('.breadcrumb a, .folder-pills a')].map(a => a.getAttribute('href')).filter(h => h && h.indexOf('Trips') >= 0)")
+        ok("/Trips" in (crumb_ or []), "[tidy] the way back up (breadcrumbs, pills) is tidy too", str(crumb_))
+        b.js(CLIP); b.js("openLightbox(1)"); b.drain(0.8); b.js("window.__copied = null; document.getElementById('lightbox-copy-btn').click()"); b.drain(0.5)
+        ok(b.js("window.__copied") == BTA + "/Trips/Coast%202019/b.jpg", "[tidy] the viewer's link button copies the photo's tidy address", str(b.js("window.__copied")))
+        b.goto(BTA + "/Trips/Coast%202019/a.jpg", 2.5)
+        ok(b.js("document.getElementById('lightbox').classList.contains('open')") and b.js("files[current]") == "Trips/Coast 2019/a.jpg", "[tidy] opening a photo's tidy address shows that photo in the viewer", str(b.js("typeof files !== 'undefined' && files[current]")))
+        b.goto(BTA + "/", 2.0); b.js(CLIP); b.js("window.__copied = null; [...document.querySelectorAll('.folder-permalink-copy')].find(a => a.closest('.folder-card, article, li, div') && a.getAttribute('href') === '/Trips').click()"); b.drain(0.5)
+        ok(b.js("window.__copied") == BTA + "/Trips", "[tidy] a folder card's copy button gives the folder's tidy address", str(b.js("window.__copied")))
+        # the owner's link menu: Viewer, Picture (?full), Original (?orig, where originals may be downloaded)
+        b.goto(BTA + "/?admin", 1.5); b.js("document.getElementById('lens').focus()"); b.call("Input.insertText", {"text": "ta-admin-pw"}); b.js("document.querySelector('form').requestSubmit()"); b.drain(2.0)
+        b.goto(BTA + "/top.jpg", 2.5); b.js(CLIP)
+        b.js("document.getElementById('lightbox-copy-btn').click()"); b.drain(0.5)
+        kinds_ = b.js("[...document.querySelectorAll('.lm-row')].map(r => r.getAttribute('data-kind'))")
+        got_ = {}
+        for k_ in ("page", "picture", "original"):
+            if k_ in (kinds_ or []):
+                b.js("window.__copied = null; document.querySelector('.lm-row[data-kind=%s]').click()" % k_); b.drain(0.4); got_[k_] = b.js("window.__copied")
+                b.js("document.getElementById('lightbox-copy-btn').click()"); b.drain(0.4)
+        ok(got_.get("page") == BTA + "/top.jpg" and got_.get("picture") == BTA + "/top.jpg?full" and got_.get("original") == BTA + "/top.jpg?orig", "[tidy] the owner's link menu gives the tidy forms: Viewer link, Picture link (?full) and Original link (?orig)", str(got_))
+        # the check finds the rule gone: back to the long forms
+        open(SITE_TA + "/.gallery-tidy.php", "w").write("<?php http_response_code(404); exit; ?>\n" + json.dumps({"folders": False, "photos": False, "slash": False, "base": "/", "at": 0}) + "\n")
+        ta_signout(); b.goto(BTA + "/", 2.0)
+        ok(b.js("!!document.querySelector('a.folder-cover-link[href^=\"?folder=\"]')") and b.js("galleryTidy") is False, "[tidy] when the check no longer finds the rule, the links are the long forms again", b.js("document.querySelector('a.folder-cover-link').getAttribute('href')"))
+    finally:
+        srvTA.terminate(); srvTA.wait()
     print("== passkeys: added in Settings, then signing in with one (Chromium's virtual passkey device) ==")
     SITE_PK = WORK + "/sitepk"; os.makedirs(SITE_PK + "/Trips")
     shutil.copy(HERE + "/../../../index.php", SITE_PK + "/index.php"); os.utime(SITE_PK + "/index.php", (time.time() - 3600,) * 2)

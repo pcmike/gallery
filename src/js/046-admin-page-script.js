@@ -587,19 +587,21 @@
     };
     // Tidy addresses: the folder by its address without the closing slash, and a photo by its own address, both reach the gallery (it marks its answer).
     // A clear answer is kept on the server (tidy_check), and the gallery's pages, menus and previews use the tidy forms only while it holds.
-    const tidyKeep = function (on) {
+    const tidyKeep = function (folders, photos, slash) {
       const csrf = (document.querySelector('input[name=csrf_token]') || {}).value;
       if (!csrf) return;
-      const body = new URLSearchParams(); body.set('csrf_token', csrf); body.set('action', 'tidy_check'); body.set('on', on ? '1' : '');
+      const body = new URLSearchParams(); body.set('csrf_token', csrf); body.set('action', 'tidy_check'); body.set('folders', folders ? '1' : ''); body.set('photos', photos ? '1' : ''); body.set('slash', slash ? '1' : '');
       fetch(location.href, { method: 'POST', credentials: 'same-origin', body: body.toString(), headers: { 'X-Requested-With': 'gallery-fetch', 'Content-Type': 'application/x-www-form-urlencoded' } }).catch(function () {});
     };
     const runTidy = function () {
       if (!folderUrl) return;
       const photoTidy = photo ? fetch(photo + (photo.indexOf('?') < 0 ? '?' : '&') + 'tidycheck=' + Date.now(), { method: 'HEAD', cache: 'no-store', credentials: 'omit', redirect: 'manual' })
         .then(function (r) { return r.headers.get('X-Gallery-Tidy') ? 'works' : r.status >= 400 && r.status < 500 ? 'no' : 'unknown'; }).catch(function () { return 'unknown'; }) : Promise.resolve('works');
-      fetch(folderUrl, { cache: 'no-store', credentials: 'omit', redirect: 'manual' })
+      let slash = false, photoState = 'unknown';
+      // (followed: Apache sends a real folder typed without its closing slash to the slash form first; then the folder links carry the slash)
+      fetch(folderUrl, { cache: 'no-store', credentials: 'omit', redirect: 'follow' })
         .then(function (r) {
-          if (r.type === 'opaqueredirect') return 'unknown';
+          slash = r.redirected && /\/$/.test(new URL(r.url).pathname);
           if (r.status === 200) return r.text().then(function (t) { return t.indexOf('name="gallery-folder"') >= 0 && r.headers.get('X-Gallery-Tidy') ? 'works' : 'no'; });
           // A closed gallery turns a visitor who isn't signed in away with the invalid-link page, which only the gallery sends (a server
           // without the rule answers with its own 404): so that answer says the address does reach the gallery.
@@ -607,9 +609,10 @@
           return r.status >= 400 && r.status < 500 ? 'no' : 'unknown';
         })
         .catch(function () { return 'unknown'; })
-        .then(function (state) { return photoTidy.then(function (p) { return state === 'works' && p !== 'works' ? (p === 'no' ? 'no' : 'unknown') : state; }); })
+        .then(function (state) { return photoTidy.then(function (p) { photoState = p; return state; }); })
         .then(function (state) {
-          if (state === 'works' || state === 'closed') tidyKeep(true); else if (state === 'no') tidyKeep(false);   // (a doubtful answer changes nothing)
+          // (kept on the server: folders, and photos only where a photo's address reaches the gallery, which on Apache it doesn't; a doubtful answer changes nothing)
+          if (state === 'works' || state === 'closed') tidyKeep(true, photoState === 'works', slash); else if (state === 'no') tidyKeep(false, false, false);
           if (state === 'closed') {
             mirror('tidy', 'ok-text', folderUrl + ' reaches the gallery. It is closed, so this check (which sends no sign-in) is shown the invalid-link page.');
             wrChip('tidy', 'ok', 'Tidy addresses', '', folderUrl + ' reaches the gallery (checked just now from this browser). The gallery is closed, so this check, which sends no sign-in, is shown the invalid-link page.');
@@ -619,9 +622,10 @@
           // a 403 or a file list) and a missing one with a 404, so a stranger can tell which private names exist, and the gallery's own identical "not found" never gets asked.
           const hiddenLeak = state === 'no' && probe.getAttribute('data-any-hidden-folder') === '1';
           const leakSay = 'A private or Only me folder can be told from a missing one by anyone who asks for its address: your web server answers a folder that exists by itself (a redirect, a 403 or a file list) and a missing one with a 404, so the gallery never gets to give both the same answer. Add the "tidy addresses" rule (in the block below).';
-          mirror('tidy', state === 'works' ? 'ok-text' : hiddenLeak ? 'warn-text' : state === 'no' ? 'note-text' : '', state === 'works' ? folderUrl + ' opens that folder.'
+          const photoSay = photoState === 'works' ? ' A photo\'s own address opens it in the viewer.' : ' A photo\'s own address is refused by this server (Apache refuses it before any rewrite), so photos keep their long addresses.';
+          mirror('tidy', state === 'works' ? 'ok-text' : hiddenLeak ? 'warn-text' : state === 'no' ? 'note-text' : '', state === 'works' ? folderUrl + ' opens that folder.' + photoSay
             : hiddenLeak ? leakSay : state === 'no' ? 'Not set up (optional): ' + folderUrl + ' doesn\'t open that folder; the ?folder= links work regardless.' : 'Couldn\'t tell (the request failed or was redirected).');
-          if (state === 'works') wrChip('tidy', 'ok', 'Tidy addresses', '', folderUrl + ' opens that folder (checked just now from this browser).');
+          if (state === 'works') wrChip('tidy', 'ok', 'Tidy addresses', '', folderUrl + ' opens that folder (checked just now from this browser).' + photoSay);
           else if (hiddenLeak) wrChip('tidy', 'bad', 'Tidy addresses: not set up', leakSay, '', true);
           else if (state === 'no') wrChip('tidy', 'grey', 'Tidy addresses: not set up', 'Optional: ' + folderUrl + ' does not open that folder yet. The gallery works without them, with ?folder= links. The rule is in the block below.', '', true);
           else wrChip('tidy', 'grey', 'Tidy addresses: couldn\'t check', 'Couldn\'t check tidy addresses from this browser just now.', '');

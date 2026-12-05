@@ -902,8 +902,9 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
     if (strncmp($action, 'geo_', 4) === 0) geo_admin_action($action);
     if (strncmp($action, 'passkey', 7) === 0) passkey_admin_action($action);
     if ($action === 'tidy_check') {   // the admin's check of the tidy addresses, from the owner's browser: the gallery's links use them only while it last found them working
-        $on = ($_POST['on'] ?? '') === '1'; $base = gallery_base_path();
-        json_file_update(tidy_state_path(), [], function (&$d) use ($on, $base) { $d = ['ok' => $on, 'base' => $base, 'at' => time()]; });
+        $st = ['folders' => ($_POST['folders'] ?? '') === '1', 'photos' => ($_POST['photos'] ?? '') === '1', 'slash' => ($_POST['slash'] ?? '') === '1', 'base' => gallery_base_path()];
+        $was = is_file(tidy_state_path()) ? json_file_read(tidy_state_path(), []) : [];
+        if (!is_array($was) || $st != array_intersect_key($was, $st)) json_file_update(tidy_state_path(), [], function (&$d) use ($st) { $d = $st + ['at' => time()]; });   // (written only when it changed)
         admin_json_exit(['ok' => empty($GLOBALS['__data_write_failed'])]);
     }   // Settings > Signing in: passkeys and Sign in with passkeys only (answers JSON and ends the request)   // Settings > Signing in: the country file (answers JSON and ends the request)
     if ($action === 'browser_ack') {   // "Looks fine": that flag is cleared until something new raises it
