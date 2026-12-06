@@ -488,7 +488,7 @@ function is_non_viewing_request() {
 }
 
 /** Whether this browser is one the view counts count: anyone but the owner (their own browser, or while previewing a link as its guest) and the known
- *  bots and link-preview fetchers. A share link's guest and a private-view visitor are counted like anyone else: they looked. */
+ *  bots and link-preview fetchers. A share link's guest is counted like anyone else: they looked. */
 function view_is_counted() {
     return !is_bot_request() && !is_admin_browser() && link_preview() === null;
 }
@@ -500,8 +500,7 @@ function view_is_counted() {
  * link, reload and back button are all one visit. (Counting every page load,
  * as this once did, made the total several times the number of people.) It
  * does not count the admin's own browser, link-preview bots, prefetches or
- * HEAD requests; everyone else is counted, someone on a share link or with the
- * private-view password included. A small first-party cookie holds the time of the visitor's
+ * HEAD requests; everyone else is counted, someone on a share link included. A small first-party cookie holds the time of the visitor's
  * last page; every counted page load slides it forward.
  */
 function visit_is_new() {
@@ -522,8 +521,8 @@ function visit_is_new() {
 // ?track=<filename> is a tiny background ping fired by the lightbox each
 // time a photo is displayed. Only counts filenames that are actually in
 // this folder's photo list and skips known bots, previews and the owner's
-// own browser; everyone else counts (a share link's guest and a private-view
-// visitor too), every time, with no waiting period. Responds with the fresh photo +
+// own browser; everyone else counts (a share link's guest
+// too), every time, with no waiting period. Responds with the fresh photo +
 // group totals as JSON so the page can update the visible numbers
 // immediately, with no reload — and never renders the gallery itself.
 if (request_route() === 'track') {

@@ -755,7 +755,7 @@ function admin_clean_text($value, $maxLen) {
 }
 
 /** The admin password rule: at least 8 characters, with a letter (either case) and a number. It is the one credential
- *  that can change the gallery. (The private-view password may be any length: it only unlocks looking.) */
+ *  that can change the gallery. */
 function admin_password_ok($pw) {
     return strlen($pw) >= 8 && preg_match('/[A-Za-z]/', $pw) && preg_match('/\d/', $pw);
 }
@@ -1163,7 +1163,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         if ($flag === 'private' && $names && file_is_unlisted($dir, $adminFolderPath === null ? $names[0] : $adminFolderPath . '/' . $names[0])) {   // (an Only me folder: there is no public or private there, only whether a photo's address works)
             $addrOff = $state === 'private' || ($state === null && $on);
             $text = $n === 1 ? 'The link of "' . $names[0] . '" is now ' . ($addrOff ? 'off' : 'on') . '.' : 'The links of ' . $n . ' photos are now ' . ($addrOff ? 'off' : 'on') . '.';
-        } elseif ($flag === 'private' && $on) $text .= ' Visitors can\'t see ' . ($n === 1 ? 'it' : 'them') . ' unless they have the private-view password.';
+        } elseif ($flag === 'private' && $on) $text .= ' Visitors can\'t see ' . ($n === 1 ? 'it' : 'them') . ' (a share link can still show ' . ($n === 1 ? 'it' : 'them') . ').';
         $locOut = [];
         if ($flag === 'location' && count($names) === 1) { $visNow = (string) ((items_read($adminFolderReal)['items'][$names[0]]['locationVisibility'] ?? 'inherit')); $locOut = ['locationOwn' => $visNow === 'show' || $visNow === 'hide' ? $visNow : '']; }   // (the photo's own choice after this press: "" when it follows its folder)
         return ['type' => 'ok', 'text' => $text] + $locOut;
@@ -1264,12 +1264,12 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             if ($hidden) { $data['restriction'] = 'private'; unset($data['quiet']); } else { unset($data['restriction'], $data['unlisted']); }   // (public again is not "Only me" either; a private folder is not Unlisted: the stricter one stands)
         });
         own_galleries_recompute($dir, $files);   // (a folder that was Unlisted is a gallery of its own by default; it is not any more, and the gallery's note of whether any folder is must follow)
-        return ['type' => 'ok', 'text' => 'This entire folder is now ' . ($hidden ? 'private: visitors need the private-view password to see it.' : 'public again.'),
+        return ['type' => 'ok', 'text' => 'This entire folder is now ' . ($hidden ? 'private: only you, and share links that include it, can see it.' : 'public again.'),
                 'counts' => folder_privacy_counts($dir, $files, $adminFolderPath)];
     }
 
     // Who can see this folder: one of four levels, from open to closed. Public; Unlisted (public, but left out of every list: `quiet`); Private (people with
-    // the private-view password and share links that include it); Only me (private plus the `unlisted` flag: the owner's alone, shared one photo at a time).
+    // share links that include it); Only me (private plus the `unlisted` flag: the owner's alone, shared one photo at a time).
     // Each level is the whole of what is stored for it, so moving between them never leaves a flag of another behind.
     if ($action === 'set_folder_visibility') {
         if ($adminFolderPath === null) return ['type' => 'error', 'text' => 'Not applicable at the root.'];
@@ -1300,15 +1300,15 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         own_galleries_recompute($dir, $files);   // (an Unlisted folder is a "Gallery of its own" unless the owner says otherwise)
         $texts = ['public' => 'This folder is public: it shows on the gallery\'s page like any other.',
                   'unlisted' => 'Unlisted: anyone with the folder\'s address can open it, but it is left out of every list (the gallery\'s page, the folders beside it, the map, counts, notes and ZIPs), and search engines are asked to skip it.',
-                  'private' => 'This entire folder is now private: visitors need the private-view password to see it.',
-                  'me' => 'Only me: only you can open this folder. Visitors and people with the private-view password see nothing of it.'];
+                  'private' => 'This entire folder is now private: only you, and share links that include it, can see it.',
+                  'me' => 'Only me: only you can open this folder. Visitors, and an "Everything" share link, see nothing of it.'];
         $ownNow = items_read($adminFolderReal)['ownGallery'] ?? null;
         return ['type' => 'ok', 'level' => $level, 'private' => $level === 'private' || $level === 'me', 'unlisted' => $level === 'me', 'quiet' => $level === 'unlisted',
                 'own' => ['on' => is_bool($ownNow) ? $ownNow : $level === 'unlisted', 'explicit' => is_bool($ownNow) ? ($ownNow ? 1 : 0) : -1, 'note' => own_gallery_note($level, is_bool($ownNow) ? $ownNow : null)],
                 'counts' => folder_privacy_counts($dir, $files, $adminFolderPath), 'text' => $texts[$level]];
     }
 
-    // Only me: private, and the contents are the owner's alone (someone with the private-view password does not see them either). It is
+    // Only me: private, and the contents are the owner's alone (an "Everything" share link does not see them either). It is
     // stored as private plus a flag, so a version that doesn't know the flag still keeps the folder private. Turning it off leaves the
     // folder private; the Private switch is what makes it public.
     if ($action === 'toggle_folder_unlisted') {
@@ -1321,8 +1321,8 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         if ($on) { install_secret(true); folder_id_stamp($adminFolderReal); }   // (what a photo's address is worked out from: so every photo in it has one from now on, with nothing to press)
         $private = item_restriction(items_read($adminFolderReal)) === 'private';
         return ['type' => 'ok', 'private' => $private, 'unlisted' => $on, 'counts' => folder_privacy_counts($dir, $files, $adminFolderPath),
-                'text' => $on ? 'Only me: only you can open this folder. Visitors and people with the private-view password see nothing of it.'
-                              : 'No longer Only me. The folder is still private, so people with the private-view password can open it.'];
+                'text' => $on ? 'Only me: only you can open this folder. Visitors, and an "Everything" share link, see nothing of it.'
+                              : 'No longer Only me. The folder is still private, so share links that include it can open it.'];
     }
 
     // An Only me folder's photo has an address (eight letters and digits) that opens that one photo for anyone who has it. This gives the

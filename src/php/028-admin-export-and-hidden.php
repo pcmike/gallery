@@ -860,8 +860,8 @@ function visibility_descriptions() {
     return [
         'public' => 'Everyone can open it, and it shows in the gallery.',
         'unlisted' => 'Anyone with the address can open it, but it is not shown anywhere: not on the gallery\'s page, among the folders, on the map or in counts, and search engines are asked to skip it.',
-        'private' => 'Only you, people with the private-view password, and share links that include it. Everyone else gets "not found".',
-        'me' => 'Only you. Not even the private-view password opens it. You share it one photo at a time, with each photo\'s own address, or with a share link that picks this folder; an "Everything" share link leaves it out.',
+        'private' => 'Only you, and share links that include it. Everyone else gets "not found".',
+        'me' => 'Only you. You share it one photo at a time, with each photo\'s own address, or with a share link that picks this folder; an "Everything" share link leaves it out.',
     ];
 }
 

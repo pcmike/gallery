@@ -69,7 +69,7 @@ function visit_country_codes_matching($word) {
 
 /** The visitor log's name for a source: the public address, or a link's name. */
 function visits_source_labels() {
-    $out = [PUBLIC_LOG_ID => 'Public', PRIVATE_LOG_ID => 'Private view', LOCKOUT_LOG_ID => 'Lockouts'];
+    $out = [PUBLIC_LOG_ID => 'Public', LOCKOUT_LOG_ID => 'Lockouts'];
     foreach ((array) (links_read()['links'] ?? []) as $l) if (is_array($l) && isset($l['id'], $l['label']) && !link_is_public_log($l)) $out[$l['id']] = (string) $l['label'];
     return $out;
 }
@@ -82,7 +82,6 @@ function visits_filters() {
         foreach (explode(',', $raw($k)) as $v) {
             $v = trim($v);
             if ($k === 'src' && $v === 'public') $v = PUBLIC_LOG_ID;
-            if ($k === 'src' && $v === 'private') $v = PRIVATE_LOG_ID;
             if ($k === 'src' && $v === 'lockouts') $v = LOCKOUT_LOG_ID;
             if (preg_match($rx, $v)) $out[$v] = true;
         }
@@ -237,7 +236,7 @@ function visits_ip_button($ip) {
 /** A link's name as a button that goes to that link on the Shares tab ($bare: just the arrow, for a place that already shows the name). A deleted link has nothing to go to. */
 function visits_link_go($id, array $labels, $bare = false) {
     $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
-    if (!isset($labels[$id]) || $id === PUBLIC_LOG_ID || $id === PRIVATE_LOG_ID || $id === LOCKOUT_LOG_ID) return $bare ? '' : $esc('A deleted link');
+    if (!isset($labels[$id]) || $id === PUBLIC_LOG_ID || $id === LOCKOUT_LOG_ID) return $bare ? '' : $esc('A deleted link');
     return '<button type="button" class="vt-gl' . ($bare ? ' vt-gla' : '') . '" data-link-go="' . $esc($id) . '" title="Show this link on the Shares tab" aria-label="Show ' . $esc($labels[$id]) . ' on the Shares tab">' . ($bare ? '' : $esc($labels[$id]) . ' ') . '&rarr;</button>';
 }
 
@@ -358,13 +357,12 @@ function render_visits_fragment($tab, array $f, $dir, $files) {
 
     if ($tab === 'visitors') {
         [$rows, $total] = visits_load_visitors($db, $f, 300);
-        $linkSrcs = []; foreach ($rows as $r) if ($r['src'] !== PUBLIC_LOG_ID && $r['src'] !== PRIVATE_LOG_ID && $r['src'] !== LOCKOUT_LOG_ID) $linkSrcs[$r['src']] = true;
+        $linkSrcs = []; foreach ($rows as $r) if ($r['src'] !== PUBLIC_LOG_ID && $r['src'] !== LOCKOUT_LOG_ID) $linkSrcs[$r['src']] = true;
         $via = visits_via_map($db, array_keys($linkSrcs), $labels);
         $out = '<div class="sl-scroll"><table class="sl-table sl-cards vt-table"><thead><tr><th scope="col">IP address</th><th scope="col">Where</th><th scope="col">Browser</th><th scope="col">Came in at</th><th scope="col">First seen</th><th scope="col">Last seen</th><th scope="col">Visits</th><th scope="col">Seen</th><th scope="col">Opened</th></tr></thead><tbody>';
         foreach ($rows as $r) {
-            $pub = $r['src'] === PUBLIC_LOG_ID; $priv = $r['src'] === PRIVATE_LOG_ID; $lock = $r['src'] === LOCKOUT_LOG_ID; $l = $links[$r['src']] ?? null;
+            $pub = $r['src'] === PUBLIC_LOG_ID; $lock = $r['src'] === LOCKOUT_LOG_ID; $l = $links[$r['src']] ?? null;
             if ($lock) $came = '<button type="button" class="vt-src" data-src="lockouts" title="Show only the lockouts">Locked out: ' . $esc(lockout_kind_names()[(string) $r['entry_h']] ?? 'sign-in') . (((int) $r['opens']) > 1 ? ' &times;' . (int) $r['opens'] : '') . '</button>';
-            elseif ($priv) $came = '<button type="button" class="vt-src" data-src="private" title="Show only the visitors who came in with the private-view password">Private view</button>';
             elseif ($pub) $came = visits_entry_html($dir, $r['entry_f'] !== null ? ['f' => $r['entry_f'], 'h' => $r['entry_h']] + ($r['entry_u'] ? ['u' => 1] : []) : null);
             else {
                 $viaText = visits_via_text($l, $via[$r['src']][$r['vid']] ?? null, !empty($via[$r['src']]), $r['first']);
@@ -444,10 +442,10 @@ function render_visits_fragment($tab, array $f, $dir, $files) {
         elseif ($k === 'arrive') $text = 'Arrived at ' . visits_entry_html($dir, ['f' => (string) $e['f'], 'h' => $e['h']] + ($e['u'] ? ['u' => 1] : [])) . '<div class="muted">' . $esc(['typed' => 'an address typed or pasted, or a bookmark or app', 'link' => 'a link on another site', 'other' => 'a way the browser did not say'][$e['h']] ?? '') . '</div>';
         elseif ($k === 'folder') $text = 'Opened the folder <b>' . $esc(($e['f'] ?? '') === '' ? 'front page' : link_folder_label($dir, (string) $e['f'])) . '</b>';
         elseif ($k === 'zip') $text = 'Downloaded a ZIP of <b>' . $esc(($e['f'] ?? '') === '' ? 'the gallery' : link_folder_label($dir, (string) $e['f'])) . '</b> (' . (int) ($e['n'] ?? 0) . ' files)';
-        elseif ($k === 'link') $text = ($e['_src'] === PUBLIC_LOG_ID || $e['_src'] === PRIVATE_LOG_ID) ? 'Visited the gallery' : 'Opened the link';
+        elseif ($k === 'link') $text = $e['_src'] === PUBLIC_LOG_ID ? 'Visited the gallery' : 'Opened the link';
         elseif ($k === 'lockout') $text = ['signin' => 'Locked out of signing in: too many wrong access codes', 'setup' => 'Locked out of setting up: too many wrong setup codes', 'addr' => 'Locked out: too many addresses that did not work'][(string) $e['d']] ?? 'Locked out';
         else continue;
-        $who = visits_ip_button($e['_ip']) . ' &middot; ' . ($e['_src'] === LOCKOUT_LOG_ID ? 'paused for a minute' : ($e['_src'] === PUBLIC_LOG_ID ? 'public address' : ($e['_src'] === PRIVATE_LOG_ID ? 'private view' : 'via ' . (isset($labels[$e['_src']]) ? visits_link_go($e['_src'], $labels) : 'a deleted link'))));
+        $who = visits_ip_button($e['_ip']) . ' &middot; ' . ($e['_src'] === LOCKOUT_LOG_ID ? 'paused for a minute' : ($e['_src'] === PUBLIC_LOG_ID ? 'public address' : 'via ' . (isset($labels[$e['_src']]) ? visits_link_go($e['_src'], $labels) : 'a deleted link')));
         $out .= '<div class="sl-ev"><span class="sl-evt">' . $when . '</span><div class="' . ($pic !== '' ? 'sl-evpic' : 'sl-evbody') . '">' . $pic . '<div>' . $text . '<div class="muted sl-evl">' . $who . '</div></div></div></div>';
     }
     $out .= '</div>' . ($evTotal > count($events) ? '<p class="note">Showing the latest ' . count($events) . ' of ' . number_format($evTotal) . ' lines. Narrow it with the choices above, or export the whole timeline.</p>' : '');
@@ -483,11 +481,11 @@ function visits_panel_data() {
         }
         foreach (visits_query($db, 'SELECT country, COUNT(*) AS c FROM visitors WHERE country <> \'\' GROUP BY country ORDER BY c DESC, country')->fetchAll() as $r) $countries[] = ['c' => $r['country'], 'name' => visit_country_name($r['country']), 'n' => (int) $r['c']];
     }
-    $pubN = (int) ($bySrc[PUBLIC_LOG_ID] ?? 0); $privN = (int) ($bySrc[PRIVATE_LOG_ID] ?? 0); $linkN = $total - $pubN - $privN - $lockN;
-    $info = ['total' => $total, 'pub' => $pubN, 'priv' => $privN, 'lock' => $lockN, 'blocked' => array_sum($blockedBy), 'links' => array_map(function ($l) use ($bySrc, $blockedBy) { return ['id' => $l['id'], 'name' => $l['label'], 'n' => (int) ($bySrc[$l['id']] ?? 0), 'b' => (int) ($blockedBy[$l['id']] ?? 0)]; }, $links), 'countries' => $countries];
+    $pubN = (int) ($bySrc[PUBLIC_LOG_ID] ?? 0); $linkN = $total - $pubN - $lockN;
+    $info = ['total' => $total, 'pub' => $pubN, 'lock' => $lockN, 'blocked' => array_sum($blockedBy), 'links' => array_map(function ($l) use ($bySrc, $blockedBy) { return ['id' => $l['id'], 'name' => $l['label'], 'n' => (int) ($bySrc[$l['id']] ?? 0), 'b' => (int) ($blockedBy[$l['id']] ?? 0)]; }, $links), 'countries' => $countries];
     $plural = function ($n, $one, $many) { return number_format($n) . ' ' . ($n === 1 ? $one : $many); };
     $span = LOG_KEEP_DAYS > 0 ? 'in the last ' . ($plural(LOG_KEEP_DAYS, 'day', 'days')) : 'so far';
-    $summary = $plural($pubN, 'public visitor', 'public visitors') . ($privN > 0 ? ', ' . $plural($privN, 'visitor', 'visitors') . ' with the private-view password' : '') . ' and ' . $plural($linkN, 'visitor', 'visitors') . ' on share links ' . $span . ' &middot; ' . $plural(count($links), 'share', 'shares') . ($lockTrips > 0 ? ' &middot; ' . $plural($lockTrips, 'lockout', 'lockouts') : '');
+    $summary = $plural($pubN, 'public visitor', 'public visitors') . ' and ' . $plural($linkN, 'visitor', 'visitors') . ' on share links ' . $span . ' &middot; ' . $plural(count($links), 'share', 'shares') . ($lockTrips > 0 ? ' &middot; ' . $plural($lockTrips, 'lockout', 'lockouts') : '');
     $info['unseen'] = $ok ? lockout_unseen_count() : 0;   // (lockouts since the tab was last opened: what the sidebar's red number counts)
     return ['ok' => $ok, 'info' => $info, 'summary' => $summary, 'links' => $links, 'pubN' => $pubN];
 }
@@ -495,7 +493,7 @@ function visits_panel_data() {
 /** The Trim dialog's choice of which records: all, the public address, the lockouts, each link. */
 function visits_trim_options(array $links) {
     $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
-    $h = '<option value="all">All of them</option><option value="' . $esc(PUBLIC_LOG_ID) . '">The public address</option><option value="' . $esc(PRIVATE_LOG_ID) . '">The private view</option><option value="' . $esc(LOCKOUT_LOG_ID) . '">The lockouts</option>';
+    $h = '<option value="all">All of them</option><option value="' . $esc(PUBLIC_LOG_ID) . '">The public address</option><option value="' . $esc(LOCKOUT_LOG_ID) . '">The lockouts</option>';
     foreach ($links as $l) $h .= '<option value="' . $esc($l['id']) . '">' . $esc($l['label']) . '</option>';
     return $h;
 }
@@ -871,10 +869,9 @@ function health_checks($dir, $files) {
     $pwRow = function ($label, $value, $emptyStatus, $emptyDetail) use ($add) {
         if ($value === '') $add('Settings and passwords', $emptyStatus, $label . ': not set', $emptyDetail);
         elseif (password_is_hashed($value)) $add('Settings and passwords', 'ok', $label . ': stored as a hash', '');
-        else $add('Settings and passwords', 'info', $label . ': stored as plain text', 'It is changed to a hash by the next successful sign-in with it; nothing to do.');
+        else $add('Settings and passwords', 'bad', $label . ': not a hash', 'The settings file holds something that is not a password hash (typed in by hand?), so it signs nobody in. Delete the ADMIN_PASSWORD line in .gallery-config.php and open ?admin: it asks for the code in gallery-setup-code.php, then for a new password.');
     };
     $pwRow('Admin password', ADMIN_PASSWORD, 'warn', 'Without one the admin is not available (open ?admin to set one: it asks for the code in gallery-setup-code.php).');
-    $pwRow('Private-view password', PRIVATE_VIEW_PASSWORD, 'info', 'Fine if you have no private items to share.');
     $add('Settings and passwords', is_file(rtrim($dir, '/') . '/.gallery-secret.php') ? 'ok' : 'info', is_file(rtrim($dir, '/') . '/.gallery-secret.php') ? 'Sign-in key present' : 'Sign-in key not made yet', is_file(rtrim($dir, '/') . '/.gallery-secret.php') ? '' : 'It is made the first time someone signs in.');
 
     // --- lockouts: how many times a connection was paused for too many wrong codes or addresses. A small count of times and kinds is kept whether or not anything is logged; with the Visitors tab there, the addresses are in it.
@@ -1005,7 +1002,7 @@ function health_checks($dir, $files) {
     // --- signed-in browsers: what looks wrong, and how big the histories have grown
     foreach (browser_rows() as $br) {
         foreach ($br['flags'] as $flagName => [$flagDetail, $flagAt, $flagLoud]) {
-            $add('Signed-in browsers', $flagLoud, signin_flag_info($flagName)[0] . ': ' . ($br['kind'] === 'owner' ? 'you' : 'private view') . ' on ' . ($br['lab'] !== '' ? $br['lab'] : 'a device'),
+            $add('Signed-in browsers', $flagLoud, signin_flag_info($flagName)[0] . ': you on ' . ($br['lab'] !== '' ? $br['lab'] : 'a device'),
                 $flagDetail . ' (' . date('M j, g:i a', $flagAt) . '). Looks fine clears it, Sign out ends that browser.', ['site', 'browsers-row', '→ Browsers signed in']);
         }
     }
@@ -1014,7 +1011,7 @@ function health_checks($dir, $files) {
     if ($sgFiles) {
         $sgSizes = (array) (signin_log_read()['sizes'] ?? []); krsort($sgSizes);
         $sgAgo = function ($days) use ($sgSizes) { $want = date('Y-m-d', time() - $days * 86400); foreach ($sgSizes as $day => $v) if ($day <= $want) return signin_size_text((int) ($v[0] ?? 0)); return 'not noted yet'; };
-        $sgWho = ''; foreach (browser_rows() as $sgR) if ($sgR['id'] === $sgBigId) $sgWho = ' (' . ($sgR['kind'] === 'owner' ? 'you' : 'private view') . ' on ' . $sgR['lab'] . ')';
+        $sgWho = ''; foreach (browser_rows() as $sgR) if ($sgR['id'] === $sgBigId) $sgWho = ' (you on ' . $sgR['lab'] . ')';
         $add('Signed-in browsers', 'info', 'Address history: ' . signin_size_text($sgTotal) . ' in ' . count($sgFiles) . ' file' . (count($sgFiles) === 1 ? '' : 's'),
             'The largest is ' . signin_size_text($sgBig) . $sgWho . '. A week ago the total was ' . $sgAgo(7) . ', a month ago ' . $sgAgo(30) . '. It is kept ' . BROWSER_HISTORY_DAYS . ' days and nothing else caps it; a history that grows fast is worth a look.', ['site', 'browsers-row', '→ Browsers signed in']);
     }

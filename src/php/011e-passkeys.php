@@ -379,7 +379,7 @@ function passkey_signin_route($dir) {
         echo json_encode(['ok' => false, 'again' => $why === 'challenge']);
         return;
     }
-    owner_signin_complete($dir, null, $verified);   // (a passkey the device let through without checking it was you signs in, but doesn't count for the sensitive changes)
+    owner_signin_complete($dir, $verified);   // (a passkey the device let through without checking it was you signs in, but doesn't count for the sensitive changes)
     echo json_encode(['ok' => true, 'to' => './' . login_return_query()]);
 }
 
@@ -478,13 +478,12 @@ function passkey_admin_action($action) {
 
 /** The one step every owner sign-in ends in (the admin password at ?admin or at ?reveal, or a passkey): a fresh admin session (a new id), the
  *  browser's token, the lockout cleared, and the time of the sign-in (owner_signin_is_fresh). */
-function owner_signin_complete($dir, ?array $upgraded = null, $verified = true) {   // ($upgraded: what upgrade_plaintext_passwords() already answered in this request; it can only make the change once. $verified: false for a passkey the device let through without checking the person)
+function owner_signin_complete($dir, $verified = true) {   // ($verified: false for a passkey the device let through without checking the person)
     admin_start_session();
     session_regenerate_id(true);
-    if ($upgraded === null) $upgraded = upgrade_plaintext_passwords();
-    $_SESSION['admin_auth'] = admin_session_marker($upgraded['ADMIN_PASSWORD'] ?? null);
+    $_SESSION['admin_auth'] = admin_session_marker();
     if ($verified) $_SESSION['signin_fresh'] = time(); else unset($_SESSION['signin_fresh']);
     login_throttle_record_success($dir, 'admin', client_ip());
-    set_admin_reveal_cookie($upgraded['ADMIN_PASSWORD'] ?? null);
+    set_admin_reveal_cookie();
     admin_session_bind(true);
 }

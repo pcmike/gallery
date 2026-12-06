@@ -3,8 +3,8 @@
  * (password_hash), so a copy of that file — a backup, a zip, a repository, a
  * server that sends .php files as text — does not hand over the password
  * itself, only something that has to be guessed at one try at a time. A
- * password written there in plain text still works (hand-edited files, older
- * versions); the first successful sign-in replaces it with its hash.
+ * value that is not a hash (typed into the file by hand) signs nobody in, and the Health check says so: the way to a new password is
+ * to delete the line and open ?admin (it asks for the code in gallery-setup-code.php).
  * ----------------------------------------------------------------------- */
 
 /** True if $v is a password hash made by password_hash(), not a password. */
@@ -12,11 +12,11 @@ function password_is_hashed($v) {
     return is_string($v) && $v !== '' && (password_get_info($v)['algo'] ?? null) !== null;
 }
 
-/** Does $supplied match the stored password: a hash (checked with
- *  password_verify) or, for a file not yet upgraded, the plain text. */
+/** Does $supplied match the stored password (a hash, checked with password_verify)? Never for a stored value that is not a hash. */
 function password_matches($stored, $supplied) {
     if (!is_string($stored) || $stored === '' || !is_string($supplied)) return false;
-    return password_is_hashed($stored) ? password_verify($supplied, $stored) : hash_equals($stored, $supplied);
+    if (!password_is_hashed($stored)) { password_verify($supplied, sprintf('$2y$%02d$', PASSWORD_BCRYPT_DEFAULT_COST) . str_repeat('.', 53)); return false; }   // (the same work as a real check, so the time taken says nothing)
+    return password_verify($supplied, $stored);
 }
 
 /** What the settings file keeps for a new password. */
@@ -28,8 +28,8 @@ function password_for_storage($plain) {
  *  file (.gallery-secret.php, answers 404 like the others). It keys four
  *  things only: the names of the thumbnails and clips, the cookies of people
  *  on a share link (and of Preview as a link), every Only me photo's own
- *  address, and the mark on Tidy up's backups. (Sign-ins and private-view
- *  sign-ins are stored tokens and do not use it.) $create makes it if it
+ *  address, and the mark on Tidy up's backups. (Sign-ins are stored tokens
+ *  and do not use it.) $create makes it if it
  *  doesn't exist; without it, a missing secret is just ''. A file that is
  *  there but holds no key is never replaced (a new key would change every
  *  Only me address without a word): see install_secret_damaged(). */
@@ -58,47 +58,6 @@ function install_secret_damaged() {
     return is_file($path) && !is_link($path) && install_secret() === '';
 }
 
-/** After a successful sign-in: any password the settings file still holds in
- *  plain text is replaced there by its hash (both at once, so one write).
- *  Returns the values now in force, name => stored value, for the passwords
- *  it changed ([] if none, or if the file can't be rewritten: then nothing
- *  changes and the plain text keeps working). */
-function upgrade_plaintext_passwords() {
-    $state = gallery_config_load();
-    if ($state['status'] !== 'ok') return [];
-    $names = [];
-    foreach (['ADMIN_PASSWORD', 'PRIVATE_VIEW_PASSWORD'] as $n) {
-        if (isset($state['cfg'][$n]) && is_string($state['cfg'][$n]) && $state['cfg'][$n] !== '' && !password_is_hashed($state['cfg'][$n])) $names[] = $n;
-    }
-    if (!$names || !is_writable(__DIR__)) return [];
-    $lock = @fopen(__FILE__, 'r');
-    if ($lock) flock($lock, LOCK_EX);
-    try {
-        $path = gallery_config_path();
-        $raw = @file_get_contents($path);
-        if ($raw === false) return [];
-        [$status, $cfg] = gallery_config_parse($raw);
-        if ($status !== 'ok') return [];
-        $changed = [];
-        foreach ($names as $n) {
-            // Only what the file still holds, unchanged since this request began.
-            if (($cfg[$n] ?? null) === $state['cfg'][$n]) { $cfg[$n] = password_for_storage($state['cfg'][$n]); $changed[$n] = $cfg[$n]; }
-        }
-        if (!$changed) return [];
-        $content = gallery_config_render($cfg);
-        if ($content === null) return [];
-        $tmp = $path . '.tmp.' . bin2hex(random_bytes(4));
-        if (@file_put_contents($tmp, $content, LOCK_EX) === false) { @unlink($tmp); return []; }
-        @chmod($tmp, 0600);
-        [$roundStatus, $roundTrip] = gallery_config_parse((string) @file_get_contents($tmp));
-        ksort($roundTrip); ksort($cfg);
-        if ($roundStatus !== 'ok' || $roundTrip !== $cfg || !@rename($tmp, $path)) { @unlink($tmp); return []; }
-        return $changed;
-    } finally {
-        if ($lock) { flock($lock, LOCK_UN); fclose($lock); }
-    }
-}
-
 /** The admin's session is good when (1) it carries the marker of the current admin password, (2) it was used within the last four hours
  *  (a session left alone that long is over, whatever its cookie says), and (3) the browser also carries a good owner's sign-in token, and
  *  it is the very token the session was made with. So ending a browser in Settings (or signing it out, or changing the password) ends its
@@ -124,27 +83,26 @@ function admin_session_bind($rebind = false) {
 }
 
 /* -----------------------------------------------------------------------
- * Browsers that are signed in. The owner and anyone given the private-view password are each recognised by one cookie
+ * Browsers that are signed in. Each browser the owner signs in on is recognised by one cookie
  * (REVEAL_COOKIE_NAME) that holds a random token. The server keeps only the token's hash (.gallery-browsers.php), with who it is for
- * ('owner' or 'view'), when it was made and last used, when it ends, a short label for the device ("iPhone · Safari") and a mark of the
+ * ('owner'), when it was made and last used, when it ends, a short label for the device ("iPhone · Safari") and a mark of the
  * password it was made under. So a token can't be forged, Log out ends that browser's for good, the owner can end any one from
- * Settings, and changing a password ends every token made under the old one. A token lasts ADMIN_STAY_SIGNED_IN_DAYS (the owner) or
- * PRIVATE_VIEW_SIGNED_IN_DAYS (a guest) from the last visit; 0 is until the browser closes (and, on the server, a day).
+ * Settings, and changing a password ends every token made under the old one. A token lasts ADMIN_STAY_SIGNED_IN_DAYS
+ * from the last visit; 0 is until the browser closes (and, on the server, a day).
  * ----------------------------------------------------------------------- */
 function browsers_path() {
     return __DIR__ . '/.gallery-browsers.php';
 }
 
 function browser_days($kind) {
-    return $kind === 'owner' ? ADMIN_STAY_SIGNED_IN_DAYS : PRIVATE_VIEW_SIGNED_IN_DAYS;
+    return ADMIN_STAY_SIGNED_IN_DAYS;
 }
 
 /** What a token carries to show which password it was made under ($stored: the stored password, passed right after it changed, when
  *  the constant may still hold the old one). '' when there is no such password, so no token of that kind can be good. */
 function browser_marker($kind, $stored = null) {
-    if ($kind === 'owner') return ($stored ?? ADMIN_PASSWORD) === '' ? '' : admin_session_marker($stored);
-    $pw = $stored ?? PRIVATE_VIEW_PASSWORD;
-    return $pw === '' ? '' : hash('sha256', 'view|' . $pw . '|' . __DIR__);
+    if ($kind !== 'owner') return '';
+    return ($stored ?? ADMIN_PASSWORD) === '' ? '' : admin_session_marker($stored);
 }
 
 /** A short, plain name for the device that is asking ("iPhone · Safari"), for the owner's list. Never the raw user-agent. */
@@ -160,7 +118,7 @@ function browser_cookie($token, $expiresAt) {
     setcookie(REVEAL_COOKIE_NAME, $token, ['expires' => $expiresAt, 'path' => gallery_cookie_path(), 'secure' => is_https_request(), 'httponly' => true, 'samesite' => 'Lax']);
 }
 
-/** The signed-in browser this request is: ['hash', 'kind' => 'owner'|'view', 'rec'], or null (no cookie, not genuine, ended, expired, made under a
+/** The signed-in browser this request is: ['hash', 'kind' => 'owner', 'rec'], or null (no cookie, not genuine, ended, expired, made under a
  *  password that has changed since, or signed out just now because of a flag). A request from a different address or as a different device
  *  than the browser's last one is noted in its history (browser_note_event); otherwise once an hour of use its last-seen time and end move on. */
 function browser_lookup($reset = false) {
@@ -172,7 +130,7 @@ function browser_lookup($reset = false) {
     if (!is_string($c) || !preg_match('/^[0-9a-f]{64}$/', $c)) return null;
     $h = hash('sha256', $c);
     $r = json_file_read(browsers_path(), [])[$h] ?? null;
-    if (!is_array($r) || !in_array($r['kind'] ?? '', ['owner', 'view'], true) || (int) ($r['exp'] ?? 0) <= time()) return null;
+    if (!is_array($r) || ($r['kind'] ?? '') !== 'owner' || (int) ($r['exp'] ?? 0) <= time()) return null;
     $m = browser_marker($r['kind']);
     if ($m === '' || !hash_equals($m, (string) ($r['pw'] ?? ''))) return null;
     $found = ['hash' => $h, 'kind' => $r['kind'], 'rec' => $r];
@@ -248,7 +206,7 @@ function browser_rows() {
     browser_housekeeping();
     $me = browser_lookup(); $now = time(); $rows = [];
     foreach (json_file_read(browsers_path(), []) as $h => $r) {
-        if (!is_array($r) || !in_array($r['kind'] ?? '', ['owner', 'view'], true) || (int) ($r['exp'] ?? 0) <= $now || ($r['via'] ?? '') === 'script') continue;
+        if (!is_array($r) || ($r['kind'] ?? '') !== 'owner' || (int) ($r['exp'] ?? 0) <= $now || ($r['via'] ?? '') === 'script') continue;
         $m = browser_marker($r['kind']);
         if ($m === '' || !hash_equals($m, (string) ($r['pw'] ?? ''))) continue;
         $id = substr((string) $h, 0, 12);

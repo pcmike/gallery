@@ -2102,10 +2102,10 @@
     }
     function closeModal() { pending = null; if (modal) modal.hidden = true; var c = wrap.querySelector('input[name=vis]:checked'); if (c) c.focus(); }
     function rowsShown(on) { [].forEach.call(modal.querySelectorAll('.pm-row'), function (r) { r.style.display = on ? '' : 'none'; }); }   // (the counts belong to opening a private folder only)
-    // The two moves that are not about a folder's photos but about who gets to see the folder: letting people with the private-view password in (Only me to Private), and
+    // The moves that are not about a folder's photos but about who gets to see the folder: letting an "Everything" share link in (Only me to Private), and
     // putting an Unlisted folder on show (Unlisted to Public). Each asks once, in plain words, with no counts.
     var PLAIN = {
-      password: ['Let people with the private-view password open this folder?', 'Everyone you have given the private-view password will be able to open this folder and see what is in it (photos marked private on their own stay private). Not right? Cancel and leave it Only me.', 'Let them in'],
+      everything: ['Let "Everything" share links open this folder?', 'Anyone on a share link to Everything will be able to open this folder and see what is in it. Not right? Cancel and leave it Only me.', 'Let them in'],
       inparent: ['Show this folder on the page of the folder above it?', 'It is Unlisted in its own right, so it is left off the page of the folder above it too. Without that mark it will appear there, and come along with a share link that names that folder. Not right? Cancel and leave it as it is.', 'Show it there'],
       listed: ['Show this folder to everyone?', 'It will appear on the gallery\'s page, among the folders, on the map and in the counts, for every visitor. Not right? Cancel and leave it Unlisted.', 'Show it']
     };
@@ -2120,7 +2120,7 @@
       var a = effective(from), b = effective(to);
       if (from === 'unlisted' && aboveLevel === 'unlisted' && to !== 'unlisted' && b === 'unlisted') return 'inparent';   // (an Unlisted folder inside an Unlisted one is left off its parent's page by its own mark: taking it away lists it there)
       if ((a === 'private' || a === 'me') && (b === 'public' || b === 'unlisted')) return 'open';
-      if (a === 'me' && b === 'private') return 'password';
+      if (a === 'me' && b === 'private') return 'everything';
       if (a === 'unlisted' && b === 'public') return 'listed';
       return null;
     }
@@ -2907,17 +2907,15 @@
     [].forEach.call(form.querySelectorAll('.pw-btn'), function (btn) {
       function go() {
         var kind = btn.getAttribute('data-pw'), node = stateOf(btn), f = {}, els = form.elements;
-        if (kind === 'admin') { f.pw_admin = els['pw_admin'].value; f.pw_admin2 = els['pw_admin2'].value; f.pw_admin_current = els['pw_admin_current'].value; }
-        else if (kind === 'private') { f.pw_private = els['pw_private'].value; f.pw_private2 = els['pw_private2'].value; }
-        else { f.pw_private_remove = '1'; }
-        if ((kind === 'admin' && !f.pw_admin) || (kind === 'private' && !f.pw_private)) { say(node, 'Type the new password first.', 'err'); return; }
-        if (kind === 'admin' && !f.pw_admin_current) { say(node, 'Type the current admin password first (it is how the gallery knows it is you).', 'err'); return; }
+        if (kind !== 'admin') return;
+        f.pw_admin = els['pw_admin'].value; f.pw_admin2 = els['pw_admin2'].value; f.pw_admin_current = els['pw_admin_current'].value;
+        if (!f.pw_admin) { say(node, 'Type the new password first.', 'err'); return; }
+        if (!f.pw_admin_current) { say(node, 'Type the current admin password first (it is how the gallery knows it is you).', 'err'); return; }
         post(f, node, null, function () {
-          ['pw_admin_current', 'pw_admin', 'pw_admin2', 'pw_private', 'pw_private2'].forEach(function (n) { if (els[n]) els[n].value = ''; });
+          ['pw_admin_current', 'pw_admin', 'pw_admin2'].forEach(function (n) { if (els[n]) els[n].value = ''; });
         });
       }
       btn.addEventListener('click', go);
-      if (btn.getAttribute('data-pw') === 'private-remove') return;
       // Enter in a password box does what the button next to it does.
       [].forEach.call(btn.closest('.ctl').querySelectorAll('input[type=password]'), function (input) {
         input.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); btn.click(); } });
@@ -3448,7 +3446,7 @@
       });
     }
     function sources() { return S.src.slice(); }   // ('public', 'lockouts' and share link ids: the choices under Sources)
-    function sourceList() { var d = info(); return [{ id: 'public', name: 'Public', n: d.pub }].concat(d.priv > 0 || S.src.indexOf('private') >= 0 ? [{ id: 'private', name: 'Private view', n: d.priv || 0 }] : [], [{ id: 'lockouts', name: 'Lockouts', n: d.lock }, { id: 'blocked', name: 'Blocked', n: d.blocked || 0 }], d.links); }
+    function sourceList() { var d = info(); return [{ id: 'public', name: 'Public', n: d.pub }].concat([{ id: 'lockouts', name: 'Lockouts', n: d.lock }, { id: 'blocked', name: 'Blocked', n: d.blocked || 0 }], d.links); }
     function params(extra) {
       var q = '', add = function (k, v) { q += '&' + k + '=' + encodeURIComponent(v); };
       if (sources().length) add('src', sources().join(','));

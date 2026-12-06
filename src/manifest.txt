@@ -20,7 +20,7 @@ php/014-login-page-markup.php
 js/015-login-page-script.js
 php/016-https-required-page.php
 css/017-https-required-styles.css
-php/018-private-view-and-reveal.php
+php/018-private-items.php
 php/019-visitor-ip-and-proxies.php
 php/020-folder-ids.php
 php/021-folder-levels.php

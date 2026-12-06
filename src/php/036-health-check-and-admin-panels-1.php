@@ -147,7 +147,7 @@ function render_admin_thumbnails_panel($csrfToken) {
 <?php
 }
 
-/** The two password rows of Settings, inside the Signing in and passwords group. */
+/** The password rows of Settings (the admin password and passkeys), inside the Signing in and passwords group. */
 function render_admin_password_rows($fromFile) {
     $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
 ?>
@@ -166,20 +166,6 @@ function render_admin_password_rows($fromFile) {
           </div>
         </div>
 <?php render_admin_passkey_row(); ?>
-        <div class="site-row">
-          <div>
-            <div class="name">Private-view password <?php if (isset($fromFile['PRIVATE_VIEW_PASSWORD'])): ?><span class="src">your setting</span><?php endif; ?></div>
-            <div class="help"><?= PRIVATE_VIEW_PASSWORD === '' ? 'Not set: only you can see private items.' : 'Set.' ?> Give it to people who may see private items. Leave blank to keep it.</div>
-            <?php if (PRIVATE_VIEW_PASSWORD !== ''): ?><div class="warn-note">Removing it ends private view for everyone you gave it to. Nothing is deleted.</div><?php endif; ?>
-          </div>
-          <div class="ctl col">
-            <input type="password" name="pw_private" autocomplete="new-password" placeholder="New private-view password" aria-label="New private-view password">
-            <input type="password" name="pw_private2" autocomplete="new-password" placeholder="Type it again" aria-label="New private-view password, again">
-            <span class="pwline"><button type="button" class="pw-btn secondary" data-pw="private">Set private-view password</button><span class="rowstate" role="status" aria-live="polite"></span></span>
-            <?php if (PRIVATE_VIEW_PASSWORD !== ''): ?><span class="pwline"><button type="button" class="pw-btn secondary" data-pw="private-remove">Remove it (turn private view off)</button><span class="rowstate" role="status" aria-live="polite"></span></span>
-            <label class="muted nojs-only"><input type="checkbox" name="pw_private_remove" value="1"> Remove it (turn private view off)</label><?php endif; ?>
-          </div>
-        </div>
 
 <?php
 }
@@ -276,7 +262,7 @@ function render_admin_browsers_panel($csrfToken) {
 ?>
         <div class="site-row br-wide" id="browsers-row" data-csrf="<?= $e($csrfToken) ?>">
           <div class="name">Browsers signed in</div>
-          <div class="help">Every phone or computer signed in as you or in private view, with the addresses it has come from. Sign one out and it must type the password again: a lost phone or a shared computer, with no new password for everyone. A red or amber mark means it looks different from when it signed in.</div>
+          <div class="help">Every phone or computer signed in as you, with the addresses it has come from. Sign one out and it must type the password again: a lost phone or a shared computer, with no new password for everyone. A red or amber mark means it looks different from when it signed in.</div>
           <?php if ($hint !== ''): ?><div class="warn-note"><?= $e($hint) ?> Until then every visitor looks like the proxy, so the addresses here tell you nothing.</div><?php endif; ?>
           <div class="br-scroll">
           <table class="br-table">
@@ -284,7 +270,7 @@ function render_admin_browsers_panel($csrfToken) {
             <?php foreach ($rows as $r): $hs = signin_history_stats($r['id']); ?>
             <tbody class="br-item <?= trim(($r['current'] ? 'br-me ' : '') . ($r['flags'] ? 'br-flagged' : '')) ?>" data-id="<?= $e($r['id']) ?>">
               <tr class="br-main">
-                <td data-label="Browser"><strong class="br-who <?= $e($r['kind']) ?>"><?= $r['kind'] === 'owner' ? 'You (admin)' : 'Private view' ?></strong><?= $r['current'] ? ' <span class="br-this">this browser</span>' : '' ?><span class="br-dev"><?= $e($r['lab'] !== '' ? $r['lab'] : 'A device') ?></span></td>
+                <td data-label="Browser"><strong class="br-who <?= $e($r['kind']) ?>">You (admin)</strong><?= $r['current'] ? ' <span class="br-this">this browser</span>' : '' ?><span class="br-dev"><?= $e($r['lab'] !== '' ? $r['lab'] : 'A device') ?></span></td>
                 <td data-label="Signed in"><span class="br-v"><?= signin_time_html($r['made'], 'md') ?></span></td>
                 <td data-label="Last here"><span class="br-v"><?= $e(signin_ago($r['seen'], $now)) ?><span class="br-sub">stays until <?= signin_time_html($r['exp'], 'md') ?></span></span></td>
                 <td data-label="Last address"><span class="br-v"><?= $r['ip'] !== '' ? '<code>' . $e($r['ip']) . '</code>' . ($r['ccs'] ? ' <span class="br-cc">' . $e(end($r['ccs'])) . '</span>' : '') : '<span class="muted">none yet</span>' ?></span></td>
@@ -311,7 +297,7 @@ function render_admin_browsers_panel($csrfToken) {
               <?php foreach ($ended as $r): $hasH = is_file(signin_history_path($r['id'])); $hs = $hasH ? signin_history_stats($r['id']) : null; ?>
               <tbody class="br-item" data-id="<?= $e($r['id']) ?>">
                 <tr class="br-main">
-                  <td data-label="Browser"><strong class="br-who <?= $e($r['kind']) ?>"><?= $r['kind'] === 'owner' ? 'You (admin)' : 'Private view' ?></strong><span class="br-dev"><?= $e($r['label'] !== '' ? $r['label'] : 'A device') ?></span></td>
+                  <td data-label="Browser"><strong class="br-who <?= $e($r['kind']) ?>">You (admin)</strong><span class="br-dev"><?= $e($r['label'] !== '' ? $r['label'] : 'A device') ?></span></td>
                   <td data-label="Signed in"><span class="br-v"><?= signin_time_html((int) $r['made'], 'md') ?></span></td>
                   <td data-label="Signed out"><span class="br-v"><?= signin_time_html((int) $r['ended'], 'mdhm') ?></span></td>
                   <td data-label="Why"><span class="br-v"><b><?= $e(signin_reason_text($r['reason'])) ?></b><?= !empty($r['detail']) ? ' <span class="muted">· ' . $e($r['detail']) . '</span>' : '' ?></span></td>

@@ -1,10 +1,8 @@
 /* -----------------------------------------------------------------------
  * Admin auth: HTTP Basic Auth (checked with hash_equals — no timing
  * leak), an HTTPS requirement, a session-carried CSRF token for the
- * actual save actions, and a failed-attempt throttle shared with any
- * future second password this script grows (see ADMIN_PASSWORD's own
- * doc comment above; PRIVATE_VIEW_PASSWORD, when it exists, reuses this
- * unchanged).
+ * actual save actions, and a failed-attempt throttle (see ADMIN_PASSWORD's own
+ * doc comment above).
  * ----------------------------------------------------------------------- */
 
 /** True for a request this script considers already-local — the one
@@ -110,7 +108,7 @@ function login_throttle_record_success($rootDir, $realm, $ip) {
     });
 }
 
-/** Headers for every admin / private-view response: it can't be put in
+/** Headers for every admin and sign-in response: it can't be put in
  *  someone else's frame (clickjacking a "Hide folder" button), must never
  *  be cached (it lists everything, hidden items included), and its forms
  *  may only post back to this site. */
@@ -126,13 +124,12 @@ function send_sensitive_page_headers() {
 function send_viewer_aware_cache_headers() {
     link_nav_mode();   // (decides, and sets the navigation cookie, before anything is sent)
     header('Vary: Cookie', false);   // (added, not replacing: nav_top may have said the page varies on Sec-Fetch-Site too)
-    if (is_revealed() || link_viewer() !== null) {
+    if (is_admin_browser() || link_viewer() !== null) {
         header('Cache-Control: private, no-store');
     }
-    // The page as the owner sees it (his lock, cover and share buttons, and the token that makes them work) and as a private-view visitor sees
-    // it (private photos in it) is not for another site to frame and have someone press things in: only this site may. The same words the admin
+    // The page as the owner sees it (the lock, cover and share buttons, the token that makes them work, private photos in it) is not for another site to frame and have someone press things in: only this site may. The same words the admin
     // page inside the shell already sends. A stranger's page and a link guest's say nothing: embedding those is wanted one day (ROADMAP).
-    if (is_admin_browser() || is_revealed()) {
+    if (is_admin_browser()) {
         header('X-Frame-Options: SAMEORIGIN');
         header("Content-Security-Policy: frame-ancestors 'self'; base-uri 'none'; form-action 'self'; object-src 'none'");
     }

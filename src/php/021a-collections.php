@@ -130,11 +130,10 @@ function collection_is_own_address($rec, $path) {
     return is_array($rec) && ($rec['parentPath'] ?? '') !== '' && $path !== ($rec['path'] ?? '');
 }
 
-/** May this visitor see this collection at all (its own card and page)? A private one is for the owner, the people who have the private-view
- *  password, and people on a share link that names it or is for everything; whoever may not sees nothing of it, not even that it is there. A link that
+/** May this visitor see this collection at all (its own card and page)? A private one is for the owner and people on a share link that names it or is for everything; whoever may not sees nothing of it, not even that it is there. A link that
  *  limits what is seen shows only the collections it names. */
 function collection_viewer_sees($rec) {
-    if (is_revealed()) return true;
+    if (is_admin_browser()) return true;
     $l = link_viewer();
     if ($l !== null) {
         $type = $l['scope']['type'] ?? 'all';

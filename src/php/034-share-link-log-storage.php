@@ -293,7 +293,7 @@ function link_visitor_identity() {
 
 /* ---- Lockouts: too many wrong access codes, setup codes or addresses pause a connection for a minute (see login_throttle_record_failure); that is written down ---- */
 
-/** What a lockout is about, by the throttle's realm: the admin box and the private-view box are one sign-in. '' for a realm that is not written down. */
+/** What a lockout is about, by the throttle's realm: the admin box and the gallery's own sign-in box are one sign-in. '' for a realm that is not written down. */
 function lockout_kind_of($realm) { return ['admin' => 'signin', 'reveal' => 'signin', 'setup' => 'setup', 'link' => 'addr'][(string) $realm] ?? ''; }
 function lockout_kind_names() { return ['signin' => 'sign-in', 'setup' => 'setup code', 'addr' => 'addresses']; }
 function lockout_counts_path() { return __DIR__ . '/.gallery-lockouts.php'; }
@@ -400,7 +400,7 @@ function link_log_apply($link, $vid, $ip, $label, $country, $batch, $now = null,
     if (link_preview() !== null) return;
     $now = $now ?? time();
     $src = $link['id'];
-    $isPublic = link_is_public_log($link) || link_is_private_log($link);   // (neither has a button to press: a visit is a visitor back after half an hour)
+    $isPublic = link_is_public_log($link);   // (it has no button to press: a visit is a visitor back after half an hour)
     visitlog_tx(function ($db) use ($src, $vid, $ip, $label, $country, $batch, $now, $arrive, $isPublic) {
         $newSeen = [];   // folder => the items seen for the first time in this batch
         $getItem = $db->prepare('SELECT * FROM items WHERE src = ? AND vid = ? AND item = ?');
@@ -526,10 +526,10 @@ function linklog_grant_folder($l, $dir, $mediaExtensions, $self, $rel) {
 function run_linklog_route($dir, $mediaExtensions, $self) {
     header('Cache-Control: no-store');
     $isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
-    $link = $isPost ? visitor_log_link() : null;   // (someone on a link, someone with the private-view password, or an ordinary visitor when the public address's log is on)
+    $link = $isPost ? visitor_log_link() : null;   // (someone on a link, or an ordinary visitor when the public address's log is on)
     // Someone holding a share link's cookie but in the open gallery is logged as an ordinary visitor; what only the link shows them (a private photo) is still the link's.
     $grant = $isPost ? visitor_logged_link(true) : null;
-    $splitGrant = $grant !== null && !link_is_private_log($grant) && ($link === null || $link['id'] !== $grant['id']);
+    $splitGrant = $grant !== null && ($link === null || $link['id'] !== $grant['id']);
     if (($link === null && !$splitGrant) || !linklog_post_is_ours()) { http_response_code(204); return; }
     $raw = (string) file_get_contents('php://input', false, null, 0, 20000);
     $in = json_decode($raw, true);

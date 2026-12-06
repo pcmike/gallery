@@ -1070,7 +1070,6 @@
     .br-acts { text-align:left; padding-bottom:10px; }
     .br-table tbody.br-flagged .br-main td:first-child { box-shadow:none; }
   }
-  .br-who.view { color:#aab2ff; }
   .br-this { display:inline-block; white-space:nowrap; font-size:0.72rem; font-weight:600; padding:1px 8px; border-radius:10px; background:rgba(88,101,242,0.25); color:#d4d8ff; margin-left:4px; }
   .sl-asis-note { color:#f5c26b; }
   .br-flag { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:8px; padding:6px 10px; border-radius:8px; font-size:0.85rem; line-height:1.4; }

@@ -18,7 +18,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     $GLOBALS['__admin_folder_label'] = $folderLabel;
     $adminHidden = admin_any_hidden($dir, $files, $folderGroupKeys) ? admin_hidden_data($dir, $files) : null;
     $adminEdited = admin_edited_overview($dir, $files, $adminHidden);   // (what was set by hand: the Edited tab)
-    $fresh = (function () { $st = gallery_config_load(); if (!in_array($st['status'], ['absent', 'ok'], true)) return false; foreach (array_keys($st['cfg'] ?? []) as $k) if (!in_array($k, ['ADMIN_PASSWORD', 'PRIVATE_VIEW_PASSWORD'], true)) return false; return true; })();   // (nothing configured yet: a fresh install)
+    $fresh = (function () { $st = gallery_config_load(); if (!in_array($st['status'], ['absent', 'ok'], true)) return false; foreach (array_keys($st['cfg'] ?? []) as $k) if ($k !== 'ADMIN_PASSWORD') return false; return true; })();   // (nothing configured yet: a fresh install)
     $GLOBALS['__admin_fresh'] = $fresh;
     $GLOBALS['__lock_probe'] = lock_probe_targets($dir, $files);
     $GLOBALS['__lock_probe']['anyPrivate'] = !empty($adminHidden['folders']) || !empty($adminHidden['items']);   // (the lock check only worries once something is private)
@@ -36,7 +36,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     $locWarn = 'Turning this on shows the location of ' . ($gpsCount > 0
         ? $gpsCount . ' photo' . ($gpsCount === 1 ? '' : 's') . ' here'
         : 'any photo here that has one')
-        . ' to visitors, on the gallery and the map. A photo can opt out with its own Location switch (press its pencil). You and private-view visitors always see every location.';
+        . ' to visitors, on the gallery and the map. A photo can opt out with its own Location switch (press its pencil). You always see every location.';
     $s_ = $adminSummary;
     $locStatus = '';
     if (media_meta_enabled() && ENABLE_PHOTO_LOCATION) {

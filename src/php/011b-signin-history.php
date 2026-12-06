@@ -231,7 +231,7 @@ function browser_housekeeping() {
             foreach ($d as $k => $r) {
                 if (!is_array($r)) { unset($d[$k]); continue; }
                 $kind = (string) ($r['kind'] ?? '');
-                $m = in_array($kind, ['owner', 'view'], true) ? browser_marker($kind) : '';
+                $m = $kind === 'owner' ? browser_marker($kind) : '';
                 $expired = (int) ($r['exp'] ?? 0) <= $now;
                 if ($expired || $m === '' || !hash_equals($m, (string) ($r['pw'] ?? ''))) {
                     $moved[] = [(string) $k, $r, $expired ? 'expired' : 'password', $expired ? (int) $r['exp'] : $now];
@@ -282,7 +282,7 @@ function browser_housekeeping() {
 
 /** The ended browsers for the list, newest first. */
 function browser_ended_rows() {
-    $rows = array_values(array_filter((array) (signin_log_read()['ended'] ?? []), 'is_array'));
+    $rows = array_values(array_filter((array) (signin_log_read()['ended'] ?? []), fn ($r) => is_array($r) && ($r['kind'] ?? '') === 'owner'));
     usort($rows, fn ($a, $b) => (int) $b['ended'] <=> (int) $a['ended']);
     return $rows;
 }

@@ -291,13 +291,7 @@ function link_is_live($l, $now = null) { return in_array(link_state($l, $now), [
  * Tidy up removes it.) */
 function link_is_public_log($l) { return is_array($l) && ($l['kind'] ?? '') === 'public'; }
 
-/** The private-view visitors' log: people who came in with the private-view password are logged like someone on a link, under the fixed source PRIVATE_LOG_ID
- *  (shown as "Private view"). Like the public address's, it is never a link anyone can use. */
-function link_is_private_log($l) { return is_array($l) && ($l['kind'] ?? '') === 'private'; }
-function private_log_link() { return ['id' => PRIVATE_LOG_ID, 'label' => 'Private view', 'token' => '', 'kind' => 'private']; }
-
-/** Who the server notes deliveries for, and whose page reports to the log: someone on a share link (under that link, even when they also hold the private-view password), or
- *  someone who came in with the private-view password (under "Private view"). Never the owner, a link being previewed, or when the log can't be kept here. */
+/** Who the server notes deliveries for, and whose page reports to the log: someone on a share link (under that link). Never the owner, a link being previewed, or when the log can't be kept here. */
 function visitor_logged_link($byGrant = false) {
     // $byGrant: the delivery was made under what the link GRANTS (a ZIP its rule allows, a private photo only it shows), so it is the link's log whichever navigation
     // the person is in; without it, the log follows the navigation: the link's while in the link's view, the open gallery's (public log, if on) while not.
@@ -307,13 +301,13 @@ function visitor_logged_link($byGrant = false) {
     $ready = isset($GLOBALS['files']) || link_viewer() === null;   // (not remembered while the gallery's lists are not ready: a link holder's navigation is not settled until they are)
     if (link_preview() !== null || is_admin_browser() || !visitlog_ready()) $r = null;
     elseif (($lv = link_viewer()) !== null && ($byGrant || link_nav_is_link())) $r = $lv;
-    else $r = is_revealed() ? private_log_link() : null;
+    else $r = null;
     if ($ready) $memo[$k] = $r;
     return $r;
 }
 /** Is this delivery of something the share link COVERS (it allows the item)? Then it is the link's log whichever navigation the person is in: what the link covers is the
  *  link's activity wherever they are standing, and the rest of the gallery is the public address's. Something it does not cover (an Only me photo opened by its code,
- *  what a private-view sign-in gives) is not the link's. */
+ *  is not the link's. */
 function link_grants_delivery($dir, $file, $itemsData, $download = false) {
     $lv = link_viewer();
     return $lv !== null && link_allows_item($lv, $dir, $file, $itemsData);
@@ -325,12 +319,12 @@ function visitor_log_link() {
     return public_log_wanted() ? public_log_link() : null;
 }
 
-/** Is this visitor one the public address's log should record? Not the owner, nor the private-view password, nor someone using a share
+/** Is this visitor one the public address's log should record? Not the owner, nor someone using a share
  *  link (they have their own log), nor a link-preview bot. */
 function public_log_wanted() {
     static $w = null;
     if ($w !== null) return $w;
-    $v = LOG_PUBLIC_VISITS && visitlog_ready() && !link_nav_is_link() && !is_revealed() && !is_admin_browser() && link_preview() === null && !is_bot_request();
+    $v = LOG_PUBLIC_VISITS && visitlog_ready() && !link_nav_is_link() && !is_admin_browser() && link_preview() === null && !is_bot_request();
     if (isset($GLOBALS['files']) || link_viewer() === null) $w = $v;   // (not remembered while the gallery's lists are not ready: the navigation of a link's holder is not settled until they are)
     return $v;
 }
@@ -379,8 +373,8 @@ function link_viewer() {
     if (!is_array($l) || link_is_public_log($l) || !isset($l['token']) || !hash_equals(link_cookie_value($l), $cookie) || !link_is_live($l)) return null;
     return $link = $l;
 }
-/** A person in a share link's view (not the open gallery), and not someone with the owner's or the private-view sign-in: the page shows them none of the sign-in controls. */
-function viewer_is_link() { return !is_revealed() && link_viewer() !== null && link_nav_is_link(); }
+/** A person in a share link's view (not the open gallery), and not the owner: the page shows them none of the sign-in controls. */
+function viewer_is_link() { return !is_admin_browser() && link_viewer() !== null && link_nav_is_link(); }
 
 /* Link view: what a link's cookie GRANTS (content) and how far its holder may WANDER (navigation) are two separate things.
  *  - Content: link_viewer() says which link's grants apply to this browser (its hidden photos, the private folders it covers, its downloads...).

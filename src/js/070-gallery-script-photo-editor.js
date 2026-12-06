@@ -50,7 +50,7 @@
       else if (k === 'own' && ownerState.inh[st.file]) note = 'Kept private on its own. Tap to make it public.';
       else if (k === 'pub') note = 'Public, though its folder is private. Tap to follow the folder again.';
       else if (st.cfg.locationsOff) note = 'Locations are switched off for the whole gallery (Settings), so none show yet.';
-      pills.priv.title = addr ? (k === 'aoff' ? 'Switch this photo\u2019s link on' : 'Switch this photo\u2019s link off') : 'Hidden from visitors unless they have the private-view password';
+      pills.priv.title = addr ? (k === 'aoff' ? 'Switch this photo\u2019s link on' : 'Switch this photo\u2019s link off') : 'Hidden from visitors (a share link can still show it)';
       noteEl.textContent = note; noteEl.hidden = note === '';
       // The location switch follows its folder's until the photo has a choice of its own: dotted while it follows (as every inherited setting is), solid once it has one, and the line says which.
       const own = st.cfg.locationOwn || '', following = own === '';

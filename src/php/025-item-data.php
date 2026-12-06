@@ -95,7 +95,7 @@ function items_get_all_for_files($dir, $files) {
 /** The gates (global constant, folder toggle, per-photo tri-state) that
  *  decide whether a visitor sees this photo's location — see
  *  ENABLE_PHOTO_LOCATION's own doc comment for the full reasoning. Someone
- *  signed in (the owner, or with the private-view password) sees the
+ *  signed in (the owner) sees the
  *  location of every photo that has one, whatever its folder or its own
  *  switch says: those switches are about what visitors who aren't signed
  *  in are shown. The global constant still switches the whole feature off

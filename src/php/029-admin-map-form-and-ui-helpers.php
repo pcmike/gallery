@@ -456,7 +456,7 @@ function gallery_setting_definitions() {
             ['name' => 'SORT_LOCATED_FIRST', 'in' => 'SORT_PRIORITY', 'type' => 'bool', 'label' => 'Photos with a location first',
              'help' => 'Photos whose location is shown come first (after videos).'],
             ['name' => 'SORT_PRIVATE_FIRST', 'in' => 'SORT_PRIORITY', 'type' => 'bool', 'label' => 'Private items first',
-             'help' => 'For you and private-view visitors; nobody else sees private items.'],
+             'help' => 'For you; nobody else sees private items (a share link can show some).'],
             ['name' => 'SHOW_SORT_BUTTON', 'type' => 'bool', 'label' => 'Sort button',
              'help' => 'Lets visitors reorder the photos (left out where a notes file places the photos).'],
         ]],
@@ -481,11 +481,11 @@ function gallery_setting_definitions() {
         ]],
         ['title' => 'Visitors and logs', 'items' => [
             ['name' => 'TRACK_VIEWS', 'type' => 'bool', 'label' => 'Count views',
-             'help' => 'Visits (one per visitor per half hour) and each photo\'s views (every time it is opened large). Everyone is counted but you, bots and link previews: someone on a share link or with the private-view password counts too. You always see the numbers here.'],
+             'help' => 'Visits (one per visitor per half hour) and each photo\'s views (every time it is opened large). Everyone is counted but you, bots and link previews: someone on a share link counts too. You always see the numbers here.'],
             ['name' => 'SHOW_VIEW_COUNTS_PUBLICLY', 'type' => 'bool', 'label' => 'Show view counts to visitors',
-             'help' => 'Off keeps the numbers to yourself: nobody else sees them, share-link guests and private-view visitors included (you still see them when signed in).', 'requires' => 'TRACK_VIEWS'],
+             'help' => 'Off keeps the numbers to yourself: nobody else sees them, share-link guests included (you still see them when signed in).', 'requires' => 'TRACK_VIEWS'],
             ['name' => 'LOG_PUBLIC_VISITS', 'type' => 'bool', 'label' => 'Log visitors to the public address', 'status' => 'visitlog',
-             'help' => 'A log in the Visitors tab of who opens the gallery without a link: IP address, browser, country and what they looked at. Left out: you, link holders (their link keeps their records) and private-view visitors (logged on their own, as Private view, whether or not this is on), preview bots and browsers that don\'t run scripts.',
+             'help' => 'A log in the Visitors tab of who opens the gallery without a link: IP address, browser, country and what they looked at. Left out: you, link holders (their link keeps their records), preview bots and browsers that don\'t run scripts.',
              'risk' => 'This stores every visitor\'s IP address. Check what your local privacy rules ask of you, and keep it only as long as you need it.',
              'offwarn' => 'Nothing more is logged. The log so far stays in the Visitors tab until you trim it.'],
             ['name' => 'LOG_KEEP_DAYS', 'type' => 'number', 'label' => 'Keep visitor records for (days)', 'min' => 0, 'max' => 3650, 'step' => 1, 'status' => 'visitlog',
@@ -505,7 +505,7 @@ function gallery_setting_definitions() {
             ['name' => 'MAP_CLUSTER_RADIUS_MILES', 'type' => 'number', 'label' => 'Map pin grouping (miles)', 'min' => 0, 'max' => 10000, 'step' => 'any', 'requires' => 'ENABLE_PHOTO_LOCATION', 'in' => true,
              'help' => 'Photos closer than this always share one numbered pin; on top of that, pins that would overlap on screen merge until you zoom in. 1 suits a city trip, 0 turns grouping off (every photo keeps its own pin). Folders can override it.'],
             ['name' => 'SCRUB_LOCATION_DATA', 'type' => 'bool', 'label' => 'Scrub location data',
-             'help' => 'Photos and videos that visitors open at full size or download have their GPS location taken out first, including from an Only me photo\'s link and on a share link. You, the private-view password and share links set to show all locations always get the file as it is. Off: only a location the gallery hides is taken out.'],
+             'help' => 'Photos and videos that visitors open at full size or download have their GPS location taken out first, including from an Only me photo\'s link and on a share link. You and share links set to show all locations always get the file as it is. Off: only a location the gallery hides is taken out.'],
             ['name' => 'INFO_PANEL', 'type' => 'bool', 'label' => 'Info panel',
              'help' => 'Lets the viewer show an info panel with what a photo\'s own file says about it (camera, when it was taken, its size, position and more). Off: no folder is offered one. Turn it on, then switch it on in the folders that should have it (a folder\'s settings, under Media metadata); the switches under Media information choose what it says.',
              'risk' => 'A photo file can carry more than people expect. The switches below, and the location switches above, decide what visitors see.',
@@ -554,7 +554,7 @@ function gallery_setting_definitions() {
             ['name' => 'SHARE_HEADS_UP', 'type' => 'bool', 'label' => 'Heads-up for people using a link', 'requires' => 'ENABLE_SHARE_LINKS',
              'help' => 'A thin line at the top for someone using a link: "The link being used to access this media expires on …". Each link can override it; a link with no end never shows it.'],
             ['name' => 'CLOSE_PUBLIC_GALLERY', 'type' => 'bool', 'label' => 'Close the public gallery', 'requires' => 'ENABLE_SHARE_LINKS',
-             'help' => 'Strangers get the "link isn\'t valid" page; only you, private-view visitors and link holders see anything. Sign in at /admin. Needs share links on and an admin password.',
+             'help' => 'Strangers get the "link isn\'t valid" page; only you and link holders see anything. Sign in at /admin. Needs share links on and an admin password.',
              'risk' => 'Nobody can see the gallery without a link. The web server can still hand out a photo file to anyone who knows its exact address unless the rule that makes a bare photo address answer 403 is in place (see the Health check).',
              'offwarn' => 'The public part of the gallery can be seen by anyone again.'],
             ['name' => 'PUBLIC_DOWNLOAD_MODE', 'type' => 'enum', 'in' => true, 'label' => 'Let visitors download originals', 'help' => '',
@@ -565,9 +565,6 @@ function gallery_setting_definitions() {
             ['name' => 'ADMIN_STAY_SIGNED_IN_DAYS', 'type' => 'number', 'label' => 'Stay signed in as the admin for (days)', 'min' => 0, 'max' => 365, 'step' => 1,
              'help' => 'Counted from your last visit, so regular use never signs you out; it keeps a Home Screen app signed in. 0 signs you out when the browser closes. Changing the password or pressing Log out ends it on every device, and the list below ends one device at a time.',
              'risk' => 'A phone or computer that is lost or left unlocked stays signed in as the admin for that long. End it in the list below, or change the admin password.'],
-            ['name' => 'PRIVATE_VIEW_SIGNED_IN_DAYS', 'type' => 'number', 'label' => 'Stay in private view for (days)', 'min' => 0, 'max' => 365, 'step' => 1,
-             'help' => 'How long a phone or computer that was given the private-view password keeps seeing private items, counted from its last visit. 0 ends it when the browser closes. Changing the private-view password ends it for everyone; the list below ends one device at a time.',
-             'risk' => 'Whoever has typed the private-view password stays in private view on that device for that long.'],
             ['name' => 'COUNTRY_LOOKUP', 'type' => 'bool', 'in' => true, 'label' => 'Look up the country of each address', 'help' => ''],
             ['name' => 'BROWSER_HISTORY_DAYS', 'type' => 'number', 'label' => 'Keep each browser\'s address history for (days)', 'min' => 1, 'max' => 3650, 'step' => 1,
              'help' => 'Every address a signed-in browser has used, with the time, the country when known and the device it said it was. Inside this time nothing limits how much is kept; the list shows how big each one has grown.'],
@@ -817,7 +814,7 @@ function site_settings_valid_nginx_prefix($value) {
 function gallery_config_render($cfg) {
     $order = [];
     foreach (gallery_setting_definitions() as $group) foreach ($group['items'] as $d) $order[] = $d['name'];
-    foreach (['ADMIN_PASSWORD', 'PRIVATE_VIEW_PASSWORD', 'EXTRA_FOLDERS', 'EXTRA_FOLDER_NAMES', 'HEALTH_SET_ASIDE', 'PUBLIC_DOWNLOAD_MODE', 'PUBLIC_DOWNLOAD_FOLDERS', 'PUBLIC_DOWNLOAD_ROOT', 'EXTRA_ROOTS', 'NGINX_ACCEL_REDIRECT_PREFIX'] as $n) $order[] = $n;
+    foreach (['ADMIN_PASSWORD', 'EXTRA_FOLDERS', 'EXTRA_FOLDER_NAMES', 'HEALTH_SET_ASIDE', 'PUBLIC_DOWNLOAD_MODE', 'PUBLIC_DOWNLOAD_FOLDERS', 'PUBLIC_DOWNLOAD_ROOT', 'EXTRA_ROOTS', 'NGINX_ACCEL_REDIRECT_PREFIX'] as $n) $order[] = $n;
     $keys = array_values(array_unique(array_merge(array_values(array_intersect($order, array_keys($cfg))), array_keys($cfg))));
     $ordered = [];
     foreach ($keys as $k) $ordered[$k] = $cfg[$k];
@@ -941,15 +938,6 @@ function site_settings_save_locked($ajax) {
         elseif (!admin_password_ok($adminPw)) $errors[] = 'The admin password needs at least 8 characters, with at least one letter and one number: it is the one credential that can change your gallery.';
         elseif (preg_match('/[\x00-\x1F\x7F]/', $adminPw)) $errors[] = 'The admin password can\'t contain control characters.';
         else { $newAdmin = password_for_storage($adminPw); $setOrUnset('ADMIN_PASSWORD', $newAdmin); }
-    }
-    $viewPw = (string) ($_POST['pw_private'] ?? '');
-    if (!empty($_POST['pw_private_remove'])) {
-        $setOrUnset('PRIVATE_VIEW_PASSWORD', '');
-    } elseif ($viewPw !== '') {
-        if ($viewPw !== (string) ($_POST['pw_private2'] ?? '')) $errors[] = 'The two private-view passwords you typed don\'t match.';
-        elseif (($tooLong = password_length_problem($viewPw, 'The private-view password')) !== '') $errors[] = $tooLong;
-        elseif (preg_match('/[\x00-\x1F\x7F]/', $viewPw)) $errors[] = 'The private-view password can\'t contain control characters.';
-        else $setOrUnset('PRIVATE_VIEW_PASSWORD', password_for_storage($viewPw));
     }
     // A closed gallery needs a way in: share links on and an admin password. Refused only when this save is what makes it so (a settings
     // file that was already that way by hand does not block every other change).

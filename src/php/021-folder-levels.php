@@ -130,26 +130,19 @@ function order_folder_children($dir, $prefix, $names) {
 }
 
 /**
- * ?reveal — the only thing that invokes a real HTTP Basic Auth prompt
- * for PRIVATE_VIEW_PASSWORD. Same HTTPS requirement and failed-attempt
- * throttle as ?admin (a separate throttle realm, so failures on one
- * password never lock out the other). On success, sets the reveal
- * cookie and redirects back to the bare URL — dropping ?reveal from the
- * address bar, not just leaving it there, so "bookmark the plain gallery
- * link afterward" is literally true.
+ * ?reveal: the owner's sign-in from the gallery itself (the title leads here), which brings them back to the very page they were on,
+ * signed in. The same HTTPS requirement and failed-attempt throttle as ?admin (it counts against the admin's as well). It also takes
+ * the gallery's own sign-out (the lock).
  */
 function run_reveal_route($dir) {
     send_sensitive_page_headers();
-    // One sign-in for the lock in the icon strip: the private-view password shows the private items, the admin password
-    // signs in to the admin. Either alone is enough for the form to exist.
-    if (PRIVATE_VIEW_PASSWORD === '' && ADMIN_PASSWORD === '') {
+    if (ADMIN_PASSWORD === '') {
         http_response_code(404);
         return;
     }
     // Back to the very same page the visitor came from: a folder, an open photo, the open map.
     $backPage = login_return_query();
-    // The lock in the icon strip, when it is open, locks the private items again: whoever is signed in (a viewer with the
-    // private-view password, or the owner signed in to the admin) is signed out of this browser.
+    // The lock, when it is open, signs the owner out of this browser.
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['logout'])) {
         // Only the gallery's own page may end a sign-in: a form on another site (or a link someone else sent) that posts here is refused,
         // and nothing is signed out. A browser that doesn't say where a request came from (an older one) is let through, as before.
@@ -181,7 +174,6 @@ function run_reveal_route($dir) {
     }
     if (isset($_GET['pk'])) { passkey_signin_route($dir); return; }   // (the sign-in page's passkey: a challenge, then the browser's answer)
     $ip = client_ip();
-    // One plain prompt, whichever password it turns out to be.
     $heading = 'Enter your access code';
     $prompt = '';
     // The form is the normal way in; a Basic Authorization header (a script,
@@ -191,20 +183,19 @@ function run_reveal_route($dir) {
     $pass = $_SERVER['PHP_AUTH_PW'] ?? null;
     $formPass = login_form_password();
     $supplied = $formPass ?? $pass;
-    // Both passwords are guessed at through this one box, so a visitor who keeps failing is held back from the admin
-    // sign-in as well (per address), and the admin's own lockout holds here too. Only an attempt is refused: just
+    // A visitor who keeps failing here is held back from the admin's own sign-in as well (per address), and the admin's lockout
+    // holds here too. Only an attempt is refused: just
     // looking at the form never is.
     $attempting = $formPass !== null || isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']);
-    if ($attempting && (!login_throttle_allows($dir, 'reveal', $ip) || (ADMIN_PASSWORD !== '' && !login_throttle_allows($dir, 'admin', $ip)))) {
+    if ($attempting && (!login_throttle_allows($dir, 'reveal', $ip) || !login_throttle_allows($dir, 'admin', $ip))) {
         render_lockout_page('Out of focus for a moment', 'Too many tries from your connection. Hold still for a moment.', max(login_throttle_wait($dir, 'reveal', $ip), login_throttle_wait($dir, 'admin', $ip)));
         return;
     }
     $asAdmin = is_string($supplied) && ADMIN_PASSWORD !== '' && password_matches(ADMIN_PASSWORD, $supplied) && !passkeys_only_active();   // (the password is checked first either way, so the time taken says nothing about the switch)   // (with Sign in with passkeys only on, the admin password is refused like a wrong one)
-    $asViewer = !$asAdmin && is_string($supplied) && PRIVATE_VIEW_PASSWORD !== '' && password_matches(PRIVATE_VIEW_PASSWORD, $supplied);
-    if (!$asAdmin && !$asViewer) {
+    if (!$asAdmin) {
         if (isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']) || $formPass !== null) {
             login_throttle_record_failure($dir, 'reveal', $ip);
-            if (ADMIN_PASSWORD !== '') login_throttle_record_failure($dir, 'admin', $ip);
+            login_throttle_record_failure($dir, 'admin', $ip);
         }
         if ($formPass === null && (isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']))) {
             // A wrong saved Basic password (see admin_reject_saved_credentials): the form, never a challenge.
@@ -216,16 +207,8 @@ function run_reveal_route($dir) {
         return;
     }
     login_throttle_record_success($dir, 'reveal', $ip);
-    // A password still in plain text in the settings file becomes a hash now (everything below uses what is stored).
-    $upgraded = upgrade_plaintext_passwords();
-    if ($asAdmin) {
-        // The owner: a fresh admin session, exactly as the admin's own sign-in makes one, then back to the very page they
-        // were on (the title leads on to the admin).
-        owner_signin_complete($dir, $upgraded);
-        header('Location: ./' . $backPage, true, 303);
-        return;
-    }
-    set_reveal_cookie($upgraded['PRIVATE_VIEW_PASSWORD'] ?? null);
-    header('Location: ./' . $backPage, true, 302);
+    // A fresh admin session, exactly as the admin's own sign-in makes one, then back to the very page they were on.
+    owner_signin_complete($dir);
+    header('Location: ./' . $backPage, true, 303);
 }
 

@@ -18,15 +18,13 @@
 </div>
 <?= $shellInframe ? shell_frame_script('gallery') : '' ?>
 <?php if (($previewLink = link_preview()) !== null) echo render_link_preview_banner($previewLink, $dir, $allFiles); ?>
-<?php if (($headsUpLink = link_viewer()) !== null && link_nav_is_link() && !is_revealed() && link_headsup_on($headsUpLink)) echo render_link_headsup($headsUpLink); ?>
+<?php if (($headsUpLink = link_viewer()) !== null && link_nav_is_link() && !is_admin_browser() && link_headsup_on($headsUpLink)) echo render_link_headsup($headsUpLink); ?>
 
 <?php
-// The lock in the icon strip, right beside the archive icon: the one way in. Shown when there is an admin password, or a private-view password and
-// something private to unlock. Closed: a link to the sign-in (the private-view password shows the private items, the
-// admin password opens the admin). Open: this browser is signed in (with either); pressing it signs out and locks the
+// The lock: shown when there is an admin password. Open (this browser is the owner's): pressing it signs out and locks the
 // private items again.
 $lockHtml = ''; $lockForm = '';
-if ((ADMIN_PASSWORD !== '' || (PRIVATE_VIEW_PASSWORD !== '' && $hasPrivateItems)) && !viewer_is_link()) {
+if (ADMIN_PASSWORD !== '' && !viewer_is_link()) {
     $lockFolderQuery = $currentFolderPath !== null ? '&amp;folder=' . htmlspecialchars(rawurlencode($currentFolderPath), ENT_QUOTES, 'UTF-8') : '';
     // The open photo and the open map are part of "the page you are on" too: signing in or out brings you back to them.
     $lockPhoto = isset($_GET['photo']) && is_string($_GET['photo']) && $_GET['photo'] !== '' && strlen($_GET['photo']) < 1024 && $photoPass === null ? $_GET['photo'] : '';   // (not on an Only me photo's own page: the way back would name the photo)
@@ -36,7 +34,7 @@ if ((ADMIN_PASSWORD !== '' || (PRIVATE_VIEW_PASSWORD !== '' && $hasPrivateItems)
         . (isset($_GET['map']) ? '<input type="hidden" name="map" value="1">' : '');
     // No lock icon in the icon strip any more: the admin (?admin or /admin) is the way in. What stays is the small form the owner's Log out
     // (in the phone Menu) submits to sign out of this page.
-    if (is_admin_browser() || is_revealed()) $lockForm = '<form method="post" action="?reveal" class="lock-form" id="lock-form" hidden>' . $lockHidden . '</form>';
+    if (is_admin_browser()) $lockForm = '<form method="post" action="?reveal" class="lock-form" id="lock-form" hidden>' . $lockHidden . '</form>';
 }
 ?>
 <?php if ($shellOwner && !$shellInframe) echo owner_phone_bar('gallery', $files, $currentFolderPath, (bool) (admin_any_hidden($dir, $files, $folderGroupKeys) ? true : admin_edited_overview($dir, $files, null)['total'] > 0), $lockForm !== '' ? '<button type="submit" form="lock-form" name="logout" value="1" title="Log out" aria-label="Log out">' . ui_icon('logout') . '</button>' : ''); ?>
@@ -67,8 +65,8 @@ if ((ADMIN_PASSWORD !== '' || (PRIVATE_VIEW_PASSWORD !== '' && $hasPrivateItems)
   <?php if (ADMIN_PASSWORD !== '' && is_admin_browser() && !$shellInframe): ?>
     <?php // Signed in as the owner: the title opens the admin (the shell) on wherever you are (a folder's own settings on its page); a phone gets the admin page. ?>
     <h1><a class="title-admin" rel="nofollow" href="?admin&amp;shell=1<?= $currentFolderPath !== null ? '&amp;folder=' . htmlspecialchars(rawurlencode($currentFolderPath), ENT_QUOTES, 'UTF-8') : '' ?>"><?= htmlspecialchars($pageTitle) ?></a></h1>
-  <?php elseif ((ADMIN_PASSWORD !== '' || PRIVATE_VIEW_PASSWORD !== '') && !$shellInframe && !is_revealed() && (($titleOwner = browser_lookup()) === null || $titleOwner['kind'] !== 'owner')): ?>
-    <?php // Not signed in: the title looks like plain text and is the quiet way to the one sign-in (it brings you back to this folder). Nothing marks it, so a visitor who isn't looking for it never sees it. The owner (even with a preview open) and a private-view visitor have plain text or the admin link. ?>
+  <?php elseif (ADMIN_PASSWORD !== '' && !$shellInframe && !is_admin_browser() && (($titleOwner = browser_lookup()) === null || $titleOwner['kind'] !== 'owner')): ?>
+    <?php // Not signed in: the title looks like plain text and is the quiet way to the one sign-in (it brings you back to this folder). Nothing marks it, so a visitor who isn't looking for it never sees it. The owner (even with a preview open) has plain text or the admin link. ?>
     <h1><a class="title-admin" rel="nofollow" href="?reveal<?= $currentFolderPath !== null ? '&amp;folder=' . htmlspecialchars(rawurlencode($currentFolderPath), ENT_QUOTES, 'UTF-8') : '' ?>"><?= htmlspecialchars($pageTitle) ?></a></h1>
   <?php else: ?>
     <h1><?= htmlspecialchars($pageTitle) ?></h1>
@@ -281,7 +279,7 @@ if ($currentFolderPath !== null) {
     // The flat list has to follow the new card order exactly: every
     // card's lightbox index is drawn from it.
     $files = viewer_flat_list($groups, $collectionCardKeys);
-} elseif (!is_revealed()) {
+} elseif (!is_admin_browser()) {
     // The front page: a link's own photos were moved into loose groups above, so the flat list follows the cards' order.
     $files = viewer_flat_list($groups, $collectionCardKeys);
 }
@@ -350,7 +348,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
   $sortShown = SHOW_SORT_BUTTON && count($sortScope) >= 2 && !$notesLayOut;
   $sortHasVideo = false; $sortHasLocated = false; $sortHasPrivate = false;
   if ($sortShown) {
-      $sortRevealed = is_revealed();
+      $sortRevealed = is_admin_browser();
       foreach ($sortScope as $sf) {
           if (!$sortHasVideo && is_video_file($sf)) $sortHasVideo = true;
           if (!$sortHasLocated && photo_location_visible($itemsData[$sf] ?? [])) $sortHasLocated = true;
@@ -584,7 +582,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
     <button class="lightbox-copy owner-priv" id="lightbox-private" type="button" data-owner="private" title="Make this private" aria-label="Make this private"><?= ui_icon('unlock') ?></button>
 <?php endif; ?>
     <button class="lightbox-copy lightbox-zoom" id="lightbox-zoom" type="button" title="Fill the width of the screen" aria-label="Fill the width of the screen"><?= ui_icon('zoom-in') ?></button>
-<?php $linkViewer = link_viewer(); if ($photoPass !== null ? viewer_may_download($dir, $photoPass, $itemsData) : (is_revealed() || ($linkViewer !== null ? (($linkViewer['downloads']['mode'] ?? 'off') !== 'off' || ENABLE_PUBLIC_DOWNLOAD) : ENABLE_PUBLIC_DOWNLOAD))): ?>
+<?php $linkViewer = link_viewer(); if ($photoPass !== null ? viewer_may_download($dir, $photoPass, $itemsData) : (is_admin_browser() || ($linkViewer !== null ? (($linkViewer['downloads']['mode'] ?? 'off') !== 'off' || ENABLE_PUBLIC_DOWNLOAD) : ENABLE_PUBLIC_DOWNLOAD))): ?>
     <a class="lightbox-copy lightbox-download" id="lightbox-download" href="#" download title="Download the original" aria-label="Download the original"><?= ui_icon('download') ?></a>
 <?php endif; ?>
 <?php if (is_admin_browser()): ?>
@@ -614,7 +612,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
       <label class="lbe-field"><span>Caption</span><input type="text" id="lbe-caption" maxlength="<?= text_limit('caption') ?>" data-count="<?= text_limit('caption') ?>" autocomplete="off" enterkeyhint="done"></label>
       <label class="lbe-field"><span>Information link</span><input type="url" id="lbe-web" maxlength="<?= text_limit('web') ?>" data-count="<?= text_limit('web') ?>" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://&hellip;" enterkeyhint="done"><em class="lbe-err" id="lbe-web-err"></em></label>
       <div class="lbe-pills" id="lbe-pills">
-        <button type="button" class="lbe-pill" id="lbe-private" aria-pressed="false" title="Hidden from visitors unless they have the private-view password"><?= ui_icon('lock') ?> Private</button>
+        <button type="button" class="lbe-pill" id="lbe-private" aria-pressed="false" title="Hidden from visitors (a share link can still show it)"><?= ui_icon('lock') ?> Private</button>
         <button type="button" class="lbe-pill" id="lbe-loc" aria-pressed="false" title="Show this photo's location to visitors"><?= ui_icon('pin') ?> Location</button>
         <button type="button" class="lbe-pill" id="lbe-cover" aria-pressed="false" title="Make this the folder's cover photo"><?= ui_icon('star') ?> Cover</button>
       </div>
@@ -684,7 +682,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
   // link to a private photo opens nothing for anyone without access, and a download is offered per what the person's link
   // allows. null means "all of them".
   const downloadOk = <?php
-      if ($photoPass !== null || (($linkViewer !== null || PUBLIC_DOWNLOAD_MODE === 'some') && !is_revealed())) echo js_json(array_map(function ($f) use ($dir, $itemsData) { return viewer_may_download($dir, $f, $itemsData); }, $files));
+      if ($photoPass !== null || (($linkViewer !== null || PUBLIC_DOWNLOAD_MODE === 'some') && !is_admin_browser())) echo js_json(array_map(function ($f) use ($dir, $itemsData) { return viewer_may_download($dir, $f, $itemsData); }, $files));
       else echo 'null';
   ?>;
   const copyLinkOk = <?php

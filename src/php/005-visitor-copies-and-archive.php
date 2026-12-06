@@ -1,10 +1,10 @@
 /** What to overwrite in the original at $srcPath before it is given to this visitor: [] for nothing (the owner, someone with the
- *  private-view password or on a share link set to show every location gets the file exactly as it is; so does anyone, for a photo
+ *  share link set to show every location gets the file exactly as it is; so does anyone, for a photo
  *  whose location the gallery shows, when "Scrub location data" is switched off), a plan for any other visitor (the location is
  *  taken out of the file, whether the gallery shows it on the page or not), or null when that can't be done safely, in which case
  *  the file must not be given out. */
 function visitor_scrub_plan($srcPath, $filename, $itemsData) {
-    if (viewer_sees_all_locations($filename)) return [];   // (the owner, the private-view password, a share link set to show every location, for what it covers in the open gallery: the file as it is)
+    if (viewer_sees_all_locations($filename)) return [];   // (the owner, a share link set to show every location, for what it covers in the open gallery: the file as it is)
     $entry = $itemsData[$filename] ?? [];
     // With the switch off, or in a folder that keeps the location in what visitors get, only a location the gallery hides is taken out.
     if ((!SCRUB_LOCATION_DATA || !empty($entry['_folderKeepLocation'])) && photo_location_visible($entry)) return [];
@@ -37,7 +37,7 @@ function send_original_for_visitor($srcPath, $filename, $itemsData, $cacheContro
 
 /* -----------------------------------------------------------------------
  * ?archive: every original in the gallery (or in one folder and below) as
- * one ZIP, for the owner and for visitors with the private-view password.
+ * one ZIP, for the owner.
  * It is written to the visitor's connection as it is built, so nothing is
  * stored on the server however big the gallery is: each file is read once,
  * in small pieces, and sent. Files are stored, not compressed (photos and
@@ -154,11 +154,10 @@ function archive_take_slot() {
     return null;
 }
 
-/** The files of $files this visitor may have in a ZIP: everything for the owner and the private-view password; for someone using a
+/** The files of $files this visitor may have in a ZIP: everything for the owner; for someone using a
  *  share link, what their link's ZIP answer covers, public or private; nothing for anyone else. */
 function archive_files_for_viewer($dir, $files) {
     if (is_admin_browser()) return $files;
-    if (is_revealed()) return array_values(array_filter($files, function ($f) use ($dir) { return !file_is_unlisted($dir, $f); }));   // (an Only me folder is in nobody's ZIP but the owner's)
     $l = link_viewer();
     if ($l === null || ($l['zip']['mode'] ?? 'off') === 'off') return [];
     global $itemsData;
@@ -168,7 +167,7 @@ function archive_files_for_viewer($dir, $files) {
 }
 
 /** ?archive[&folder=...]: the originals of this gallery or folder as one ZIP. $files is every file the visitor may see;
- *  $folder is the folder asked for (null for the whole gallery). The owner and the private-view password get files exactly as
+ *  $folder is the folder asked for (null for the whole gallery). The owner gets files exactly as
  *  they are; someone using a share link gets what the link allows, with any location the gallery hides taken out. */
 function run_archive_route($dir, $files, $folder, $rootTitle, $folderName) {
     send_sensitive_page_headers();
@@ -223,7 +222,7 @@ function run_archive_route($dir, $files, $folder, $rootTitle, $folderName) {
     header('X-Accel-Buffering: no');
     header('Cache-Control: no-store');
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'HEAD') return;
-    if (($linkNote = visitor_logged_link(!is_revealed())) !== null) {   // noted in the link's (or the private view's) log: one line for the ZIP, each file as saved (a ZIP is something the link grants; with the private-view sign-in it is theirs)
+    if (($linkNote = visitor_logged_link(true)) !== null) {   // noted in the link's log: one line for the ZIP, each file as saved (a ZIP is something the link grants)
         $pairs = [['z', ($folder ?? '') . "\0" . count($entries)]];
         foreach ($entries as $e) $pairs[] = ['d', $e['rel']];
         link_queue_deliveries($linkNote, $pairs);
@@ -270,7 +269,7 @@ function serve_original_download($dir, $filename, $validFiles, $itemsData = []) 
     shell_frame_headers();   // (a download may sit in this site's own admin frame, as it does on a desktop; no other site may frame it)
     header('Content-Disposition: attachment; filename="' . $ascii . '"; filename*=UTF-8\'\'' . rawurlencode($name));
     header('X-Content-Type-Options: nosniff');
-    if (($linkNote = visitor_logged_link(link_grants_delivery($dir, $filename, $itemsData, true))) !== null) link_queue_delivery($linkNote, 'd', $filename);   // saved: noted in the link's (or the private view's) log (a download only the link's rule allows, a private photo or a public one the gallery's own rule does not give, is the link's whichever navigation; one the gallery gives anyone follows the navigation)
+    if (($linkNote = visitor_logged_link(link_grants_delivery($dir, $filename, $itemsData, true))) !== null) link_queue_delivery($linkNote, 'd', $filename);   // saved: noted in the link's log (a download only the link's rule allows, a private photo or a public one the gallery's own rule does not give, is the link's whichever navigation; one the gallery gives anyone follows the navigation)
     if (!send_original_for_visitor($srcPath, $filename, $itemsData)) http_response_code(404);
 }
 

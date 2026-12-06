@@ -217,8 +217,8 @@ function photo_address_resolve($dir, $files, $itemsData, $token) {
 function photo_address_translate($dir, $files, $itemsData) {
     $token = $_GET['link'] ?? null;
     if (!is_string($token) || preg_match('/^[A-Za-z0-9]{8}$/D', $token) !== 1) return false;
-    if (gallery_is_closed() && !is_revealed() && !is_admin_browser() && link_viewer() === null) return false;
-    if (!is_admin_browser() && !is_revealed() && !login_throttle_allows($dir, 'link', client_ip())) return false;
+    if (gallery_is_closed() && !is_admin_browser() && link_viewer() === null) return false;
+    if (!is_admin_browser() && !login_throttle_allows($dir, 'link', client_ip())) return false;
     if (is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token])) return false;   // (a real folder of that name is what the server would have shown)
     $rel = photo_address_resolve($dir, $files, $itemsData, $token);
     if ($rel === null) return false;
@@ -260,8 +260,8 @@ function photo_code_params_translate($dir, $mediaExtensions, $self) {
     foreach (['img', 'original', 'track', 'strip', 'video'] as $p) if (($_GET[$p] ?? null) === $k) $params[] = $p;
     if (request_route() === 'linklog' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') $params[] = 'photo';   // (the page's reports of that photo carry its code in k= and name the photo by it: see run_linklog_route)
     if (!$params) return;   // (an ordinary request names a path, never its own code: nothing is scanned for it)
-    if (gallery_is_closed() && !is_revealed() && !is_admin_browser() && link_viewer() === null) return;
-    if (!is_admin_browser() && !is_revealed() && !login_throttle_allows($dir, 'link', client_ip())) return;
+    if (gallery_is_closed() && !is_admin_browser() && link_viewer() === null) return;
+    if (!is_admin_browser() && !login_throttle_allows($dir, 'link', client_ip())) return;
     // These routes answer before the tree is scanned, so it is scanned here, for this request only (an Only me photo's page has a few: one for each picture it asks for)
     $files = flatten_folder_tree(merge_extra_folders(scan_folder_tree($dir, $mediaExtensions, $self), $mediaExtensions, $self));
     $inUnlisted = []; $unlisted = [];
@@ -328,7 +328,7 @@ function photo_pass_valid($dir, $file, $itemsData) {
     if ($fid !== '' && isset(link_ambiguous_set()[$fid])) return false;   // (a folder copied with its id: its photos' addresses open nothing until that is sorted, as at /photos/<code>)
     // The code can be tried here as well as at /photos/<code> (any request that names an Only me photo and carries one), so a visitor held back for
     // guessing is not asked at all. (A wrong code is counted at the end of the request, see 003, whether or not the photo it came with exists.)
-    if ($held === null) $held = !is_admin_browser() && !is_revealed() && !login_throttle_allows($dir, 'link', client_ip());
+    if ($held === null) $held = !is_admin_browser() && !login_throttle_allows($dir, 'link', client_ip());
     if ($held) return false;
     $want = photo_address_code($dir, $file, $itemsData);
     if ($want === '' || !hash_equals($want, $k)) return false;
@@ -340,7 +340,6 @@ function photo_pass_valid($dir, $file, $itemsData) {
 function viewer_may_see_item($dir, $file, $itemsData) {
     if (is_admin_browser()) return true;
     if (isset($_GET['k']) && photo_pass_valid($dir, $file, $itemsData)) return true;   // (an Only me photo, by its own address)
-    if (is_revealed()) return !file_is_unlisted($dir, $file);   // (what the private-view password opens is everything private except an Only me folder, which is the owner's alone)
     $l = link_viewer();
     if ($l !== null && link_nav_is_link() && link_shows_only_its_own($l) && !link_allows_item($l, $dir, $file, $itemsData)) return false;   // a link that shows only its own things: not the public rest of the gallery either, while in the link's view (the open gallery is not narrowed: the grants below still apply)
     if (!file_is_hidden($dir, $file, $itemsData)) return true;
@@ -369,7 +368,7 @@ function link_capability_allows($l, $cap, $dir, $file, $itemsData = null) {
     return false;
 }
 
-/** May this visitor download the original of an item they can see? The owner and the private-view password: always. Everyone
+/** May this visitor download the original of an item they can see? The owner: always. Everyone
  *  else: a public photo when the gallery lets visitors, a private one when their link says so. */
 /** Does the gallery's OWN rule let a stranger download this item's original (not a link's)? */
 function public_download_allows($dir, $file, $itemsData) {
@@ -378,7 +377,6 @@ function public_download_allows($dir, $file, $itemsData) {
 function viewer_may_download($dir, $file, $itemsData) {
     if (is_admin_browser()) return true;
     if (isset($_GET['k']) && photo_pass_valid($dir, $file, $itemsData)) return !empty(items_read(resolve_real_path($dir, unlisted_root_path($dir, $file)))['allowOriginals']);   // (a photo opened by its address: its Only me folder's own choice, not the gallery's)
-    if (is_revealed()) return !file_is_unlisted($dir, $file);
     $l = link_viewer();
     $publicOk = public_download_allows($dir, $file, $itemsData);
     // Someone using a share link is never worse off than a stranger: a PUBLIC item can be downloaded if the gallery's own rule or the link's allows it; a private
@@ -419,9 +417,9 @@ function download_folder_ids_ambiguous() {
     return $amb;
 }
 
-/** Does this visitor see every saved location (the owner, the private-view password, or a link that says so)? */
+/** Does this visitor see every saved location (the owner, or a link that says so)? */
 function viewer_sees_all_locations($file = null) {
-    if (is_revealed()) return true;
+    if (is_admin_browser()) return true;
     $l = link_viewer();
     if ($l === null || ($l['locations'] ?? 'public') !== 'all') return false;
     if (link_nav_is_link()) return true;   // (the link's view: as it always was)
@@ -637,7 +635,7 @@ function serve_link_picture($dir) {
     $none = function () { http_response_code(404); header('Cache-Control: no-store'); };
     $token = $_GET['linkpic'] ?? '';
     if (!is_string($token) || !ENABLE_SHARE_LINKS || !link_token_format_ok($token)) { if (is_string($token)) link_guess_failed($dir, $token); $none(); return; }
-    if (!is_admin_browser() && !is_revealed() && !login_throttle_allows($dir, 'link', client_ip())) { $none(); return; }
+    if (!is_admin_browser() && !login_throttle_allows($dir, 'link', client_ip())) { $none(); return; }
     $all = links_read(); $l = link_find_by_token($all, $token) ?? (link_find_by_alias($all, $token)[0] ?? null);   // (a kept old address of a link answers like its current one)
     if (!is_array($l) || !link_is_live($l)) { link_guess_failed($dir, $token); $none(); return; }
     $pick = empty($l['picture']) ? null : link_preview_picture($l, $dir);
@@ -690,17 +688,17 @@ function render_lockout_page($heading, $text, $seconds) {
         . '</div></body></html>';
 }
 
-/** Is this visitor held back for guessing? (You, and anyone with the private-view password, never are.) Says so with the page when they are. */
+/** Is this visitor held back for guessing? (You never are.) Says so with the page when they are. */
 function link_guess_locked($dir) {
-    if (is_admin_browser() || is_revealed() || login_throttle_allows($dir, 'link', client_ip())) return false;
+    if (is_admin_browser() || login_throttle_allows($dir, 'link', client_ip())) return false;
     render_link_locked_page($dir);
     return true;
 }
 
 /** A wrong address was tried. It counts against the visitor only when it is shaped like one (4 to 40 letters, digits and hyphens): that is what a
- *  guess looks like; a stray word or a mistyped bit of a web address is not held against anyone. You and the private-view password never count. */
+ *  guess looks like; a stray word or a mistyped bit of a web address is not held against anyone. You never count. */
 function link_guess_failed($dir, $token) {
-    if (is_admin_browser() || is_revealed() || !link_token_format_ok($token)) return;
+    if (is_admin_browser() || !link_token_format_ok($token)) return;
     login_throttle_record_failure($dir, 'link', client_ip(), LINK_GUESS_LIMIT);
 }
 
@@ -716,7 +714,7 @@ function tidy_word_is_link_or_signin($token) {
  *  they may see. A private, Only me or empty folder, a directory that is no gallery folder, and anything at all for a stranger to a closed gallery
  *  are answered as a name that is not there (or which names exist would show). The owner may open any. */
 function link_word_folder_open($dir, $token) {
-    $mayLook = !gallery_is_closed() || is_revealed() || is_admin_browser() || link_viewer() !== null;   // (a closed gallery doesn't tell a stranger which folders exist)
+    $mayLook = !gallery_is_closed() || is_admin_browser() || link_viewer() !== null;   // (a closed gallery doesn't tell a stranger which folders exist)
     if ($mayLook && !is_admin_browser() && (is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token])) && folder_is_unlisted($dir, $token)) $mayLook = false;   // (nor does it say an Only me folder is there: it answers as for a name that isn't)
     $isFolder = is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token]);
     if ($isFolder && $mayLook && !is_admin_browser()) {

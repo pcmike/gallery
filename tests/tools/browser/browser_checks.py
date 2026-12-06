@@ -1566,7 +1566,7 @@ try:
     ok(not challenged, "a stale saved password gets no WWW-Authenticate challenge, so the browser has nothing to open its own login dialog with")
     ok(b.js("document.querySelector('input[name=lens]') !== null") and "Out of focus" in b.js("document.body.innerText"), "...it gets the ordinary password form, which says the saved login no longer matches", b.js("document.body.innerText")[:150])
     b.goto(B + "/?reveal", 1.0)
-    ok(b.js("document.querySelector('input[name=lens]') !== null") and not any("www-authenticate" in {k.lower() for k in e.get("params", {}).get("response", {}).get("headers", {})} for e in b.events if e.get("method") == "Network.responseReceived"), "the private view does the same")
+    ok(b.js("document.querySelector('input[name=lens]') !== null") and not any("www-authenticate" in {k.lower() for k in e.get("params", {}).get("response", {}).get("headers", {})} for e in b.events if e.get("method") == "Network.responseReceived"), "the gallery's own sign-in (?reveal) does the same")
     b.call("Network.setExtraHTTPHeaders", {"headers": {}})
     print("== logging in (a real person: press the lock, type the password)")
     b.viewport(1280, 900); b.goto(B + "/", 1.5)
@@ -1835,7 +1835,7 @@ try:
     b.js("window.fetch = window.__f0")
     ok(b.js("(() => { const r = document.getElementById('setting-INFO_FIELDS').getBoundingClientRect(), m = document.getElementById('setting-INFO_PANEL').getBoundingClientRect(), s = document.querySelector('#setting-INFO_FIELDS .site-row .switch').getBoundingClientRect(), s0 = document.getElementById('setting-INFO_PANEL').querySelector('.switch').getBoundingClientRect(); return r.left > m.left && Math.abs(s.right - s0.right) <= 1; })()"), "[metadata settings] the fold is indented under the main switch, and the switches inside line up with every other switch in Settings")
     ok(b.js("(() => { const p = document.getElementById('media-panel'); return !!p && p.closest('details.site-group').querySelector('.site-group-title').textContent === 'Videos and thumbnails' && !!p.parentElement.previousElementSibling.querySelector('input[name=set_ENABLE_THUMBNAIL_CACHE]'); })()"), "[prepare media] Prepare media sits inside Videos and thumbnails, right under the Thumbnails switch")
-    ok(b.js("(() => { const g = [...document.querySelectorAll('.site-group')].find(d => d.querySelector('.site-group-title').textContent === 'Signing in and passwords'); return !!g.querySelector('input[name=pw_admin]') && !!g.querySelector('input[name=pw_private]') && !!g.querySelector('input[name=set_ADMIN_STAY_SIGNED_IN_DAYS]') && !!g.querySelector('input[name=set_PRIVATE_VIEW_SIGNED_IN_DAYS]') && !!g.querySelector('#browsers-row') && g.querySelector('summary .muted').textContent === '12 settings'; })()"), "[site settings] one group holds both passwords, both signed-in lengths and the list of signed-in browsers, and says 12 settings")
+    ok(b.js("(() => { const g = [...document.querySelectorAll('.site-group')].find(d => d.querySelector('.site-group-title').textContent === 'Signing in and passwords'); return !!g.querySelector('input[name=pw_admin]') && !g.querySelector('input[name=pw_private]') && !!g.querySelector('input[name=set_ADMIN_STAY_SIGNED_IN_DAYS]') && !g.querySelector('input[name=set_PRIVATE_VIEW_SIGNED_IN_DAYS]') && !!g.querySelector('#browsers-row') && g.querySelector('summary .muted').textContent === '11 settings'; })()"), "[site settings] one group holds the admin password, its signed-in length and the list of signed-in browsers (no private-view password), and says 11 settings")
     # Files this gallery has made: the list, the ZIP's password, and the three delete steps (stopped at the last one: nothing is deleted here)
     b.js("document.getElementById('files-made').open = true"); b.drain(0.2)
     b.js("document.querySelector('#files-made [data-fm=list]').click()"); b.drain(1.5)
@@ -1924,9 +1924,6 @@ try:
     b.js("document.querySelector('input[name=pair_PHOTO_ORDER][value=filename_asc]').click()"); b.drain(1.0)
     ok('"PHOTO_SORT_ORDER": "filename"' in cfg(), "a choice saves as soon as it changes")
     # a password has its own button
-    b.js("document.querySelector('input[name=pw_private]').focus()"); b.call("Input.insertText", {"text": "viewer-pass"}); b.js("document.querySelector('input[name=pw_private2]').focus()"); b.call("Input.insertText", {"text": "viewer-pass"})
-    b.js("document.querySelector('.pw-btn[data-pw=private]').click()"); b.drain(1.0)
-    ok(stored_password_is(cfg(), "PRIVATE_VIEW_PASSWORD", "viewer-pass") and b.js("document.querySelector('input[name=pw_private]').value") == "", "setting the private-view password saves from the button beside it, and the boxes are cleared")
     b.js("document.querySelector('.pw-btn[data-pw=admin]').click()"); b.drain(0.6)
     ok("Type the new password first" in b.js("document.querySelector('.pw-btn[data-pw=admin]').parentNode.querySelector('.rowstate').textContent"), "pressing a password button with nothing typed says so")
     b.js("document.querySelector('input[name=pw_admin]').focus()"); b.call("Input.insertText", {"text": "brand-new-pw-9"}); b.js("document.querySelector('input[name=pw_admin2]').focus()"); b.call("Input.insertText", {"text": "brand-new-pw-9"})
@@ -2001,12 +1998,6 @@ try:
     ok('NGINX_ACCEL_REDIRECT_PREFIX' not in cfg(), "clearing it needs no question and takes it out of the file")
     b.js("document.querySelector('.admin-tabs a[data-tab=settings]').click()"); b.drain(1.8)
     ok(b.js("window.__stay") is None and b.js("document.querySelector('.admin-folder-nav a[href*=Sub]') !== null") and b.js(vis2) == ["settings"], "leaving Settings after a change reloads, landing on the tab clicked, and the sidebar now lists the new folder", str(b.js(vis2)))
-    # removing the private password: orange text on the row, no dialog
-    b.js("document.querySelector('.admin-tabs a[data-tab=site]') ? document.querySelector('.admin-tabs a[data-tab=site]').click() : document.querySelector('.side-link[data-tab=site]').click()"); b.drain(0.5)
-    b.js("window.__confirms = []; window.confirm = m => { window.__confirms.push(m); return true; };")
-    ok(b.js("(() => { const w = document.querySelector('.pw-btn[data-pw=private-remove]').closest('.site-row').querySelector('.warn-note'); return !!w && getComputedStyle(w).color.startsWith('rgb(245, 166, 35)') && w.textContent.includes('Nothing is deleted'); })()"), "the private-view row carries an orange note about what removing the password does")
-    b.js("document.querySelector('.pw-btn[data-pw=private-remove]').click()"); b.drain(1.0)
-    ok(b.js("window.__confirms.length") == 0 and 'PRIVATE_VIEW_PASSWORD' not in cfg(), "removing the private-view password saves at once with no question")
     # the pin grouping is not a row in Settings any more (each folder has its own, and the default is built in); there is no gallery-wide Map switch either
     b.goto(B2 + "/?admin#site", 1.2)
     ok(b.js("document.getElementById('setting-MAP_CLUSTER_RADIUS_MILES') === null") and b.js("document.querySelector('input[name=set_ENABLE_MAP]') === null"), "[pin grouping] Settings has no pin-grouping row and no gallery-wide Map switch (a folder's own settings have the pin grouping)")
@@ -2823,7 +2814,7 @@ try:
         # Only me: a button of its own, private plus a flag
         ok(not b.js(vis("me") + ".checked"), "[only me] it starts unchosen for a folder that is private but not Only me")
         b.js(vis("me") + ".click()")
-        ok(wait18(vis_saved) and items18().get("unlisted") is True and items18().get("restriction") == "private" and b.js(vis("me") + ".checked") and "Not even the private-view password" in b.js("document.querySelector('#vis-choice .vis-desc').textContent"), "[only me] pressing it saves the flag (the folder stays private) and says what it means")
+        ok(wait18(vis_saved) and items18().get("unlisted") is True and items18().get("restriction") == "private" and b.js(vis("me") + ".checked") and "Only you. You share it" in b.js("document.querySelector('#vis-choice .vis-desc').textContent"), "[only me] pressing it saves the flag (the folder stays private) and says what it means")
         af = "document.querySelector('.unlisted-form input[type=checkbox][name=addrfile]')"
         ok(b.js("(() => { const a = %s.closest('.switch').getBoundingClientRect(), o = document.querySelector('.unlisted-form input[type=checkbox][name=originals]').closest('.switch').getBoundingClientRect(); return a.top < o.top && !%s.checked && %s.closest('.instant-row').textContent.trim() === 'Links open in the gallery' && !document.querySelector('.unlisted-sub').hidden; })()" % (af, af, af)), "[only me] once it is chosen, a switch says what a photo's link does: off \"Links open in the gallery\" (above Allow downloading originals), under the buttons")
         b.js("%s.click()" % af)
@@ -2833,7 +2824,7 @@ try:
         ok(b.js("getComputedStyle(document.querySelector('#own-gallery-row')).display") == "none" and b.js("document.querySelector('#own-gallery-row').classList.contains('is-moot')"), "[only me] Gallery of its own is not drawn at all (it has no meaning when only the owner can open the folder)")
         b.js(vis("private") + ".click()"); b.drain(0.8)
         pq = b.js("(() => ({shown: %s, title: document.getElementById('priv-modal-title').textContent, ok: document.getElementById('pm-ok').textContent, rows: [...document.querySelectorAll('#priv-modal .pm-row')].map(r => getComputedStyle(r).display)}))()" % "!document.getElementById('priv-modal').hidden")
-        ok(pq["shown"] and pq["title"].startswith("Let people with the private-view password") and pq["ok"] == "Let them in" and set(pq["rows"]) == {"none"} and items18().get("unlisted") is True and b.js(vis("me") + ".checked"), "[ask] Only me to Private asks first (the private-view password's people would get in), in plain words, with no counts, and changes nothing yet", str(pq))
+        ok(pq["shown"] and pq["title"].startswith('Let "Everything" share links') and pq["ok"] == "Let them in" and set(pq["rows"]) == {"none"} and items18().get("unlisted") is True and b.js(vis("me") + ".checked"), "[ask] Only me to Private asks first (people on an Everything link would get in), in plain words, with no counts, and changes nothing yet", str(pq))
         bksp = lambda: (b.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8}), b.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8}), b.drain(0.4))
         bksp()
         ok(b.js("document.getElementById('priv-modal').hidden") and items18().get("unlisted") is True and b.js(vis("me") + ".checked"), "[keys] Backspace closes a question as Escape does (for a keyboard without Escape), and changes nothing")
@@ -5411,7 +5402,7 @@ try:
     hhash = subprocess.run(["php", "-r", "echo password_hash($argv[1], PASSWORD_BCRYPT);", "hist-admin-pw"], capture_output=True, text=True).stdout
     open(SITE_H + "/db.mmdb.gz", "wb").write(os.urandom(300))   # (not a real country file: the first press of Turn on… only asks what it would need)
     sh_ = socket.socket(); sh_.bind(("127.0.0.1", 0)); PH = sh_.getsockname()[1]; sh_.close(); BH = f"http://127.0.0.1:{PH}"
-    open(SITE_H + "/.gallery-config.php", "w").write("<?php http_response_code(404); exit; ?>\n" + json.dumps({"ADMIN_PASSWORD": hhash, "PRIVATE_VIEW_PASSWORD": "hist-view-pw", "TRUSTED_PROXY": "cloudflare", "TRUSTED_PROXY_RANGES": ["127.0.0.1/32"], "COUNTRY_DB_URL": BH + "/db.mmdb.gz", "CHECK_FOR_UPDATES": False}) + "\n")
+    open(SITE_H + "/.gallery-config.php", "w").write("<?php http_response_code(404); exit; ?>\n" + json.dumps({"ADMIN_PASSWORD": hhash, "TRUSTED_PROXY": "cloudflare", "TRUSTED_PROXY_RANGES": ["127.0.0.1/32"], "COUNTRY_DB_URL": BH + "/db.mmdb.gz", "CHECK_FOR_UPDATES": False}) + "\n")
     srvH = subprocess.Popen([os.environ.get("PHP_SERVER", "php"), "-S", f"127.0.0.1:{PH}", "-t", SITE_H], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "PHP_CLI_SERVER_WORKERS": "4"})   # (several workers: the country file's check fetches from this same server)
     time.sleep(1.0)
     UA_PHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -5424,16 +5415,16 @@ try:
         except urllib.error.HTTPError as e: r = e
         return [h.split(";")[0] for h in r.headers.get_all("Set-Cookie") or []]
     try:
-        ck1 = hit(BH + "/?reveal", UA_PHONE, "198.51.100.7", "US", urllib.parse.urlencode({"access_code": "hist-view-pw"}).encode())
+        ck1 = hit(BH + "/?reveal", UA_PHONE, "198.51.100.7", "US", urllib.parse.urlencode({"access_code": "hist-admin-pw"}).encode())
         ck1 = "; ".join(ck1)
         hit(BH + "/?img=a.jpg&size=thumb", UA_WIN, "192.0.2.44", "DE", cookie=ck1)    # the same browser, as another kind of device, from another country
-        ck2 = "; ".join(hit(BH + "/?reveal", UA_PHONE, "203.0.113.200", "US", urllib.parse.urlencode({"access_code": "hist-view-pw"}).encode()))
+        ck2 = "; ".join(hit(BH + "/?reveal", UA_PHONE, "203.0.113.200", "US", urllib.parse.urlencode({"access_code": "hist-admin-pw"}).encode()))
         b.viewport(1280, 900); b.goto(BH + "/?admin&classic=1", 1.2)
         b.js("document.querySelector('input[name=lens]').focus()"); b.call("Input.insertText", {"text": "hist-admin-pw"}); b.js("document.querySelector('form').requestSubmit()"); b.drain(2.0)
         b.goto(BH + "/?admin&classic=1#site", 1.5)
         b.js("[...document.querySelectorAll('details.site-group')].find(d => d.textContent.includes('Signing in and passwords')).open = true"); b.drain(0.4)
         lst = b.js("""(() => { const r = document.getElementById('browsers-row'); return {n: r.querySelectorAll('tbody.br-item').length, me: !!r.querySelector('tbody.br-me'), flags: [...r.querySelectorAll('.br-flag')].map(f => f.dataset.flag + '|' + f.className), flagged: r.querySelectorAll('tbody.br-flagged').length, last: [...r.querySelectorAll('tbody.br-item')].map(l => l.innerText.replace(/\\s+/g, ' ')).join(' // ')}; })()""")
-        ok(lst["n"] == 3 and lst["me"] and any(f.startswith("family|") for f in lst["flags"]) and any(f.startswith("country|") for f in lst["flags"]) and lst["flagged"] == 1 and "198.51.100.7" not in lst["last"] and "192.0.2.44" in lst["last"], "[browsers] you, and two private-view browsers; the one used as another kind of device from another country is flagged twice", str(lst)[:400])
+        ok(lst["n"] == 3 and lst["me"] and any(f.startswith("family|") for f in lst["flags"]) and any(f.startswith("country|") for f in lst["flags"]) and lst["flagged"] == 1 and "198.51.100.7" not in lst["last"] and "192.0.2.44" in lst["last"], "[browsers] you, and two other browsers of yours; the one used as another kind of device from another country is flagged twice", str(lst)[:400])
         ok(b.js("[...document.querySelectorAll('.br-flag')].every(f => f.classList.contains('bad') || f.className.indexOf('bad') > 0 || getComputedStyle(f).color !== '')") and not b.problems(IGN), "[browsers] ...and the page has no console or CSP errors", "; ".join(b.problems(IGN))[:300])
         shot(b, "49-browsers-flagged")
         b.js("document.querySelector('tbody.br-flagged [data-br=details]').click()"); b.drain(1.5)

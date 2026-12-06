@@ -17,19 +17,17 @@ const LINK_ICON_WARN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12
 // this same mechanism.
 define('NGINX_ACCEL_REDIRECT_PREFIX', gallery_setting('NGINX_ACCEL_REDIRECT_PREFIX', ''));
 
-// The name of the cookie that remembers a browser unlocked private view
-// (see PRIVATE_VIEW_PASSWORD and is_revealed() below). Derived from this
-// copy's own folder, so several galleries on one domain — each with its own
-// viewer password — each get their own cookie and never sign each other's
-// viewers out (a cookie covers the whole domain, so a single shared name
+// The name of the cookie that holds the owner's sign-in token (see "Browsers
+// that are signed in"). Derived from this
+// copy's own folder, so several galleries on one domain each get their own cookie and never sign each other's
+// owners out (a cookie covers the whole domain, so a single shared name
 // would have them overwrite one another). Nothing to configure. A plain
 // define() here rather than where it's first used, because define()
 // executes in file order (unlike a function declaration) and this has to
-// run before anything below ever calls is_revealed().
+// run before anything below ever reads it.
 define('REVEAL_COOKIE_NAME', 'gallery_reveal_' . substr(hash('sha256', __DIR__), 0, 10));
 
-// How many days a signed-in browser stays signed in, counted from its last visit: the owner (ADMIN_STAY_SIGNED_IN_DAYS) and someone
-// given the private-view password (PRIVATE_VIEW_SIGNED_IN_DAYS). 0 is only until the browser closes (and, on the server, a day). Each
+// How many days the owner's signed-in browser stays signed in, counted from its last visit. 0 is only until the browser closes (and, on the server, a day). Each
 // browser holds a random token that the server can end one by one (Settings → Signing in), so a lost phone or a shared computer needs
 // no new password. A token is also what lets an owner whose session cookie is gone (iOS drops one when a Home Screen app is closed)
 // come back without typing the password.
@@ -37,7 +35,6 @@ define('ADMIN_STAY_SIGNED_IN_DAYS', max(0, min(365, (int) gallery_setting('ADMIN
 // How many browsers a NEW share link may let in (its "number of uses"): 0 is unlimited. Most links are made for one person, who uses one or
 // two browsers; a group link is made unlimited by hand.
 define('DEFAULT_LINK_USES', max(0, min(1000, (int) gallery_setting('DEFAULT_LINK_USES', 2))));
-define('PRIVATE_VIEW_SIGNED_IN_DAYS', max(0, min(365, (int) gallery_setting('PRIVATE_VIEW_SIGNED_IN_DAYS', 3))));
 // What each signed-in browser's history keeps and when it raises a flag (see "What each signed-in browser has done"). All of these are
 // settings: what counts as odd is the owner's call. The four END_ON switches end a browser's sign-in the moment that flag is raised; off
 // by default, a flag is only shown.
@@ -676,7 +673,7 @@ if (gallery_is_closed()) {
     $route = request_route();
     $routeIsOpen = $route !== '' && !empty(request_routes()[$route]['open']);
     // (the one thing a stranger may fetch is a live link's preview picture, asked for by the link: ?linkpic, an open route that answers for itself)
-    if (!$routeIsOpen && !is_revealed() && !is_admin_browser() && link_viewer() === null) {
+    if (!$routeIsOpen && !is_admin_browser() && link_viewer() === null) {
         render_link_invalid_page();
         exit;
     }
@@ -692,7 +689,7 @@ if (isset($_GET['k']) && is_string($_GET['k'])) {   // (on every route: a code t
 // says what the photo is called or where it lives: here the request becomes the photo's own, and everything after reads it as it always has.
 photo_code_params_translate($dir, $mediaExtensions, $self);
 
-// ?original=<file> hands a signed-in visitor (the owner, or someone with the private-view password) the original file
+// ?original=<file> hands the owner (signed in) the original file
 // itself, as a download. Everyone else gets 404, as for any other thing that isn't there.
 if (request_route() === 'original') {
     $claimed = $_GET['original'];

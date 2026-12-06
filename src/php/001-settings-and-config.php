@@ -24,7 +24,7 @@
  *     SORT_VIDEOS_FIRST / SORT_LOCATED_FIRST / SORT_PRIVATE_FIRST /
  *     SORT_PRIORITY / AUTO_GROUP_BY_FOLDER / FOLDER_DISPLAY_MODE / EXTRA_FOLDERS /
  *     ENABLE_VIDEO / ADMIN_PASSWORD / ENABLE_PHOTO_LOCATION /
- *     PRIVATE_VIEW_PASSWORD / NGINX_ACCEL_REDIRECT_PREFIX /
+ *     NGINX_ACCEL_REDIRECT_PREFIX /
  *     MAP_CLUSTER_RADIUS_MILES constants are just below, and are only the
  *     DEFAULTS: a .gallery-config.php beside this file overrides them and
  *     survives replacing this file with a newer version (see
@@ -43,7 +43,7 @@
  *     show as albums unless you switch them off.
  *     (With AUTO_GROUP_BY_FOLDER off it still peeks into subfolders, read-
  *     only and capped, solely to warn that photos there are being skipped.)
- *     ADMIN_PASSWORD and PRIVATE_VIEW_PASSWORD are empty by default,
+ *     ADMIN_PASSWORD is empty by default,
  *     which makes ?admin (apart from the first-run setup page) and ?reveal completely inert rather than merely
  *     unauthenticated. NGINX_ACCEL_REDIRECT_PREFIX is empty by default,
  *     which keeps every image/video served by plain PHP, same as always.
@@ -341,7 +341,7 @@ define('TRACK_VIEWS', gallery_setting('TRACK_VIEWS', false));
 define('SHOW_VIEW_COUNTS_PUBLICLY', gallery_setting('SHOW_VIEW_COUNTS_PUBLICLY', false));
 
 // Whether a visitor who isn't signed in is offered a button to download the original of a photo. Off by default: it
-// hands out every picture at full resolution. Someone signed in (the owner, or with the private-view password) always
+// hands out every picture at full resolution. The owner, signed in, always
 // has the button. Where the gallery doesn't show a photo's location, a visitor who isn't signed in is given the file
 // with the location blanked out (see location_scrub_plan).
 // 2.4.0: the same question a share link answers, minus what does not apply to a stranger (they only ever see public photos, and they get no
@@ -359,7 +359,7 @@ define('PUBLIC_DOWNLOAD_MODE', (function () {
 define('PUBLIC_DOWNLOAD_FOLDERS', array_values(array_filter((array) gallery_setting('PUBLIC_DOWNLOAD_FOLDERS', []), 'is_string')));
 define('PUBLIC_DOWNLOAD_ROOT', gallery_setting('PUBLIC_DOWNLOAD_ROOT', false) === true);   // (the photos lying directly on the gallery's main page)
 // 2.6.6: location data is taken out of every original sent to a visitor (the viewer's full-size picture, a download, a video that plays, a Not
-// listed photo's own address), not only where the gallery hides the location. On to start with; the owner, the private-view password and a share link
+// listed photo's own address), not only where the gallery hides the location. On to start with; the owner and a share link
 // set to show every location are always sent the file as it is. See visitor_scrub_plan.
 define('SCRUB_LOCATION_DATA', gallery_setting('SCRUB_LOCATION_DATA', true));
 define('ENABLE_PUBLIC_DOWNLOAD', PUBLIC_DOWNLOAD_MODE === 'some' && (PUBLIC_DOWNLOAD_FOLDERS !== [] || PUBLIC_DOWNLOAD_ROOT));   // (the question most of the code asks: is there a download button for strangers at all)
@@ -536,10 +536,9 @@ define('ADMIN_PASSWORD', gallery_setting('ADMIN_PASSWORD', ''));
 // default, always show, or always hide — three states, not a checkbox)
 // doesn't override it to "hide." The admin tool itself can always see
 // and edit location data regardless of this constant — it only gates
-// what a visitor is ever shown. (A visitor who is signed in, the owner or
-// someone with the private-view password, sees every photo's saved
+// what a visitor is ever shown. (The owner, signed in, sees every photo's saved
 // location while this is on, whatever the folder and photo switches say:
-// those switches decide what visitors who aren't signed in are shown.) Real coverage is narrower than
+// those switches decide what visitors are shown.) Real coverage is narrower than
 // it sounds: EXIF GPS auto-fill works for JPEG (via exif_read_data) and,
 // where Imagick can read HEIC (the same condition HEIC display already
 // has), for HEIC/HEIF — PNG, GIF, WEBP, and BMP generally carry no GPS
@@ -566,29 +565,11 @@ define('INFO_COPYRIGHT', gallery_setting('INFO_COPYRIGHT', false));
 define('INFO_IMAGE_ID', gallery_setting('INFO_IMAGE_ID', false));
 define('INFO_COMMENTS', gallery_setting('INFO_COMMENTS', false));
 
-// A second, lower-privilege password that unlocks items flagged hidden
-// from public view in the admin tool — scoped to viewing only, never
-// editing. Empty/off by default, same pattern as ADMIN_PASSWORD. The
-// bare gallery link stays completely public and frictionless regardless
-// — this only matters once ?reveal is visited (a small "Private view"
-// link in the footer, shown only when this is set). Deliberately a
-// password, not a secret link: a link pasted into Discord/Reddit gets
-// crawled automatically by that platform's own link-preview bot, and a
-// secret embedded in a URL can't be revoked short of breaking the link
-// for everyone who had it. This password is the weaker of the two this
-// script has — it has to be spoken or texted to someone else and
-// actually remembered, so expect it to be shorter and more guessable
-// than ADMIN_PASSWORD — which is exactly why it gets the same
-// failed-attempt throttle, not an exemption from it.
-// (Share links, below, are the other way to let someone in: a secret address that can be limited, paused, revoked and
-// logged, whose page needs one press of a button before it counts as used, so a link-preview bot can't use one up.)
-define('PRIVATE_VIEW_PASSWORD', gallery_setting('PRIVATE_VIEW_PASSWORD', ''));
-
 // Sign in with passkeys only: the admin password is refused at the sign-in box while at least one passkey is kept (Settings > Signing in and
 // passwords). It stays stored, and turning this off lets it in again. Lost every passkey? Set this to false here, on the server.
 define('PASSKEYS_ONLY', gallery_setting('PASSKEYS_ONLY', false) === true);
 
-// Share links: temporary addresses (https://example.com/gallery/k7QpR2mXv9LwTb4e) that sign a person in as a private viewer,
+// Share links: temporary addresses (https://example.com/gallery/k7QpR2mXv9LwTb4e) that let a person in to see what the link names,
 // limited by number of opens and by time, and optionally to chosen folders or photos. Off by default. Made and managed in
 // the admin's Shares tab. A link is a secret in an address, so the page it opens asks for one press of a button
 // before it counts as used (a chat app that fetches a link to draw its preview never uses it up), and a link can be
@@ -611,7 +592,7 @@ define('LOG_WARN_MB', max(0, (int) gallery_setting('LOG_WARN_MB', 100)));
 define('CHANGES_KEEP_DAYS', max(0, (int) gallery_setting('CHANGES_KEEP_DAYS', 0)));
 define('CHANGES_WARN_MB', max(0, (int) gallery_setting('CHANGES_WARN_MB', 20)));
 
-// Whether the public address is closed: only the owner, someone with the private-view password and someone who came in through a
+// Whether the public address is closed: only the owner and someone who came in through a
 // share link see anything; a stranger gets the page of a link that isn't valid. Off by default. It only takes effect while share
 // links are on and an admin password is set (gallery_is_closed()), so a closed gallery can never lock everybody out.
 define('CLOSE_PUBLIC_GALLERY', gallery_setting('CLOSE_PUBLIC_GALLERY', false));
@@ -646,5 +627,4 @@ const LINK_ADDRESS_TAKEN = 'Another link has (or had) that address: pick another
 const LINK_RESERVED_NAMES = ['admin', 'administrator', 'login', 'logout', 'signin', 'reveal', 'index', 'about', 'link', 'links', 'share', 'gallery', 'robots', 'sitemap', 'favicon', 'assets', 'static', 'public', 'private', 'photos', 'media', 'download', 'downloads', 'cache', 'config', 'null', 'none', 'test'];
 const LINK_REOPEN_GRACE_SECONDS = 900;   // the same address opening again this soon (an app's own browser, then Safari) is not a second use
 const LOCKOUT_LOG_ID = 'fffffffffe';   // the source of the lockouts in the visitor log (a lockout is a line there, like a visit)
-const PRIVATE_LOG_ID = 'fffffffffd';   // the source of the private-view visitors' records in the visitor log (people who came in with the private-view password; not a link, never stored in the links file)
 const PUBLIC_LOG_ID = 'ffffffffff';   // the source of the public address's records in the visitor log (an older version kept it as a record in the links file)

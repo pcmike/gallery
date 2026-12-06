@@ -12,43 +12,20 @@
 }
 
 /* -----------------------------------------------------------------------
- * Private view: a hidden item (or an entirely hidden folder-group) is
- * omitted from the public page outright, for any visitor without a
- * valid "reveal" — either the ?reveal password, or a valid admin login
- * (one-directional: admin implies revealed, revealed never implies
- * admin). The reveal cookie holds a random token that the server
- * recognises (see "Browsers that are signed in"), so one browser can be
- * signed out without touching any other; a visitor who never entered a
- * real password has no way to produce a good one. Each item's restriction is a small named value ("public" /
- * "private"), not a bare boolean, so a second audience tier later is an
- * addition, not a rewrite of the flag itself.
+ * Private items: a private item (or a private folder) is left out of the public page outright, for anyone but the owner (and what a
+ * share link grants its people). The owner is recognised by the sign-in token in REVEAL_COOKIE_NAME (see "Browsers that are signed in"),
+ * so one browser can be signed out without touching any other. Each item's restriction is a small named value ("public" / "private"),
+ * not a bare boolean.
  * ----------------------------------------------------------------------- */
 
-/** Sets the private-view token, after a successful ?reveal login: this browser is then recognised as a guest for PRIVATE_VIEW_SIGNED_IN_DAYS
- *  (see "Browsers that are signed in"). A plain cookie, not a PHP session, since this has to survive on the *public*, unauthenticated
- *  page view, not just inside ?admin/?reveal themselves. */
-function set_reveal_cookie($stored = null) {
-    if (PRIVATE_VIEW_PASSWORD === '' && $stored === null) return;
-    browser_issue('view', $stored);
-}
-
-/** Makes sure this browser carries the owner's token, on every authenticated admin request: it is how "a valid admin login counts as
- *  revealed too" works, so the owner sees their own hidden items (in the admin's thumbnails and when browsing the plain gallery) without a
- *  second credential, and without needing a private-view password to exist. $password is passed only right after the password was just
- *  set or changed, when the constant still holds the old value: that always makes a new token. */
+/** Makes sure this browser carries the owner's token, on every authenticated admin request: it is how a valid admin login lets the owner
+ *  see their own private items (in the admin's thumbnails and when browsing the plain gallery). $password is passed only right after the
+ *  password was just set or changed, when the constant still holds the old value: that always makes a new token. */
 function set_admin_reveal_cookie($password = null) {
     if (ADMIN_PASSWORD === '' && $password === null) return;
     $b = browser_lookup();
     if ($password === null && $b !== null && $b['kind'] === 'owner') return;   // (already the owner's; its end slides with use)
     browser_issue('owner', $password, $password === null && (isset($_SERVER['PHP_AUTH_PW']) || isset($_SERVER['PHP_AUTH_USER'])) && !(session_status() === PHP_SESSION_ACTIVE && admin_session_authed()));
-}
-
-/** True if this visitor can see hidden items: they carry a good token, either the guest's (from ?reveal) or the owner's (from an ?admin
- *  login). With neither password set, no token can be good, so a hidden item simply stays hidden: the same closed-by-default
- *  posture as every other gate in this script. */
-function is_revealed() {
-    if (link_preview() !== null) return false;   // while previewing a link this browser is not the owner's (gallery and media pages only)
-    return browser_lookup() !== null;
 }
 
 /** Normalizes a stored restriction value to exactly "inherit", "public",
@@ -310,9 +287,9 @@ function folder_private_first_href($dir, $folderPath) {
  *  So hidden items are private and never stored. */
 function file_cache_control($dir, $file, $itemsData) {
     if (file_is_hidden($dir, $file, $itemsData)) return 'private, no-store';
-    // A public photo's full-size file still carries its location for someone trusted with every location (the owner, the private-view password, a link set to show
+    // A public photo's full-size file still carries its location for someone trusted with every location (the owner, or a link set to show
     // every location) while a stranger gets a copy with it taken out, at the same address: the trusted one must never be kept by a cache shared with strangers.
-    if (is_admin_browser() || is_revealed() || viewer_sees_all_locations($file)) { header('Vary: Cookie', false); return 'private, max-age=31536000, immutable'; }   // (varies on who asks: the same browser must not reuse it after signing out)
+    if (is_admin_browser() || viewer_sees_all_locations($file)) { header('Vary: Cookie', false); return 'private, max-age=31536000, immutable'; }   // (varies on who asks: the same browser must not reuse it after signing out)
     return 'public, max-age=31536000, immutable';
 }
 
@@ -322,7 +299,7 @@ function folder_is_private($dir, $folderPath) {
 }
 
 /** May this visitor read what was written about a folder (its description, its dates, its notes file)? Only when they may see the whole folder:
- *  the folder is not private (nor is one above it), or they have the private-view password, or their link covers the folder itself (an Everything
+ *  the folder is not private (nor is one above it), or their link covers the folder itself (an Everything
  *  link covers every folder but an Only me one), or they are the owner. Someone who reaches only something inside it (a subfolder, a photo,
  *  a photo switched to public inside a private folder) is shown the folder's name and the pictures they may see, not what was written about all of it.
  *  Judged for the viewer the page is for (the owner previewing a link is the link's guest). */
@@ -332,11 +309,11 @@ function folder_words_visible($dir, $folderRel) {
     if (isset($memo[$folderRel])) return $memo[$folderRel];
     if (!folder_is_private($dir, $folderRel)) return $memo[$folderRel] = true;
     $link = link_viewer();
-    if ($link !== null && !is_revealed()) {
+    if ($link !== null && !is_admin_browser()) {
         $covered = link_folder_reachable($link, $dir, $folderRel) && !(($link['scope']['type'] ?? '') === 'all' && folder_is_unlisted($dir, $folderRel));
         return $memo[$folderRel] = $covered;
     }
-    return $memo[$folderRel] = is_admin_browser() || is_revealed();
+    return $memo[$folderRel] = is_admin_browser();
 }
 
 /** One folder's own restriction, read once per request — file_is_hidden()

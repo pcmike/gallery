@@ -423,13 +423,8 @@ if (request_route() === 'admin') {
 $allFiles = $files;
 changes_check($dir, $allFiles, !is_admin_browser());   // (every page of the gallery looks at what changed on disk: the owner's every time, a visitor's at most once a minute)
 backup_after_response($dir, $allFiles);   // (the same, for the public pages)
-// Whether anything in the gallery is private: the lock in the icon strip only appears when there is something to unlock.
-$hasPrivateItems = false;
-foreach ($allFiles as $privateProbe) {
-    if (file_is_hidden($dir, $privateProbe, $itemsData)) { $hasPrivateItems = true; break; }
-}
 
-// Private view, for everything from here on (the public page, ?track=,
+// Private items, for everything from here on (the public page, ?track=,
 // ?folder=): a hidden item — or an entirely-hidden folder-group — is
 // removed from $groups/$files outright for an unrevealed visitor, not
 // merely skipped in a display loop. That's what makes every downstream
@@ -441,8 +436,8 @@ foreach ($allFiles as $privateProbe) {
 // every member of a group ends up hidden, the group itself disappears
 // here too, rather than rendering an empty "0 photos" box, which would
 // be its own tell that something's being withheld.
-if (is_admin_browser() || (!is_revealed() && ($linkHere = link_viewer()) !== null && ($linkHere['scope']['type'] ?? 'all') !== 'all')) link_scan_ambiguity($dir, $allFiles);   // (the owner's own look keeps the list current too, so a photo address in a copied folder is refused by the pictures as well)   // a folder copied with its id is shown to nobody
-if (!is_admin_browser()) {   // (someone with the private-view password is filtered too, but only of what is Only me: viewer_may_see_item says so)
+if (is_admin_browser() || (($linkHere = link_viewer()) !== null && ($linkHere['scope']['type'] ?? 'all') !== 'all')) link_scan_ambiguity($dir, $allFiles);   // (the owner's own look keeps the list current too, so a photo address in a copied folder is refused by the pictures as well)   // a folder copied with its id is shown to nobody
+if (!is_admin_browser()) {
     foreach ($groups as $key => $groupFiles) {
         $visibleMembers = array_values(array_filter($groupFiles, function ($f) use ($dir, $itemsData, $photoPass) {
             return $photoPass !== null ? $f === $photoPass : (viewer_may_see_item($dir, $f, $itemsData) && !quiet_hidden_for_visitor($dir, $f, $itemsData));   // (opened by its own address: that photo, not the gallery's public rest; and an Unlisted folder's photos are left out of every list a visitor is given, unless the page is inside it or a link names it)
@@ -470,7 +465,7 @@ if (!is_admin_browser()) {   // (someone with the private-view password is filte
         if (isset($groups[$looseKey])) $looseKey = $photoPass;
         $groups[$looseKey] = [$photoPass];
         $fileToGroupKey[$photoPass] = $looseKey;
-    } elseif (($pickLink = link_viewer()) !== null && !is_revealed()) {
+    } elseif (($pickLink = link_viewer()) !== null) {
         $pickedOut = [];
         foreach ($folderGroupKeys as $folderKey => $_true) {
             if (!isset($groups[$folderKey])) continue;

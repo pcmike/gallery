@@ -681,9 +681,9 @@ function gallery_root_href() {
 
 /** What makes "Add to Home Screen" open the gallery as an app with no browser bars at all (the phone's address bar and
  *  toolbar, which on an iPhone can't be hidden from a web page, are what keep popping up). Only the pages of someone who is
- *  signed in (the owner, or a viewer with the private-view password) carry it; nothing changes in an ordinary visitor's tab. */
+ *  signed in (the owner) carry it; nothing changes in an ordinary visitor's tab. */
 function home_screen_app_tags($title) {
-    if (!is_revealed()) return '';
+    if (!is_admin_browser()) return '';
     $t = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
     $root = htmlspecialchars(gallery_root_href(), ENT_QUOTES, 'UTF-8');
     return '<meta name="apple-mobile-web-app-capable" content="yes">' . "\n"

@@ -46,7 +46,7 @@ function media_sort_apply($files, $dir) {
     $byFolder = [];
     foreach ($files as $f) $byFolder[containing_folder_real_path($dir, $f)][] = $f;
     $scanned = PHOTO_SORT_ORDER === 'mtime' ? 'modified' : 'name';   // the order the scan already produced
-    $revealed = is_revealed();
+    $revealed = is_admin_browser();
     $result = [];
     foreach ($byFolder as $folderReal => $list) {
         $spec = media_sort_spec_for_folder($folderReal);

@@ -281,14 +281,14 @@ function run_admin_route($dir, $files, $groups, $folderGroupKeys, $explicitGroup
         }
         if ($resultMessage['type'] === 'logout') {
             // Back to being an ordinary visitor: no admin session, and no
-            // private-view cookie either (a login sets both).
+            // sign-in token either (a login sets both).
             $_SESSION = [];
             if (ini_get('session.use_cookies')) {
                 gallery_cookie_expire(session_name(), 'Strict');
             }
             session_destroy();
             browser_revoke_current();
-            preview_clear_cookie();   // (a preview open in this browser ends with the sign-out: its cookie would keep showing the link's private view)
+            preview_clear_cookie();   // (a preview open in this browser ends with the sign-out: its cookie would keep showing the link's view)
             // Back on the gallery page of the folder being edited, now signed out.
             header('Location: ' . ($adminFolderPath !== null ? '?folder=' . rawurlencode($adminFolderPath) : gallery_root_href()), true, 303);
             return;

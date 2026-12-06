@@ -47,7 +47,7 @@
     <li>Make a link from a private folder, a photo or a selection, with a name and an address from it (<code>.../johndoe</code>); it starts by letting 2 browsers in, which you can raise to as many as you like</li>
     <li>Limit it by browsers, by time and to chosen folders or photos; choose whether it may download, show locations or carry a note, and send it as an address or a QR code</li>
     <li>Preview exactly what it shows, read a log of who looked at what, and pause, extend or revoke it: it is checked on every request, so it stops at once</li>
-    <li>Or close the public gallery altogether, so only you, private-view guests and people with a link see anything</li>
+    <li>Or close the public gallery altogether, so only you and people with a link see anything</li>
   </ul>
 
   <h2>Signing in</h2>
@@ -208,7 +208,7 @@ if ($currentFolderPath !== null) {
 if (isset($_GET['cover']) && !$requestedPhoto && empty($openMapOnLoad)) {
     $coverPick = $currentFolderPath !== null ? ($ogFolderPick ?? null) : $ogRootPhoto;
     if ($coverPick === null || is_video_file($coverPick)) { http_response_code(404); header('Cache-Control: no-store'); exit; }
-    $GLOBALS['__image_cache_control'] = (is_admin_browser() || is_revealed() || link_viewer() !== null) ? 'private, no-store' : 'public, max-age=3600';
+    $GLOBALS['__image_cache_control'] = (is_admin_browser() || link_viewer() !== null) ? 'private, no-store' : 'public, max-age=3600';
     serve_image($dir, $coverPick, 'share', [$coverPick], items_get_all_for_files($dir, [$coverPick]));
     exit;
 }

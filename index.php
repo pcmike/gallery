@@ -24,7 +24,7 @@
  *     SORT_VIDEOS_FIRST / SORT_LOCATED_FIRST / SORT_PRIVATE_FIRST /
  *     SORT_PRIORITY / AUTO_GROUP_BY_FOLDER / FOLDER_DISPLAY_MODE / EXTRA_FOLDERS /
  *     ENABLE_VIDEO / ADMIN_PASSWORD / ENABLE_PHOTO_LOCATION /
- *     PRIVATE_VIEW_PASSWORD / NGINX_ACCEL_REDIRECT_PREFIX /
+ *     NGINX_ACCEL_REDIRECT_PREFIX /
  *     MAP_CLUSTER_RADIUS_MILES constants are just below, and are only the
  *     DEFAULTS: a .gallery-config.php beside this file overrides them and
  *     survives replacing this file with a newer version (see
@@ -43,7 +43,7 @@
  *     show as albums unless you switch them off.
  *     (With AUTO_GROUP_BY_FOLDER off it still peeks into subfolders, read-
  *     only and capped, solely to warn that photos there are being skipped.)
- *     ADMIN_PASSWORD and PRIVATE_VIEW_PASSWORD are empty by default,
+ *     ADMIN_PASSWORD is empty by default,
  *     which makes ?admin (apart from the first-run setup page) and ?reveal completely inert rather than merely
  *     unauthenticated. NGINX_ACCEL_REDIRECT_PREFIX is empty by default,
  *     which keeps every image/video served by plain PHP, same as always.
@@ -341,7 +341,7 @@ define('TRACK_VIEWS', gallery_setting('TRACK_VIEWS', false));
 define('SHOW_VIEW_COUNTS_PUBLICLY', gallery_setting('SHOW_VIEW_COUNTS_PUBLICLY', false));
 
 // Whether a visitor who isn't signed in is offered a button to download the original of a photo. Off by default: it
-// hands out every picture at full resolution. Someone signed in (the owner, or with the private-view password) always
+// hands out every picture at full resolution. The owner, signed in, always
 // has the button. Where the gallery doesn't show a photo's location, a visitor who isn't signed in is given the file
 // with the location blanked out (see location_scrub_plan).
 // 2.4.0: the same question a share link answers, minus what does not apply to a stranger (they only ever see public photos, and they get no
@@ -359,7 +359,7 @@ define('PUBLIC_DOWNLOAD_MODE', (function () {
 define('PUBLIC_DOWNLOAD_FOLDERS', array_values(array_filter((array) gallery_setting('PUBLIC_DOWNLOAD_FOLDERS', []), 'is_string')));
 define('PUBLIC_DOWNLOAD_ROOT', gallery_setting('PUBLIC_DOWNLOAD_ROOT', false) === true);   // (the photos lying directly on the gallery's main page)
 // 2.6.6: location data is taken out of every original sent to a visitor (the viewer's full-size picture, a download, a video that plays, a Not
-// listed photo's own address), not only where the gallery hides the location. On to start with; the owner, the private-view password and a share link
+// listed photo's own address), not only where the gallery hides the location. On to start with; the owner and a share link
 // set to show every location are always sent the file as it is. See visitor_scrub_plan.
 define('SCRUB_LOCATION_DATA', gallery_setting('SCRUB_LOCATION_DATA', true));
 define('ENABLE_PUBLIC_DOWNLOAD', PUBLIC_DOWNLOAD_MODE === 'some' && (PUBLIC_DOWNLOAD_FOLDERS !== [] || PUBLIC_DOWNLOAD_ROOT));   // (the question most of the code asks: is there a download button for strangers at all)
@@ -536,10 +536,9 @@ define('ADMIN_PASSWORD', gallery_setting('ADMIN_PASSWORD', ''));
 // default, always show, or always hide — three states, not a checkbox)
 // doesn't override it to "hide." The admin tool itself can always see
 // and edit location data regardless of this constant — it only gates
-// what a visitor is ever shown. (A visitor who is signed in, the owner or
-// someone with the private-view password, sees every photo's saved
+// what a visitor is ever shown. (The owner, signed in, sees every photo's saved
 // location while this is on, whatever the folder and photo switches say:
-// those switches decide what visitors who aren't signed in are shown.) Real coverage is narrower than
+// those switches decide what visitors are shown.) Real coverage is narrower than
 // it sounds: EXIF GPS auto-fill works for JPEG (via exif_read_data) and,
 // where Imagick can read HEIC (the same condition HEIC display already
 // has), for HEIC/HEIF — PNG, GIF, WEBP, and BMP generally carry no GPS
@@ -566,29 +565,11 @@ define('INFO_COPYRIGHT', gallery_setting('INFO_COPYRIGHT', false));
 define('INFO_IMAGE_ID', gallery_setting('INFO_IMAGE_ID', false));
 define('INFO_COMMENTS', gallery_setting('INFO_COMMENTS', false));
 
-// A second, lower-privilege password that unlocks items flagged hidden
-// from public view in the admin tool — scoped to viewing only, never
-// editing. Empty/off by default, same pattern as ADMIN_PASSWORD. The
-// bare gallery link stays completely public and frictionless regardless
-// — this only matters once ?reveal is visited (a small "Private view"
-// link in the footer, shown only when this is set). Deliberately a
-// password, not a secret link: a link pasted into Discord/Reddit gets
-// crawled automatically by that platform's own link-preview bot, and a
-// secret embedded in a URL can't be revoked short of breaking the link
-// for everyone who had it. This password is the weaker of the two this
-// script has — it has to be spoken or texted to someone else and
-// actually remembered, so expect it to be shorter and more guessable
-// than ADMIN_PASSWORD — which is exactly why it gets the same
-// failed-attempt throttle, not an exemption from it.
-// (Share links, below, are the other way to let someone in: a secret address that can be limited, paused, revoked and
-// logged, whose page needs one press of a button before it counts as used, so a link-preview bot can't use one up.)
-define('PRIVATE_VIEW_PASSWORD', gallery_setting('PRIVATE_VIEW_PASSWORD', ''));
-
 // Sign in with passkeys only: the admin password is refused at the sign-in box while at least one passkey is kept (Settings > Signing in and
 // passwords). It stays stored, and turning this off lets it in again. Lost every passkey? Set this to false here, on the server.
 define('PASSKEYS_ONLY', gallery_setting('PASSKEYS_ONLY', false) === true);
 
-// Share links: temporary addresses (https://example.com/gallery/k7QpR2mXv9LwTb4e) that sign a person in as a private viewer,
+// Share links: temporary addresses (https://example.com/gallery/k7QpR2mXv9LwTb4e) that let a person in to see what the link names,
 // limited by number of opens and by time, and optionally to chosen folders or photos. Off by default. Made and managed in
 // the admin's Shares tab. A link is a secret in an address, so the page it opens asks for one press of a button
 // before it counts as used (a chat app that fetches a link to draw its preview never uses it up), and a link can be
@@ -611,7 +592,7 @@ define('LOG_WARN_MB', max(0, (int) gallery_setting('LOG_WARN_MB', 100)));
 define('CHANGES_KEEP_DAYS', max(0, (int) gallery_setting('CHANGES_KEEP_DAYS', 0)));
 define('CHANGES_WARN_MB', max(0, (int) gallery_setting('CHANGES_WARN_MB', 20)));
 
-// Whether the public address is closed: only the owner, someone with the private-view password and someone who came in through a
+// Whether the public address is closed: only the owner and someone who came in through a
 // share link see anything; a stranger gets the page of a link that isn't valid. Off by default. It only takes effect while share
 // links are on and an admin password is set (gallery_is_closed()), so a closed gallery can never lock everybody out.
 define('CLOSE_PUBLIC_GALLERY', gallery_setting('CLOSE_PUBLIC_GALLERY', false));
@@ -646,7 +627,6 @@ const LINK_ADDRESS_TAKEN = 'Another link has (or had) that address: pick another
 const LINK_RESERVED_NAMES = ['admin', 'administrator', 'login', 'logout', 'signin', 'reveal', 'index', 'about', 'link', 'links', 'share', 'gallery', 'robots', 'sitemap', 'favicon', 'assets', 'static', 'public', 'private', 'photos', 'media', 'download', 'downloads', 'cache', 'config', 'null', 'none', 'test'];
 const LINK_REOPEN_GRACE_SECONDS = 900;   // the same address opening again this soon (an app's own browser, then Safari) is not a second use
 const LOCKOUT_LOG_ID = 'fffffffffe';   // the source of the lockouts in the visitor log (a lockout is a line there, like a visit)
-const PRIVATE_LOG_ID = 'fffffffffd';   // the source of the private-view visitors' records in the visitor log (people who came in with the private-view password; not a link, never stored in the links file)
 const PUBLIC_LOG_ID = 'ffffffffff';   // the source of the public address's records in the visitor log (an older version kept it as a record in the links file)
 /** How long a visitor can go quiet and still be the same visit (the view counts, and the public address's log). */
 define('VISIT_WINDOW_SECONDS', 1800);
@@ -667,19 +647,17 @@ const LINK_ICON_WARN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12
 // this same mechanism.
 define('NGINX_ACCEL_REDIRECT_PREFIX', gallery_setting('NGINX_ACCEL_REDIRECT_PREFIX', ''));
 
-// The name of the cookie that remembers a browser unlocked private view
-// (see PRIVATE_VIEW_PASSWORD and is_revealed() below). Derived from this
-// copy's own folder, so several galleries on one domain — each with its own
-// viewer password — each get their own cookie and never sign each other's
-// viewers out (a cookie covers the whole domain, so a single shared name
+// The name of the cookie that holds the owner's sign-in token (see "Browsers
+// that are signed in"). Derived from this
+// copy's own folder, so several galleries on one domain each get their own cookie and never sign each other's
+// owners out (a cookie covers the whole domain, so a single shared name
 // would have them overwrite one another). Nothing to configure. A plain
 // define() here rather than where it's first used, because define()
 // executes in file order (unlike a function declaration) and this has to
-// run before anything below ever calls is_revealed().
+// run before anything below ever reads it.
 define('REVEAL_COOKIE_NAME', 'gallery_reveal_' . substr(hash('sha256', __DIR__), 0, 10));
 
-// How many days a signed-in browser stays signed in, counted from its last visit: the owner (ADMIN_STAY_SIGNED_IN_DAYS) and someone
-// given the private-view password (PRIVATE_VIEW_SIGNED_IN_DAYS). 0 is only until the browser closes (and, on the server, a day). Each
+// How many days the owner's signed-in browser stays signed in, counted from its last visit. 0 is only until the browser closes (and, on the server, a day). Each
 // browser holds a random token that the server can end one by one (Settings → Signing in), so a lost phone or a shared computer needs
 // no new password. A token is also what lets an owner whose session cookie is gone (iOS drops one when a Home Screen app is closed)
 // come back without typing the password.
@@ -687,7 +665,6 @@ define('ADMIN_STAY_SIGNED_IN_DAYS', max(0, min(365, (int) gallery_setting('ADMIN
 // How many browsers a NEW share link may let in (its "number of uses"): 0 is unlimited. Most links are made for one person, who uses one or
 // two browsers; a group link is made unlimited by hand.
 define('DEFAULT_LINK_USES', max(0, min(1000, (int) gallery_setting('DEFAULT_LINK_USES', 2))));
-define('PRIVATE_VIEW_SIGNED_IN_DAYS', max(0, min(365, (int) gallery_setting('PRIVATE_VIEW_SIGNED_IN_DAYS', 3))));
 // What each signed-in browser's history keeps and when it raises a flag (see "What each signed-in browser has done"). All of these are
 // settings: what counts as odd is the owner's call. The four END_ON switches end a browser's sign-in the moment that flag is raised; off
 // by default, a flag is only shown.
@@ -1326,7 +1303,7 @@ if (gallery_is_closed()) {
     $route = request_route();
     $routeIsOpen = $route !== '' && !empty(request_routes()[$route]['open']);
     // (the one thing a stranger may fetch is a live link's preview picture, asked for by the link: ?linkpic, an open route that answers for itself)
-    if (!$routeIsOpen && !is_revealed() && !is_admin_browser() && link_viewer() === null) {
+    if (!$routeIsOpen && !is_admin_browser() && link_viewer() === null) {
         render_link_invalid_page();
         exit;
     }
@@ -1342,7 +1319,7 @@ if (isset($_GET['k']) && is_string($_GET['k'])) {   // (on every route: a code t
 // says what the photo is called or where it lives: here the request becomes the photo's own, and everything after reads it as it always has.
 photo_code_params_translate($dir, $mediaExtensions, $self);
 
-// ?original=<file> hands a signed-in visitor (the owner, or someone with the private-view password) the original file
+// ?original=<file> hands the owner (signed in) the original file
 // itself, as a download. Everyone else gets 404, as for any other thing that isn't there.
 if (request_route() === 'original') {
     $claimed = $_GET['original'];
@@ -2108,12 +2085,12 @@ function stream_with_patches($fh, $size, $patches, $emit) {
 }
 
 /** What to overwrite in the original at $srcPath before it is given to this visitor: [] for nothing (the owner, someone with the
- *  private-view password or on a share link set to show every location gets the file exactly as it is; so does anyone, for a photo
+ *  share link set to show every location gets the file exactly as it is; so does anyone, for a photo
  *  whose location the gallery shows, when "Scrub location data" is switched off), a plan for any other visitor (the location is
  *  taken out of the file, whether the gallery shows it on the page or not), or null when that can't be done safely, in which case
  *  the file must not be given out. */
 function visitor_scrub_plan($srcPath, $filename, $itemsData) {
-    if (viewer_sees_all_locations($filename)) return [];   // (the owner, the private-view password, a share link set to show every location, for what it covers in the open gallery: the file as it is)
+    if (viewer_sees_all_locations($filename)) return [];   // (the owner, a share link set to show every location, for what it covers in the open gallery: the file as it is)
     $entry = $itemsData[$filename] ?? [];
     // With the switch off, or in a folder that keeps the location in what visitors get, only a location the gallery hides is taken out.
     if ((!SCRUB_LOCATION_DATA || !empty($entry['_folderKeepLocation'])) && photo_location_visible($entry)) return [];
@@ -2146,7 +2123,7 @@ function send_original_for_visitor($srcPath, $filename, $itemsData, $cacheContro
 
 /* -----------------------------------------------------------------------
  * ?archive: every original in the gallery (or in one folder and below) as
- * one ZIP, for the owner and for visitors with the private-view password.
+ * one ZIP, for the owner.
  * It is written to the visitor's connection as it is built, so nothing is
  * stored on the server however big the gallery is: each file is read once,
  * in small pieces, and sent. Files are stored, not compressed (photos and
@@ -2263,11 +2240,10 @@ function archive_take_slot() {
     return null;
 }
 
-/** The files of $files this visitor may have in a ZIP: everything for the owner and the private-view password; for someone using a
+/** The files of $files this visitor may have in a ZIP: everything for the owner; for someone using a
  *  share link, what their link's ZIP answer covers, public or private; nothing for anyone else. */
 function archive_files_for_viewer($dir, $files) {
     if (is_admin_browser()) return $files;
-    if (is_revealed()) return array_values(array_filter($files, function ($f) use ($dir) { return !file_is_unlisted($dir, $f); }));   // (an Only me folder is in nobody's ZIP but the owner's)
     $l = link_viewer();
     if ($l === null || ($l['zip']['mode'] ?? 'off') === 'off') return [];
     global $itemsData;
@@ -2277,7 +2253,7 @@ function archive_files_for_viewer($dir, $files) {
 }
 
 /** ?archive[&folder=...]: the originals of this gallery or folder as one ZIP. $files is every file the visitor may see;
- *  $folder is the folder asked for (null for the whole gallery). The owner and the private-view password get files exactly as
+ *  $folder is the folder asked for (null for the whole gallery). The owner gets files exactly as
  *  they are; someone using a share link gets what the link allows, with any location the gallery hides taken out. */
 function run_archive_route($dir, $files, $folder, $rootTitle, $folderName) {
     send_sensitive_page_headers();
@@ -2332,7 +2308,7 @@ function run_archive_route($dir, $files, $folder, $rootTitle, $folderName) {
     header('X-Accel-Buffering: no');
     header('Cache-Control: no-store');
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'HEAD') return;
-    if (($linkNote = visitor_logged_link(!is_revealed())) !== null) {   // noted in the link's (or the private view's) log: one line for the ZIP, each file as saved (a ZIP is something the link grants; with the private-view sign-in it is theirs)
+    if (($linkNote = visitor_logged_link(true)) !== null) {   // noted in the link's log: one line for the ZIP, each file as saved (a ZIP is something the link grants)
         $pairs = [['z', ($folder ?? '') . "\0" . count($entries)]];
         foreach ($entries as $e) $pairs[] = ['d', $e['rel']];
         link_queue_deliveries($linkNote, $pairs);
@@ -2379,7 +2355,7 @@ function serve_original_download($dir, $filename, $validFiles, $itemsData = []) 
     shell_frame_headers();   // (a download may sit in this site's own admin frame, as it does on a desktop; no other site may frame it)
     header('Content-Disposition: attachment; filename="' . $ascii . '"; filename*=UTF-8\'\'' . rawurlencode($name));
     header('X-Content-Type-Options: nosniff');
-    if (($linkNote = visitor_logged_link(link_grants_delivery($dir, $filename, $itemsData, true))) !== null) link_queue_delivery($linkNote, 'd', $filename);   // saved: noted in the link's (or the private view's) log (a download only the link's rule allows, a private photo or a public one the gallery's own rule does not give, is the link's whichever navigation; one the gallery gives anyone follows the navigation)
+    if (($linkNote = visitor_logged_link(link_grants_delivery($dir, $filename, $itemsData, true))) !== null) link_queue_delivery($linkNote, 'd', $filename);   // saved: noted in the link's log (a download only the link's rule allows, a private photo or a public one the gallery's own rule does not give, is the link's whichever navigation; one the gallery gives anyone follows the navigation)
     if (!send_original_for_visitor($srcPath, $filename, $itemsData)) http_response_code(404);
 }
 
@@ -4452,13 +4428,8 @@ if (request_route() === 'admin') {
 $allFiles = $files;
 changes_check($dir, $allFiles, !is_admin_browser());   // (every page of the gallery looks at what changed on disk: the owner's every time, a visitor's at most once a minute)
 backup_after_response($dir, $allFiles);   // (the same, for the public pages)
-// Whether anything in the gallery is private: the lock in the icon strip only appears when there is something to unlock.
-$hasPrivateItems = false;
-foreach ($allFiles as $privateProbe) {
-    if (file_is_hidden($dir, $privateProbe, $itemsData)) { $hasPrivateItems = true; break; }
-}
 
-// Private view, for everything from here on (the public page, ?track=,
+// Private items, for everything from here on (the public page, ?track=,
 // ?folder=): a hidden item — or an entirely-hidden folder-group — is
 // removed from $groups/$files outright for an unrevealed visitor, not
 // merely skipped in a display loop. That's what makes every downstream
@@ -4470,8 +4441,8 @@ foreach ($allFiles as $privateProbe) {
 // every member of a group ends up hidden, the group itself disappears
 // here too, rather than rendering an empty "0 photos" box, which would
 // be its own tell that something's being withheld.
-if (is_admin_browser() || (!is_revealed() && ($linkHere = link_viewer()) !== null && ($linkHere['scope']['type'] ?? 'all') !== 'all')) link_scan_ambiguity($dir, $allFiles);   // (the owner's own look keeps the list current too, so a photo address in a copied folder is refused by the pictures as well)   // a folder copied with its id is shown to nobody
-if (!is_admin_browser()) {   // (someone with the private-view password is filtered too, but only of what is Only me: viewer_may_see_item says so)
+if (is_admin_browser() || (($linkHere = link_viewer()) !== null && ($linkHere['scope']['type'] ?? 'all') !== 'all')) link_scan_ambiguity($dir, $allFiles);   // (the owner's own look keeps the list current too, so a photo address in a copied folder is refused by the pictures as well)   // a folder copied with its id is shown to nobody
+if (!is_admin_browser()) {
     foreach ($groups as $key => $groupFiles) {
         $visibleMembers = array_values(array_filter($groupFiles, function ($f) use ($dir, $itemsData, $photoPass) {
             return $photoPass !== null ? $f === $photoPass : (viewer_may_see_item($dir, $f, $itemsData) && !quiet_hidden_for_visitor($dir, $f, $itemsData));   // (opened by its own address: that photo, not the gallery's public rest; and an Unlisted folder's photos are left out of every list a visitor is given, unless the page is inside it or a link names it)
@@ -4499,7 +4470,7 @@ if (!is_admin_browser()) {   // (someone with the private-view password is filte
         if (isset($groups[$looseKey])) $looseKey = $photoPass;
         $groups[$looseKey] = [$photoPass];
         $fileToGroupKey[$photoPass] = $looseKey;
-    } elseif (($pickLink = link_viewer()) !== null && !is_revealed()) {
+    } elseif (($pickLink = link_viewer()) !== null) {
         $pickedOut = [];
         foreach ($folderGroupKeys as $folderKey => $_true) {
             if (!isset($groups[$folderKey])) continue;
@@ -4749,10 +4720,8 @@ function data_write_failure_text($folder = 'this folder') {
 /* -----------------------------------------------------------------------
  * Admin auth: HTTP Basic Auth (checked with hash_equals — no timing
  * leak), an HTTPS requirement, a session-carried CSRF token for the
- * actual save actions, and a failed-attempt throttle shared with any
- * future second password this script grows (see ADMIN_PASSWORD's own
- * doc comment above; PRIVATE_VIEW_PASSWORD, when it exists, reuses this
- * unchanged).
+ * actual save actions, and a failed-attempt throttle (see ADMIN_PASSWORD's own
+ * doc comment above).
  * ----------------------------------------------------------------------- */
 
 /** True for a request this script considers already-local — the one
@@ -4858,7 +4827,7 @@ function login_throttle_record_success($rootDir, $realm, $ip) {
     });
 }
 
-/** Headers for every admin / private-view response: it can't be put in
+/** Headers for every admin and sign-in response: it can't be put in
  *  someone else's frame (clickjacking a "Hide folder" button), must never
  *  be cached (it lists everything, hidden items included), and its forms
  *  may only post back to this site. */
@@ -4874,13 +4843,12 @@ function send_sensitive_page_headers() {
 function send_viewer_aware_cache_headers() {
     link_nav_mode();   // (decides, and sets the navigation cookie, before anything is sent)
     header('Vary: Cookie', false);   // (added, not replacing: nav_top may have said the page varies on Sec-Fetch-Site too)
-    if (is_revealed() || link_viewer() !== null) {
+    if (is_admin_browser() || link_viewer() !== null) {
         header('Cache-Control: private, no-store');
     }
-    // The page as the owner sees it (his lock, cover and share buttons, and the token that makes them work) and as a private-view visitor sees
-    // it (private photos in it) is not for another site to frame and have someone press things in: only this site may. The same words the admin
+    // The page as the owner sees it (the lock, cover and share buttons, the token that makes them work, private photos in it) is not for another site to frame and have someone press things in: only this site may. The same words the admin
     // page inside the shell already sends. A stranger's page and a link guest's say nothing: embedding those is wanted one day (ROADMAP).
-    if (is_admin_browser() || is_revealed()) {
+    if (is_admin_browser()) {
         header('X-Frame-Options: SAMEORIGIN');
         header("Content-Security-Policy: frame-ancestors 'self'; base-uri 'none'; form-action 'self'; object-src 'none'");
     }
@@ -5129,7 +5097,7 @@ function browser_housekeeping() {
             foreach ($d as $k => $r) {
                 if (!is_array($r)) { unset($d[$k]); continue; }
                 $kind = (string) ($r['kind'] ?? '');
-                $m = in_array($kind, ['owner', 'view'], true) ? browser_marker($kind) : '';
+                $m = $kind === 'owner' ? browser_marker($kind) : '';
                 $expired = (int) ($r['exp'] ?? 0) <= $now;
                 if ($expired || $m === '' || !hash_equals($m, (string) ($r['pw'] ?? ''))) {
                     $moved[] = [(string) $k, $r, $expired ? 'expired' : 'password', $expired ? (int) $r['exp'] : $now];
@@ -5180,7 +5148,7 @@ function browser_housekeeping() {
 
 /** The ended browsers for the list, newest first. */
 function browser_ended_rows() {
-    $rows = array_values(array_filter((array) (signin_log_read()['ended'] ?? []), 'is_array'));
+    $rows = array_values(array_filter((array) (signin_log_read()['ended'] ?? []), fn ($r) => is_array($r) && ($r['kind'] ?? '') === 'owner'));
     usort($rows, fn ($a, $b) => (int) $b['ended'] <=> (int) $a['ended']);
     return $rows;
 }
@@ -6327,7 +6295,7 @@ function passkey_signin_route($dir) {
         echo json_encode(['ok' => false, 'again' => $why === 'challenge']);
         return;
     }
-    owner_signin_complete($dir, null, $verified);   // (a passkey the device let through without checking it was you signs in, but doesn't count for the sensitive changes)
+    owner_signin_complete($dir, $verified);   // (a passkey the device let through without checking it was you signs in, but doesn't count for the sensitive changes)
     echo json_encode(['ok' => true, 'to' => './' . login_return_query()]);
 }
 
@@ -6426,14 +6394,13 @@ function passkey_admin_action($action) {
 
 /** The one step every owner sign-in ends in (the admin password at ?admin or at ?reveal, or a passkey): a fresh admin session (a new id), the
  *  browser's token, the lockout cleared, and the time of the sign-in (owner_signin_is_fresh). */
-function owner_signin_complete($dir, ?array $upgraded = null, $verified = true) {   // ($upgraded: what upgrade_plaintext_passwords() already answered in this request; it can only make the change once. $verified: false for a passkey the device let through without checking the person)
+function owner_signin_complete($dir, $verified = true) {   // ($verified: false for a passkey the device let through without checking the person)
     admin_start_session();
     session_regenerate_id(true);
-    if ($upgraded === null) $upgraded = upgrade_plaintext_passwords();
-    $_SESSION['admin_auth'] = admin_session_marker($upgraded['ADMIN_PASSWORD'] ?? null);
+    $_SESSION['admin_auth'] = admin_session_marker();
     if ($verified) $_SESSION['signin_fresh'] = time(); else unset($_SESSION['signin_fresh']);
     login_throttle_record_success($dir, 'admin', client_ip());
-    set_admin_reveal_cookie($upgraded['ADMIN_PASSWORD'] ?? null);
+    set_admin_reveal_cookie();
     admin_session_bind(true);
 }
 /* -----------------------------------------------------------------------
@@ -6441,8 +6408,8 @@ function owner_signin_complete($dir, ?array $upgraded = null, $verified = true) 
  * (password_hash), so a copy of that file — a backup, a zip, a repository, a
  * server that sends .php files as text — does not hand over the password
  * itself, only something that has to be guessed at one try at a time. A
- * password written there in plain text still works (hand-edited files, older
- * versions); the first successful sign-in replaces it with its hash.
+ * value that is not a hash (typed into the file by hand) signs nobody in, and the Health check says so: the way to a new password is
+ * to delete the line and open ?admin (it asks for the code in gallery-setup-code.php).
  * ----------------------------------------------------------------------- */
 
 /** True if $v is a password hash made by password_hash(), not a password. */
@@ -6450,11 +6417,11 @@ function password_is_hashed($v) {
     return is_string($v) && $v !== '' && (password_get_info($v)['algo'] ?? null) !== null;
 }
 
-/** Does $supplied match the stored password: a hash (checked with
- *  password_verify) or, for a file not yet upgraded, the plain text. */
+/** Does $supplied match the stored password (a hash, checked with password_verify)? Never for a stored value that is not a hash. */
 function password_matches($stored, $supplied) {
     if (!is_string($stored) || $stored === '' || !is_string($supplied)) return false;
-    return password_is_hashed($stored) ? password_verify($supplied, $stored) : hash_equals($stored, $supplied);
+    if (!password_is_hashed($stored)) { password_verify($supplied, sprintf('$2y$%02d$', PASSWORD_BCRYPT_DEFAULT_COST) . str_repeat('.', 53)); return false; }   // (the same work as a real check, so the time taken says nothing)
+    return password_verify($supplied, $stored);
 }
 
 /** What the settings file keeps for a new password. */
@@ -6466,8 +6433,8 @@ function password_for_storage($plain) {
  *  file (.gallery-secret.php, answers 404 like the others). It keys four
  *  things only: the names of the thumbnails and clips, the cookies of people
  *  on a share link (and of Preview as a link), every Only me photo's own
- *  address, and the mark on Tidy up's backups. (Sign-ins and private-view
- *  sign-ins are stored tokens and do not use it.) $create makes it if it
+ *  address, and the mark on Tidy up's backups. (Sign-ins are stored tokens
+ *  and do not use it.) $create makes it if it
  *  doesn't exist; without it, a missing secret is just ''. A file that is
  *  there but holds no key is never replaced (a new key would change every
  *  Only me address without a word): see install_secret_damaged(). */
@@ -6496,47 +6463,6 @@ function install_secret_damaged() {
     return is_file($path) && !is_link($path) && install_secret() === '';
 }
 
-/** After a successful sign-in: any password the settings file still holds in
- *  plain text is replaced there by its hash (both at once, so one write).
- *  Returns the values now in force, name => stored value, for the passwords
- *  it changed ([] if none, or if the file can't be rewritten: then nothing
- *  changes and the plain text keeps working). */
-function upgrade_plaintext_passwords() {
-    $state = gallery_config_load();
-    if ($state['status'] !== 'ok') return [];
-    $names = [];
-    foreach (['ADMIN_PASSWORD', 'PRIVATE_VIEW_PASSWORD'] as $n) {
-        if (isset($state['cfg'][$n]) && is_string($state['cfg'][$n]) && $state['cfg'][$n] !== '' && !password_is_hashed($state['cfg'][$n])) $names[] = $n;
-    }
-    if (!$names || !is_writable(__DIR__)) return [];
-    $lock = @fopen(__FILE__, 'r');
-    if ($lock) flock($lock, LOCK_EX);
-    try {
-        $path = gallery_config_path();
-        $raw = @file_get_contents($path);
-        if ($raw === false) return [];
-        [$status, $cfg] = gallery_config_parse($raw);
-        if ($status !== 'ok') return [];
-        $changed = [];
-        foreach ($names as $n) {
-            // Only what the file still holds, unchanged since this request began.
-            if (($cfg[$n] ?? null) === $state['cfg'][$n]) { $cfg[$n] = password_for_storage($state['cfg'][$n]); $changed[$n] = $cfg[$n]; }
-        }
-        if (!$changed) return [];
-        $content = gallery_config_render($cfg);
-        if ($content === null) return [];
-        $tmp = $path . '.tmp.' . bin2hex(random_bytes(4));
-        if (@file_put_contents($tmp, $content, LOCK_EX) === false) { @unlink($tmp); return []; }
-        @chmod($tmp, 0600);
-        [$roundStatus, $roundTrip] = gallery_config_parse((string) @file_get_contents($tmp));
-        ksort($roundTrip); ksort($cfg);
-        if ($roundStatus !== 'ok' || $roundTrip !== $cfg || !@rename($tmp, $path)) { @unlink($tmp); return []; }
-        return $changed;
-    } finally {
-        if ($lock) { flock($lock, LOCK_UN); fclose($lock); }
-    }
-}
-
 /** The admin's session is good when (1) it carries the marker of the current admin password, (2) it was used within the last four hours
  *  (a session left alone that long is over, whatever its cookie says), and (3) the browser also carries a good owner's sign-in token, and
  *  it is the very token the session was made with. So ending a browser in Settings (or signing it out, or changing the password) ends its
@@ -6562,27 +6488,26 @@ function admin_session_bind($rebind = false) {
 }
 
 /* -----------------------------------------------------------------------
- * Browsers that are signed in. The owner and anyone given the private-view password are each recognised by one cookie
+ * Browsers that are signed in. Each browser the owner signs in on is recognised by one cookie
  * (REVEAL_COOKIE_NAME) that holds a random token. The server keeps only the token's hash (.gallery-browsers.php), with who it is for
- * ('owner' or 'view'), when it was made and last used, when it ends, a short label for the device ("iPhone · Safari") and a mark of the
+ * ('owner'), when it was made and last used, when it ends, a short label for the device ("iPhone · Safari") and a mark of the
  * password it was made under. So a token can't be forged, Log out ends that browser's for good, the owner can end any one from
- * Settings, and changing a password ends every token made under the old one. A token lasts ADMIN_STAY_SIGNED_IN_DAYS (the owner) or
- * PRIVATE_VIEW_SIGNED_IN_DAYS (a guest) from the last visit; 0 is until the browser closes (and, on the server, a day).
+ * Settings, and changing a password ends every token made under the old one. A token lasts ADMIN_STAY_SIGNED_IN_DAYS
+ * from the last visit; 0 is until the browser closes (and, on the server, a day).
  * ----------------------------------------------------------------------- */
 function browsers_path() {
     return __DIR__ . '/.gallery-browsers.php';
 }
 
 function browser_days($kind) {
-    return $kind === 'owner' ? ADMIN_STAY_SIGNED_IN_DAYS : PRIVATE_VIEW_SIGNED_IN_DAYS;
+    return ADMIN_STAY_SIGNED_IN_DAYS;
 }
 
 /** What a token carries to show which password it was made under ($stored: the stored password, passed right after it changed, when
  *  the constant may still hold the old one). '' when there is no such password, so no token of that kind can be good. */
 function browser_marker($kind, $stored = null) {
-    if ($kind === 'owner') return ($stored ?? ADMIN_PASSWORD) === '' ? '' : admin_session_marker($stored);
-    $pw = $stored ?? PRIVATE_VIEW_PASSWORD;
-    return $pw === '' ? '' : hash('sha256', 'view|' . $pw . '|' . __DIR__);
+    if ($kind !== 'owner') return '';
+    return ($stored ?? ADMIN_PASSWORD) === '' ? '' : admin_session_marker($stored);
 }
 
 /** A short, plain name for the device that is asking ("iPhone · Safari"), for the owner's list. Never the raw user-agent. */
@@ -6598,7 +6523,7 @@ function browser_cookie($token, $expiresAt) {
     setcookie(REVEAL_COOKIE_NAME, $token, ['expires' => $expiresAt, 'path' => gallery_cookie_path(), 'secure' => is_https_request(), 'httponly' => true, 'samesite' => 'Lax']);
 }
 
-/** The signed-in browser this request is: ['hash', 'kind' => 'owner'|'view', 'rec'], or null (no cookie, not genuine, ended, expired, made under a
+/** The signed-in browser this request is: ['hash', 'kind' => 'owner', 'rec'], or null (no cookie, not genuine, ended, expired, made under a
  *  password that has changed since, or signed out just now because of a flag). A request from a different address or as a different device
  *  than the browser's last one is noted in its history (browser_note_event); otherwise once an hour of use its last-seen time and end move on. */
 function browser_lookup($reset = false) {
@@ -6610,7 +6535,7 @@ function browser_lookup($reset = false) {
     if (!is_string($c) || !preg_match('/^[0-9a-f]{64}$/', $c)) return null;
     $h = hash('sha256', $c);
     $r = json_file_read(browsers_path(), [])[$h] ?? null;
-    if (!is_array($r) || !in_array($r['kind'] ?? '', ['owner', 'view'], true) || (int) ($r['exp'] ?? 0) <= time()) return null;
+    if (!is_array($r) || ($r['kind'] ?? '') !== 'owner' || (int) ($r['exp'] ?? 0) <= time()) return null;
     $m = browser_marker($r['kind']);
     if ($m === '' || !hash_equals($m, (string) ($r['pw'] ?? ''))) return null;
     $found = ['hash' => $h, 'kind' => $r['kind'], 'rec' => $r];
@@ -6686,7 +6611,7 @@ function browser_rows() {
     browser_housekeeping();
     $me = browser_lookup(); $now = time(); $rows = [];
     foreach (json_file_read(browsers_path(), []) as $h => $r) {
-        if (!is_array($r) || !in_array($r['kind'] ?? '', ['owner', 'view'], true) || (int) ($r['exp'] ?? 0) <= $now || ($r['via'] ?? '') === 'script') continue;
+        if (!is_array($r) || ($r['kind'] ?? '') !== 'owner' || (int) ($r['exp'] ?? 0) <= $now || ($r['via'] ?? '') === 'script') continue;
         $m = browser_marker($r['kind']);
         if ($m === '' || !hash_equals($m, (string) ($r['pw'] ?? ''))) continue;
         $id = substr((string) $h, 0, 12);
@@ -7021,43 +6946,20 @@ function render_https_required_page() {
 }
 
 /* -----------------------------------------------------------------------
- * Private view: a hidden item (or an entirely hidden folder-group) is
- * omitted from the public page outright, for any visitor without a
- * valid "reveal" — either the ?reveal password, or a valid admin login
- * (one-directional: admin implies revealed, revealed never implies
- * admin). The reveal cookie holds a random token that the server
- * recognises (see "Browsers that are signed in"), so one browser can be
- * signed out without touching any other; a visitor who never entered a
- * real password has no way to produce a good one. Each item's restriction is a small named value ("public" /
- * "private"), not a bare boolean, so a second audience tier later is an
- * addition, not a rewrite of the flag itself.
+ * Private items: a private item (or a private folder) is left out of the public page outright, for anyone but the owner (and what a
+ * share link grants its people). The owner is recognised by the sign-in token in REVEAL_COOKIE_NAME (see "Browsers that are signed in"),
+ * so one browser can be signed out without touching any other. Each item's restriction is a small named value ("public" / "private"),
+ * not a bare boolean.
  * ----------------------------------------------------------------------- */
 
-/** Sets the private-view token, after a successful ?reveal login: this browser is then recognised as a guest for PRIVATE_VIEW_SIGNED_IN_DAYS
- *  (see "Browsers that are signed in"). A plain cookie, not a PHP session, since this has to survive on the *public*, unauthenticated
- *  page view, not just inside ?admin/?reveal themselves. */
-function set_reveal_cookie($stored = null) {
-    if (PRIVATE_VIEW_PASSWORD === '' && $stored === null) return;
-    browser_issue('view', $stored);
-}
-
-/** Makes sure this browser carries the owner's token, on every authenticated admin request: it is how "a valid admin login counts as
- *  revealed too" works, so the owner sees their own hidden items (in the admin's thumbnails and when browsing the plain gallery) without a
- *  second credential, and without needing a private-view password to exist. $password is passed only right after the password was just
- *  set or changed, when the constant still holds the old value: that always makes a new token. */
+/** Makes sure this browser carries the owner's token, on every authenticated admin request: it is how a valid admin login lets the owner
+ *  see their own private items (in the admin's thumbnails and when browsing the plain gallery). $password is passed only right after the
+ *  password was just set or changed, when the constant still holds the old value: that always makes a new token. */
 function set_admin_reveal_cookie($password = null) {
     if (ADMIN_PASSWORD === '' && $password === null) return;
     $b = browser_lookup();
     if ($password === null && $b !== null && $b['kind'] === 'owner') return;   // (already the owner's; its end slides with use)
     browser_issue('owner', $password, $password === null && (isset($_SERVER['PHP_AUTH_PW']) || isset($_SERVER['PHP_AUTH_USER'])) && !(session_status() === PHP_SESSION_ACTIVE && admin_session_authed()));
-}
-
-/** True if this visitor can see hidden items: they carry a good token, either the guest's (from ?reveal) or the owner's (from an ?admin
- *  login). With neither password set, no token can be good, so a hidden item simply stays hidden: the same closed-by-default
- *  posture as every other gate in this script. */
-function is_revealed() {
-    if (link_preview() !== null) return false;   // while previewing a link this browser is not the owner's (gallery and media pages only)
-    return browser_lookup() !== null;
 }
 
 /** Normalizes a stored restriction value to exactly "inherit", "public",
@@ -7319,9 +7221,9 @@ function folder_private_first_href($dir, $folderPath) {
  *  So hidden items are private and never stored. */
 function file_cache_control($dir, $file, $itemsData) {
     if (file_is_hidden($dir, $file, $itemsData)) return 'private, no-store';
-    // A public photo's full-size file still carries its location for someone trusted with every location (the owner, the private-view password, a link set to show
+    // A public photo's full-size file still carries its location for someone trusted with every location (the owner, or a link set to show
     // every location) while a stranger gets a copy with it taken out, at the same address: the trusted one must never be kept by a cache shared with strangers.
-    if (is_admin_browser() || is_revealed() || viewer_sees_all_locations($file)) { header('Vary: Cookie', false); return 'private, max-age=31536000, immutable'; }   // (varies on who asks: the same browser must not reuse it after signing out)
+    if (is_admin_browser() || viewer_sees_all_locations($file)) { header('Vary: Cookie', false); return 'private, max-age=31536000, immutable'; }   // (varies on who asks: the same browser must not reuse it after signing out)
     return 'public, max-age=31536000, immutable';
 }
 
@@ -7331,7 +7233,7 @@ function folder_is_private($dir, $folderPath) {
 }
 
 /** May this visitor read what was written about a folder (its description, its dates, its notes file)? Only when they may see the whole folder:
- *  the folder is not private (nor is one above it), or they have the private-view password, or their link covers the folder itself (an Everything
+ *  the folder is not private (nor is one above it), or their link covers the folder itself (an Everything
  *  link covers every folder but an Only me one), or they are the owner. Someone who reaches only something inside it (a subfolder, a photo,
  *  a photo switched to public inside a private folder) is shown the folder's name and the pictures they may see, not what was written about all of it.
  *  Judged for the viewer the page is for (the owner previewing a link is the link's guest). */
@@ -7341,11 +7243,11 @@ function folder_words_visible($dir, $folderRel) {
     if (isset($memo[$folderRel])) return $memo[$folderRel];
     if (!folder_is_private($dir, $folderRel)) return $memo[$folderRel] = true;
     $link = link_viewer();
-    if ($link !== null && !is_revealed()) {
+    if ($link !== null && !is_admin_browser()) {
         $covered = link_folder_reachable($link, $dir, $folderRel) && !(($link['scope']['type'] ?? '') === 'all' && folder_is_unlisted($dir, $folderRel));
         return $memo[$folderRel] = $covered;
     }
-    return $memo[$folderRel] = is_admin_browser() || is_revealed();
+    return $memo[$folderRel] = is_admin_browser();
 }
 
 /** One folder's own restriction, read once per request — file_is_hidden()
@@ -7662,13 +7564,7 @@ function link_is_live($l, $now = null) { return in_array(link_state($l, $now), [
  * Tidy up removes it.) */
 function link_is_public_log($l) { return is_array($l) && ($l['kind'] ?? '') === 'public'; }
 
-/** The private-view visitors' log: people who came in with the private-view password are logged like someone on a link, under the fixed source PRIVATE_LOG_ID
- *  (shown as "Private view"). Like the public address's, it is never a link anyone can use. */
-function link_is_private_log($l) { return is_array($l) && ($l['kind'] ?? '') === 'private'; }
-function private_log_link() { return ['id' => PRIVATE_LOG_ID, 'label' => 'Private view', 'token' => '', 'kind' => 'private']; }
-
-/** Who the server notes deliveries for, and whose page reports to the log: someone on a share link (under that link, even when they also hold the private-view password), or
- *  someone who came in with the private-view password (under "Private view"). Never the owner, a link being previewed, or when the log can't be kept here. */
+/** Who the server notes deliveries for, and whose page reports to the log: someone on a share link (under that link). Never the owner, a link being previewed, or when the log can't be kept here. */
 function visitor_logged_link($byGrant = false) {
     // $byGrant: the delivery was made under what the link GRANTS (a ZIP its rule allows, a private photo only it shows), so it is the link's log whichever navigation
     // the person is in; without it, the log follows the navigation: the link's while in the link's view, the open gallery's (public log, if on) while not.
@@ -7678,13 +7574,13 @@ function visitor_logged_link($byGrant = false) {
     $ready = isset($GLOBALS['files']) || link_viewer() === null;   // (not remembered while the gallery's lists are not ready: a link holder's navigation is not settled until they are)
     if (link_preview() !== null || is_admin_browser() || !visitlog_ready()) $r = null;
     elseif (($lv = link_viewer()) !== null && ($byGrant || link_nav_is_link())) $r = $lv;
-    else $r = is_revealed() ? private_log_link() : null;
+    else $r = null;
     if ($ready) $memo[$k] = $r;
     return $r;
 }
 /** Is this delivery of something the share link COVERS (it allows the item)? Then it is the link's log whichever navigation the person is in: what the link covers is the
  *  link's activity wherever they are standing, and the rest of the gallery is the public address's. Something it does not cover (an Only me photo opened by its code,
- *  what a private-view sign-in gives) is not the link's. */
+ *  is not the link's. */
 function link_grants_delivery($dir, $file, $itemsData, $download = false) {
     $lv = link_viewer();
     return $lv !== null && link_allows_item($lv, $dir, $file, $itemsData);
@@ -7696,12 +7592,12 @@ function visitor_log_link() {
     return public_log_wanted() ? public_log_link() : null;
 }
 
-/** Is this visitor one the public address's log should record? Not the owner, nor the private-view password, nor someone using a share
+/** Is this visitor one the public address's log should record? Not the owner, nor someone using a share
  *  link (they have their own log), nor a link-preview bot. */
 function public_log_wanted() {
     static $w = null;
     if ($w !== null) return $w;
-    $v = LOG_PUBLIC_VISITS && visitlog_ready() && !link_nav_is_link() && !is_revealed() && !is_admin_browser() && link_preview() === null && !is_bot_request();
+    $v = LOG_PUBLIC_VISITS && visitlog_ready() && !link_nav_is_link() && !is_admin_browser() && link_preview() === null && !is_bot_request();
     if (isset($GLOBALS['files']) || link_viewer() === null) $w = $v;   // (not remembered while the gallery's lists are not ready: the navigation of a link's holder is not settled until they are)
     return $v;
 }
@@ -7750,8 +7646,8 @@ function link_viewer() {
     if (!is_array($l) || link_is_public_log($l) || !isset($l['token']) || !hash_equals(link_cookie_value($l), $cookie) || !link_is_live($l)) return null;
     return $link = $l;
 }
-/** A person in a share link's view (not the open gallery), and not someone with the owner's or the private-view sign-in: the page shows them none of the sign-in controls. */
-function viewer_is_link() { return !is_revealed() && link_viewer() !== null && link_nav_is_link(); }
+/** A person in a share link's view (not the open gallery), and not the owner: the page shows them none of the sign-in controls. */
+function viewer_is_link() { return !is_admin_browser() && link_viewer() !== null && link_nav_is_link(); }
 
 /* Link view: what a link's cookie GRANTS (content) and how far its holder may WANDER (navigation) are two separate things.
  *  - Content: link_viewer() says which link's grants apply to this browser (its hidden photos, the private folders it covers, its downloads...).
@@ -8188,8 +8084,8 @@ function photo_address_resolve($dir, $files, $itemsData, $token) {
 function photo_address_translate($dir, $files, $itemsData) {
     $token = $_GET['link'] ?? null;
     if (!is_string($token) || preg_match('/^[A-Za-z0-9]{8}$/D', $token) !== 1) return false;
-    if (gallery_is_closed() && !is_revealed() && !is_admin_browser() && link_viewer() === null) return false;
-    if (!is_admin_browser() && !is_revealed() && !login_throttle_allows($dir, 'link', client_ip())) return false;
+    if (gallery_is_closed() && !is_admin_browser() && link_viewer() === null) return false;
+    if (!is_admin_browser() && !login_throttle_allows($dir, 'link', client_ip())) return false;
     if (is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token])) return false;   // (a real folder of that name is what the server would have shown)
     $rel = photo_address_resolve($dir, $files, $itemsData, $token);
     if ($rel === null) return false;
@@ -8231,8 +8127,8 @@ function photo_code_params_translate($dir, $mediaExtensions, $self) {
     foreach (['img', 'original', 'track', 'strip', 'video'] as $p) if (($_GET[$p] ?? null) === $k) $params[] = $p;
     if (request_route() === 'linklog' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') $params[] = 'photo';   // (the page's reports of that photo carry its code in k= and name the photo by it: see run_linklog_route)
     if (!$params) return;   // (an ordinary request names a path, never its own code: nothing is scanned for it)
-    if (gallery_is_closed() && !is_revealed() && !is_admin_browser() && link_viewer() === null) return;
-    if (!is_admin_browser() && !is_revealed() && !login_throttle_allows($dir, 'link', client_ip())) return;
+    if (gallery_is_closed() && !is_admin_browser() && link_viewer() === null) return;
+    if (!is_admin_browser() && !login_throttle_allows($dir, 'link', client_ip())) return;
     // These routes answer before the tree is scanned, so it is scanned here, for this request only (an Only me photo's page has a few: one for each picture it asks for)
     $files = flatten_folder_tree(merge_extra_folders(scan_folder_tree($dir, $mediaExtensions, $self), $mediaExtensions, $self));
     $inUnlisted = []; $unlisted = [];
@@ -8299,7 +8195,7 @@ function photo_pass_valid($dir, $file, $itemsData) {
     if ($fid !== '' && isset(link_ambiguous_set()[$fid])) return false;   // (a folder copied with its id: its photos' addresses open nothing until that is sorted, as at /photos/<code>)
     // The code can be tried here as well as at /photos/<code> (any request that names an Only me photo and carries one), so a visitor held back for
     // guessing is not asked at all. (A wrong code is counted at the end of the request, see 003, whether or not the photo it came with exists.)
-    if ($held === null) $held = !is_admin_browser() && !is_revealed() && !login_throttle_allows($dir, 'link', client_ip());
+    if ($held === null) $held = !is_admin_browser() && !login_throttle_allows($dir, 'link', client_ip());
     if ($held) return false;
     $want = photo_address_code($dir, $file, $itemsData);
     if ($want === '' || !hash_equals($want, $k)) return false;
@@ -8311,7 +8207,6 @@ function photo_pass_valid($dir, $file, $itemsData) {
 function viewer_may_see_item($dir, $file, $itemsData) {
     if (is_admin_browser()) return true;
     if (isset($_GET['k']) && photo_pass_valid($dir, $file, $itemsData)) return true;   // (an Only me photo, by its own address)
-    if (is_revealed()) return !file_is_unlisted($dir, $file);   // (what the private-view password opens is everything private except an Only me folder, which is the owner's alone)
     $l = link_viewer();
     if ($l !== null && link_nav_is_link() && link_shows_only_its_own($l) && !link_allows_item($l, $dir, $file, $itemsData)) return false;   // a link that shows only its own things: not the public rest of the gallery either, while in the link's view (the open gallery is not narrowed: the grants below still apply)
     if (!file_is_hidden($dir, $file, $itemsData)) return true;
@@ -8340,7 +8235,7 @@ function link_capability_allows($l, $cap, $dir, $file, $itemsData = null) {
     return false;
 }
 
-/** May this visitor download the original of an item they can see? The owner and the private-view password: always. Everyone
+/** May this visitor download the original of an item they can see? The owner: always. Everyone
  *  else: a public photo when the gallery lets visitors, a private one when their link says so. */
 /** Does the gallery's OWN rule let a stranger download this item's original (not a link's)? */
 function public_download_allows($dir, $file, $itemsData) {
@@ -8349,7 +8244,6 @@ function public_download_allows($dir, $file, $itemsData) {
 function viewer_may_download($dir, $file, $itemsData) {
     if (is_admin_browser()) return true;
     if (isset($_GET['k']) && photo_pass_valid($dir, $file, $itemsData)) return !empty(items_read(resolve_real_path($dir, unlisted_root_path($dir, $file)))['allowOriginals']);   // (a photo opened by its address: its Only me folder's own choice, not the gallery's)
-    if (is_revealed()) return !file_is_unlisted($dir, $file);
     $l = link_viewer();
     $publicOk = public_download_allows($dir, $file, $itemsData);
     // Someone using a share link is never worse off than a stranger: a PUBLIC item can be downloaded if the gallery's own rule or the link's allows it; a private
@@ -8390,9 +8284,9 @@ function download_folder_ids_ambiguous() {
     return $amb;
 }
 
-/** Does this visitor see every saved location (the owner, the private-view password, or a link that says so)? */
+/** Does this visitor see every saved location (the owner, or a link that says so)? */
 function viewer_sees_all_locations($file = null) {
-    if (is_revealed()) return true;
+    if (is_admin_browser()) return true;
     $l = link_viewer();
     if ($l === null || ($l['locations'] ?? 'public') !== 'all') return false;
     if (link_nav_is_link()) return true;   // (the link's view: as it always was)
@@ -8608,7 +8502,7 @@ function serve_link_picture($dir) {
     $none = function () { http_response_code(404); header('Cache-Control: no-store'); };
     $token = $_GET['linkpic'] ?? '';
     if (!is_string($token) || !ENABLE_SHARE_LINKS || !link_token_format_ok($token)) { if (is_string($token)) link_guess_failed($dir, $token); $none(); return; }
-    if (!is_admin_browser() && !is_revealed() && !login_throttle_allows($dir, 'link', client_ip())) { $none(); return; }
+    if (!is_admin_browser() && !login_throttle_allows($dir, 'link', client_ip())) { $none(); return; }
     $all = links_read(); $l = link_find_by_token($all, $token) ?? (link_find_by_alias($all, $token)[0] ?? null);   // (a kept old address of a link answers like its current one)
     if (!is_array($l) || !link_is_live($l)) { link_guess_failed($dir, $token); $none(); return; }
     $pick = empty($l['picture']) ? null : link_preview_picture($l, $dir);
@@ -8661,17 +8555,17 @@ function render_lockout_page($heading, $text, $seconds) {
         . '</div></body></html>';
 }
 
-/** Is this visitor held back for guessing? (You, and anyone with the private-view password, never are.) Says so with the page when they are. */
+/** Is this visitor held back for guessing? (You never are.) Says so with the page when they are. */
 function link_guess_locked($dir) {
-    if (is_admin_browser() || is_revealed() || login_throttle_allows($dir, 'link', client_ip())) return false;
+    if (is_admin_browser() || login_throttle_allows($dir, 'link', client_ip())) return false;
     render_link_locked_page($dir);
     return true;
 }
 
 /** A wrong address was tried. It counts against the visitor only when it is shaped like one (4 to 40 letters, digits and hyphens): that is what a
- *  guess looks like; a stray word or a mistyped bit of a web address is not held against anyone. You and the private-view password never count. */
+ *  guess looks like; a stray word or a mistyped bit of a web address is not held against anyone. You never count. */
 function link_guess_failed($dir, $token) {
-    if (is_admin_browser() || is_revealed() || !link_token_format_ok($token)) return;
+    if (is_admin_browser() || !link_token_format_ok($token)) return;
     login_throttle_record_failure($dir, 'link', client_ip(), LINK_GUESS_LIMIT);
 }
 
@@ -8687,7 +8581,7 @@ function tidy_word_is_link_or_signin($token) {
  *  they may see. A private, Only me or empty folder, a directory that is no gallery folder, and anything at all for a stranger to a closed gallery
  *  are answered as a name that is not there (or which names exist would show). The owner may open any. */
 function link_word_folder_open($dir, $token) {
-    $mayLook = !gallery_is_closed() || is_revealed() || is_admin_browser() || link_viewer() !== null;   // (a closed gallery doesn't tell a stranger which folders exist)
+    $mayLook = !gallery_is_closed() || is_admin_browser() || link_viewer() !== null;   // (a closed gallery doesn't tell a stranger which folders exist)
     if ($mayLook && !is_admin_browser() && (is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token])) && folder_is_unlisted($dir, $token)) $mayLook = false;   // (nor does it say an Only me folder is there: it answers as for a name that isn't)
     $isFolder = is_dir($dir . '/' . $token) || isset(gallery_mounts()[$token]);
     if ($isFolder && $mayLook && !is_admin_browser()) {
@@ -8924,26 +8818,19 @@ function order_folder_children($dir, $prefix, $names) {
 }
 
 /**
- * ?reveal — the only thing that invokes a real HTTP Basic Auth prompt
- * for PRIVATE_VIEW_PASSWORD. Same HTTPS requirement and failed-attempt
- * throttle as ?admin (a separate throttle realm, so failures on one
- * password never lock out the other). On success, sets the reveal
- * cookie and redirects back to the bare URL — dropping ?reveal from the
- * address bar, not just leaving it there, so "bookmark the plain gallery
- * link afterward" is literally true.
+ * ?reveal: the owner's sign-in from the gallery itself (the title leads here), which brings them back to the very page they were on,
+ * signed in. The same HTTPS requirement and failed-attempt throttle as ?admin (it counts against the admin's as well). It also takes
+ * the gallery's own sign-out (the lock).
  */
 function run_reveal_route($dir) {
     send_sensitive_page_headers();
-    // One sign-in for the lock in the icon strip: the private-view password shows the private items, the admin password
-    // signs in to the admin. Either alone is enough for the form to exist.
-    if (PRIVATE_VIEW_PASSWORD === '' && ADMIN_PASSWORD === '') {
+    if (ADMIN_PASSWORD === '') {
         http_response_code(404);
         return;
     }
     // Back to the very same page the visitor came from: a folder, an open photo, the open map.
     $backPage = login_return_query();
-    // The lock in the icon strip, when it is open, locks the private items again: whoever is signed in (a viewer with the
-    // private-view password, or the owner signed in to the admin) is signed out of this browser.
+    // The lock, when it is open, signs the owner out of this browser.
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['logout'])) {
         // Only the gallery's own page may end a sign-in: a form on another site (or a link someone else sent) that posts here is refused,
         // and nothing is signed out. A browser that doesn't say where a request came from (an older one) is let through, as before.
@@ -8975,7 +8862,6 @@ function run_reveal_route($dir) {
     }
     if (isset($_GET['pk'])) { passkey_signin_route($dir); return; }   // (the sign-in page's passkey: a challenge, then the browser's answer)
     $ip = client_ip();
-    // One plain prompt, whichever password it turns out to be.
     $heading = 'Enter your access code';
     $prompt = '';
     // The form is the normal way in; a Basic Authorization header (a script,
@@ -8985,20 +8871,19 @@ function run_reveal_route($dir) {
     $pass = $_SERVER['PHP_AUTH_PW'] ?? null;
     $formPass = login_form_password();
     $supplied = $formPass ?? $pass;
-    // Both passwords are guessed at through this one box, so a visitor who keeps failing is held back from the admin
-    // sign-in as well (per address), and the admin's own lockout holds here too. Only an attempt is refused: just
+    // A visitor who keeps failing here is held back from the admin's own sign-in as well (per address), and the admin's lockout
+    // holds here too. Only an attempt is refused: just
     // looking at the form never is.
     $attempting = $formPass !== null || isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']);
-    if ($attempting && (!login_throttle_allows($dir, 'reveal', $ip) || (ADMIN_PASSWORD !== '' && !login_throttle_allows($dir, 'admin', $ip)))) {
+    if ($attempting && (!login_throttle_allows($dir, 'reveal', $ip) || !login_throttle_allows($dir, 'admin', $ip))) {
         render_lockout_page('Out of focus for a moment', 'Too many tries from your connection. Hold still for a moment.', max(login_throttle_wait($dir, 'reveal', $ip), login_throttle_wait($dir, 'admin', $ip)));
         return;
     }
     $asAdmin = is_string($supplied) && ADMIN_PASSWORD !== '' && password_matches(ADMIN_PASSWORD, $supplied) && !passkeys_only_active();   // (the password is checked first either way, so the time taken says nothing about the switch)   // (with Sign in with passkeys only on, the admin password is refused like a wrong one)
-    $asViewer = !$asAdmin && is_string($supplied) && PRIVATE_VIEW_PASSWORD !== '' && password_matches(PRIVATE_VIEW_PASSWORD, $supplied);
-    if (!$asAdmin && !$asViewer) {
+    if (!$asAdmin) {
         if (isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']) || $formPass !== null) {
             login_throttle_record_failure($dir, 'reveal', $ip);
-            if (ADMIN_PASSWORD !== '') login_throttle_record_failure($dir, 'admin', $ip);
+            login_throttle_record_failure($dir, 'admin', $ip);
         }
         if ($formPass === null && (isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']))) {
             // A wrong saved Basic password (see admin_reject_saved_credentials): the form, never a challenge.
@@ -9010,17 +8895,9 @@ function run_reveal_route($dir) {
         return;
     }
     login_throttle_record_success($dir, 'reveal', $ip);
-    // A password still in plain text in the settings file becomes a hash now (everything below uses what is stored).
-    $upgraded = upgrade_plaintext_passwords();
-    if ($asAdmin) {
-        // The owner: a fresh admin session, exactly as the admin's own sign-in makes one, then back to the very page they
-        // were on (the title leads on to the admin).
-        owner_signin_complete($dir, $upgraded);
-        header('Location: ./' . $backPage, true, 303);
-        return;
-    }
-    set_reveal_cookie($upgraded['PRIVATE_VIEW_PASSWORD'] ?? null);
-    header('Location: ./' . $backPage, true, 302);
+    // A fresh admin session, exactly as the admin's own sign-in makes one, then back to the very page they were on.
+    owner_signin_complete($dir);
+    header('Location: ./' . $backPage, true, 303);
 }
 
 /* -----------------------------------------------------------------------
@@ -9155,11 +9032,10 @@ function collection_is_own_address($rec, $path) {
     return is_array($rec) && ($rec['parentPath'] ?? '') !== '' && $path !== ($rec['path'] ?? '');
 }
 
-/** May this visitor see this collection at all (its own card and page)? A private one is for the owner, the people who have the private-view
- *  password, and people on a share link that names it or is for everything; whoever may not sees nothing of it, not even that it is there. A link that
+/** May this visitor see this collection at all (its own card and page)? A private one is for the owner and people on a share link that names it or is for everything; whoever may not sees nothing of it, not even that it is there. A link that
  *  limits what is seen shows only the collections it names. */
 function collection_viewer_sees($rec) {
-    if (is_revealed()) return true;
+    if (is_admin_browser()) return true;
     $l = link_viewer();
     if ($l !== null) {
         $type = $l['scope']['type'] ?? 'all';
@@ -9763,7 +9639,7 @@ function items_get_all_for_files($dir, $files) {
 /** The gates (global constant, folder toggle, per-photo tri-state) that
  *  decide whether a visitor sees this photo's location — see
  *  ENABLE_PHOTO_LOCATION's own doc comment for the full reasoning. Someone
- *  signed in (the owner, or with the private-view password) sees the
+ *  signed in (the owner) sees the
  *  location of every photo that has one, whatever its folder or its own
  *  switch says: those switches are about what visitors who aren't signed
  *  in are shown. The global constant still switches the whole feature off
@@ -10749,7 +10625,7 @@ function media_sort_apply($files, $dir) {
     $byFolder = [];
     foreach ($files as $f) $byFolder[containing_folder_real_path($dir, $f)][] = $f;
     $scanned = PHOTO_SORT_ORDER === 'mtime' ? 'modified' : 'name';   // the order the scan already produced
-    $revealed = is_revealed();
+    $revealed = is_admin_browser();
     $result = [];
     foreach ($byFolder as $folderReal => $list) {
         $spec = media_sort_spec_for_folder($folderReal);
@@ -11913,7 +11789,7 @@ function admin_clean_text($value, $maxLen) {
 }
 
 /** The admin password rule: at least 8 characters, with a letter (either case) and a number. It is the one credential
- *  that can change the gallery. (The private-view password may be any length: it only unlocks looking.) */
+ *  that can change the gallery. */
 function admin_password_ok($pw) {
     return strlen($pw) >= 8 && preg_match('/[A-Za-z]/', $pw) && preg_match('/\d/', $pw);
 }
@@ -12321,7 +12197,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         if ($flag === 'private' && $names && file_is_unlisted($dir, $adminFolderPath === null ? $names[0] : $adminFolderPath . '/' . $names[0])) {   // (an Only me folder: there is no public or private there, only whether a photo's address works)
             $addrOff = $state === 'private' || ($state === null && $on);
             $text = $n === 1 ? 'The link of "' . $names[0] . '" is now ' . ($addrOff ? 'off' : 'on') . '.' : 'The links of ' . $n . ' photos are now ' . ($addrOff ? 'off' : 'on') . '.';
-        } elseif ($flag === 'private' && $on) $text .= ' Visitors can\'t see ' . ($n === 1 ? 'it' : 'them') . ' unless they have the private-view password.';
+        } elseif ($flag === 'private' && $on) $text .= ' Visitors can\'t see ' . ($n === 1 ? 'it' : 'them') . ' (a share link can still show ' . ($n === 1 ? 'it' : 'them') . ').';
         $locOut = [];
         if ($flag === 'location' && count($names) === 1) { $visNow = (string) ((items_read($adminFolderReal)['items'][$names[0]]['locationVisibility'] ?? 'inherit')); $locOut = ['locationOwn' => $visNow === 'show' || $visNow === 'hide' ? $visNow : '']; }   // (the photo's own choice after this press: "" when it follows its folder)
         return ['type' => 'ok', 'text' => $text] + $locOut;
@@ -12422,12 +12298,12 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             if ($hidden) { $data['restriction'] = 'private'; unset($data['quiet']); } else { unset($data['restriction'], $data['unlisted']); }   // (public again is not "Only me" either; a private folder is not Unlisted: the stricter one stands)
         });
         own_galleries_recompute($dir, $files);   // (a folder that was Unlisted is a gallery of its own by default; it is not any more, and the gallery's note of whether any folder is must follow)
-        return ['type' => 'ok', 'text' => 'This entire folder is now ' . ($hidden ? 'private: visitors need the private-view password to see it.' : 'public again.'),
+        return ['type' => 'ok', 'text' => 'This entire folder is now ' . ($hidden ? 'private: only you, and share links that include it, can see it.' : 'public again.'),
                 'counts' => folder_privacy_counts($dir, $files, $adminFolderPath)];
     }
 
     // Who can see this folder: one of four levels, from open to closed. Public; Unlisted (public, but left out of every list: `quiet`); Private (people with
-    // the private-view password and share links that include it); Only me (private plus the `unlisted` flag: the owner's alone, shared one photo at a time).
+    // share links that include it); Only me (private plus the `unlisted` flag: the owner's alone, shared one photo at a time).
     // Each level is the whole of what is stored for it, so moving between them never leaves a flag of another behind.
     if ($action === 'set_folder_visibility') {
         if ($adminFolderPath === null) return ['type' => 'error', 'text' => 'Not applicable at the root.'];
@@ -12458,15 +12334,15 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         own_galleries_recompute($dir, $files);   // (an Unlisted folder is a "Gallery of its own" unless the owner says otherwise)
         $texts = ['public' => 'This folder is public: it shows on the gallery\'s page like any other.',
                   'unlisted' => 'Unlisted: anyone with the folder\'s address can open it, but it is left out of every list (the gallery\'s page, the folders beside it, the map, counts, notes and ZIPs), and search engines are asked to skip it.',
-                  'private' => 'This entire folder is now private: visitors need the private-view password to see it.',
-                  'me' => 'Only me: only you can open this folder. Visitors and people with the private-view password see nothing of it.'];
+                  'private' => 'This entire folder is now private: only you, and share links that include it, can see it.',
+                  'me' => 'Only me: only you can open this folder. Visitors, and an "Everything" share link, see nothing of it.'];
         $ownNow = items_read($adminFolderReal)['ownGallery'] ?? null;
         return ['type' => 'ok', 'level' => $level, 'private' => $level === 'private' || $level === 'me', 'unlisted' => $level === 'me', 'quiet' => $level === 'unlisted',
                 'own' => ['on' => is_bool($ownNow) ? $ownNow : $level === 'unlisted', 'explicit' => is_bool($ownNow) ? ($ownNow ? 1 : 0) : -1, 'note' => own_gallery_note($level, is_bool($ownNow) ? $ownNow : null)],
                 'counts' => folder_privacy_counts($dir, $files, $adminFolderPath), 'text' => $texts[$level]];
     }
 
-    // Only me: private, and the contents are the owner's alone (someone with the private-view password does not see them either). It is
+    // Only me: private, and the contents are the owner's alone (an "Everything" share link does not see them either). It is
     // stored as private plus a flag, so a version that doesn't know the flag still keeps the folder private. Turning it off leaves the
     // folder private; the Private switch is what makes it public.
     if ($action === 'toggle_folder_unlisted') {
@@ -12479,8 +12355,8 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         if ($on) { install_secret(true); folder_id_stamp($adminFolderReal); }   // (what a photo's address is worked out from: so every photo in it has one from now on, with nothing to press)
         $private = item_restriction(items_read($adminFolderReal)) === 'private';
         return ['type' => 'ok', 'private' => $private, 'unlisted' => $on, 'counts' => folder_privacy_counts($dir, $files, $adminFolderPath),
-                'text' => $on ? 'Only me: only you can open this folder. Visitors and people with the private-view password see nothing of it.'
-                              : 'No longer Only me. The folder is still private, so people with the private-view password can open it.'];
+                'text' => $on ? 'Only me: only you can open this folder. Visitors, and an "Everything" share link, see nothing of it.'
+                              : 'No longer Only me. The folder is still private, so share links that include it can open it.'];
     }
 
     // An Only me folder's photo has an address (eight letters and digits) that opens that one photo for anyone who has it. This gives the
@@ -13792,8 +13668,8 @@ function visibility_descriptions() {
     return [
         'public' => 'Everyone can open it, and it shows in the gallery.',
         'unlisted' => 'Anyone with the address can open it, but it is not shown anywhere: not on the gallery\'s page, among the folders, on the map or in counts, and search engines are asked to skip it.',
-        'private' => 'Only you, people with the private-view password, and share links that include it. Everyone else gets "not found".',
-        'me' => 'Only you. Not even the private-view password opens it. You share it one photo at a time, with each photo\'s own address, or with a share link that picks this folder; an "Everything" share link leaves it out.',
+        'private' => 'Only you, and share links that include it. Everyone else gets "not found".',
+        'me' => 'Only you. You share it one photo at a time, with each photo\'s own address, or with a share link that picks this folder; an "Everything" share link leaves it out.',
     ];
 }
 
@@ -14332,7 +14208,7 @@ function gallery_setting_definitions() {
             ['name' => 'SORT_LOCATED_FIRST', 'in' => 'SORT_PRIORITY', 'type' => 'bool', 'label' => 'Photos with a location first',
              'help' => 'Photos whose location is shown come first (after videos).'],
             ['name' => 'SORT_PRIVATE_FIRST', 'in' => 'SORT_PRIORITY', 'type' => 'bool', 'label' => 'Private items first',
-             'help' => 'For you and private-view visitors; nobody else sees private items.'],
+             'help' => 'For you; nobody else sees private items (a share link can show some).'],
             ['name' => 'SHOW_SORT_BUTTON', 'type' => 'bool', 'label' => 'Sort button',
              'help' => 'Lets visitors reorder the photos (left out where a notes file places the photos).'],
         ]],
@@ -14357,11 +14233,11 @@ function gallery_setting_definitions() {
         ]],
         ['title' => 'Visitors and logs', 'items' => [
             ['name' => 'TRACK_VIEWS', 'type' => 'bool', 'label' => 'Count views',
-             'help' => 'Visits (one per visitor per half hour) and each photo\'s views (every time it is opened large). Everyone is counted but you, bots and link previews: someone on a share link or with the private-view password counts too. You always see the numbers here.'],
+             'help' => 'Visits (one per visitor per half hour) and each photo\'s views (every time it is opened large). Everyone is counted but you, bots and link previews: someone on a share link counts too. You always see the numbers here.'],
             ['name' => 'SHOW_VIEW_COUNTS_PUBLICLY', 'type' => 'bool', 'label' => 'Show view counts to visitors',
-             'help' => 'Off keeps the numbers to yourself: nobody else sees them, share-link guests and private-view visitors included (you still see them when signed in).', 'requires' => 'TRACK_VIEWS'],
+             'help' => 'Off keeps the numbers to yourself: nobody else sees them, share-link guests included (you still see them when signed in).', 'requires' => 'TRACK_VIEWS'],
             ['name' => 'LOG_PUBLIC_VISITS', 'type' => 'bool', 'label' => 'Log visitors to the public address', 'status' => 'visitlog',
-             'help' => 'A log in the Visitors tab of who opens the gallery without a link: IP address, browser, country and what they looked at. Left out: you, link holders (their link keeps their records) and private-view visitors (logged on their own, as Private view, whether or not this is on), preview bots and browsers that don\'t run scripts.',
+             'help' => 'A log in the Visitors tab of who opens the gallery without a link: IP address, browser, country and what they looked at. Left out: you, link holders (their link keeps their records), preview bots and browsers that don\'t run scripts.',
              'risk' => 'This stores every visitor\'s IP address. Check what your local privacy rules ask of you, and keep it only as long as you need it.',
              'offwarn' => 'Nothing more is logged. The log so far stays in the Visitors tab until you trim it.'],
             ['name' => 'LOG_KEEP_DAYS', 'type' => 'number', 'label' => 'Keep visitor records for (days)', 'min' => 0, 'max' => 3650, 'step' => 1, 'status' => 'visitlog',
@@ -14381,7 +14257,7 @@ function gallery_setting_definitions() {
             ['name' => 'MAP_CLUSTER_RADIUS_MILES', 'type' => 'number', 'label' => 'Map pin grouping (miles)', 'min' => 0, 'max' => 10000, 'step' => 'any', 'requires' => 'ENABLE_PHOTO_LOCATION', 'in' => true,
              'help' => 'Photos closer than this always share one numbered pin; on top of that, pins that would overlap on screen merge until you zoom in. 1 suits a city trip, 0 turns grouping off (every photo keeps its own pin). Folders can override it.'],
             ['name' => 'SCRUB_LOCATION_DATA', 'type' => 'bool', 'label' => 'Scrub location data',
-             'help' => 'Photos and videos that visitors open at full size or download have their GPS location taken out first, including from an Only me photo\'s link and on a share link. You, the private-view password and share links set to show all locations always get the file as it is. Off: only a location the gallery hides is taken out.'],
+             'help' => 'Photos and videos that visitors open at full size or download have their GPS location taken out first, including from an Only me photo\'s link and on a share link. You and share links set to show all locations always get the file as it is. Off: only a location the gallery hides is taken out.'],
             ['name' => 'INFO_PANEL', 'type' => 'bool', 'label' => 'Info panel',
              'help' => 'Lets the viewer show an info panel with what a photo\'s own file says about it (camera, when it was taken, its size, position and more). Off: no folder is offered one. Turn it on, then switch it on in the folders that should have it (a folder\'s settings, under Media metadata); the switches under Media information choose what it says.',
              'risk' => 'A photo file can carry more than people expect. The switches below, and the location switches above, decide what visitors see.',
@@ -14430,7 +14306,7 @@ function gallery_setting_definitions() {
             ['name' => 'SHARE_HEADS_UP', 'type' => 'bool', 'label' => 'Heads-up for people using a link', 'requires' => 'ENABLE_SHARE_LINKS',
              'help' => 'A thin line at the top for someone using a link: "The link being used to access this media expires on …". Each link can override it; a link with no end never shows it.'],
             ['name' => 'CLOSE_PUBLIC_GALLERY', 'type' => 'bool', 'label' => 'Close the public gallery', 'requires' => 'ENABLE_SHARE_LINKS',
-             'help' => 'Strangers get the "link isn\'t valid" page; only you, private-view visitors and link holders see anything. Sign in at /admin. Needs share links on and an admin password.',
+             'help' => 'Strangers get the "link isn\'t valid" page; only you and link holders see anything. Sign in at /admin. Needs share links on and an admin password.',
              'risk' => 'Nobody can see the gallery without a link. The web server can still hand out a photo file to anyone who knows its exact address unless the rule that makes a bare photo address answer 403 is in place (see the Health check).',
              'offwarn' => 'The public part of the gallery can be seen by anyone again.'],
             ['name' => 'PUBLIC_DOWNLOAD_MODE', 'type' => 'enum', 'in' => true, 'label' => 'Let visitors download originals', 'help' => '',
@@ -14441,9 +14317,6 @@ function gallery_setting_definitions() {
             ['name' => 'ADMIN_STAY_SIGNED_IN_DAYS', 'type' => 'number', 'label' => 'Stay signed in as the admin for (days)', 'min' => 0, 'max' => 365, 'step' => 1,
              'help' => 'Counted from your last visit, so regular use never signs you out; it keeps a Home Screen app signed in. 0 signs you out when the browser closes. Changing the password or pressing Log out ends it on every device, and the list below ends one device at a time.',
              'risk' => 'A phone or computer that is lost or left unlocked stays signed in as the admin for that long. End it in the list below, or change the admin password.'],
-            ['name' => 'PRIVATE_VIEW_SIGNED_IN_DAYS', 'type' => 'number', 'label' => 'Stay in private view for (days)', 'min' => 0, 'max' => 365, 'step' => 1,
-             'help' => 'How long a phone or computer that was given the private-view password keeps seeing private items, counted from its last visit. 0 ends it when the browser closes. Changing the private-view password ends it for everyone; the list below ends one device at a time.',
-             'risk' => 'Whoever has typed the private-view password stays in private view on that device for that long.'],
             ['name' => 'COUNTRY_LOOKUP', 'type' => 'bool', 'in' => true, 'label' => 'Look up the country of each address', 'help' => ''],
             ['name' => 'BROWSER_HISTORY_DAYS', 'type' => 'number', 'label' => 'Keep each browser\'s address history for (days)', 'min' => 1, 'max' => 3650, 'step' => 1,
              'help' => 'Every address a signed-in browser has used, with the time, the country when known and the device it said it was. Inside this time nothing limits how much is kept; the list shows how big each one has grown.'],
@@ -14693,7 +14566,7 @@ function site_settings_valid_nginx_prefix($value) {
 function gallery_config_render($cfg) {
     $order = [];
     foreach (gallery_setting_definitions() as $group) foreach ($group['items'] as $d) $order[] = $d['name'];
-    foreach (['ADMIN_PASSWORD', 'PRIVATE_VIEW_PASSWORD', 'EXTRA_FOLDERS', 'EXTRA_FOLDER_NAMES', 'HEALTH_SET_ASIDE', 'PUBLIC_DOWNLOAD_MODE', 'PUBLIC_DOWNLOAD_FOLDERS', 'PUBLIC_DOWNLOAD_ROOT', 'EXTRA_ROOTS', 'NGINX_ACCEL_REDIRECT_PREFIX'] as $n) $order[] = $n;
+    foreach (['ADMIN_PASSWORD', 'EXTRA_FOLDERS', 'EXTRA_FOLDER_NAMES', 'HEALTH_SET_ASIDE', 'PUBLIC_DOWNLOAD_MODE', 'PUBLIC_DOWNLOAD_FOLDERS', 'PUBLIC_DOWNLOAD_ROOT', 'EXTRA_ROOTS', 'NGINX_ACCEL_REDIRECT_PREFIX'] as $n) $order[] = $n;
     $keys = array_values(array_unique(array_merge(array_values(array_intersect($order, array_keys($cfg))), array_keys($cfg))));
     $ordered = [];
     foreach ($keys as $k) $ordered[$k] = $cfg[$k];
@@ -14817,15 +14690,6 @@ function site_settings_save_locked($ajax) {
         elseif (!admin_password_ok($adminPw)) $errors[] = 'The admin password needs at least 8 characters, with at least one letter and one number: it is the one credential that can change your gallery.';
         elseif (preg_match('/[\x00-\x1F\x7F]/', $adminPw)) $errors[] = 'The admin password can\'t contain control characters.';
         else { $newAdmin = password_for_storage($adminPw); $setOrUnset('ADMIN_PASSWORD', $newAdmin); }
-    }
-    $viewPw = (string) ($_POST['pw_private'] ?? '');
-    if (!empty($_POST['pw_private_remove'])) {
-        $setOrUnset('PRIVATE_VIEW_PASSWORD', '');
-    } elseif ($viewPw !== '') {
-        if ($viewPw !== (string) ($_POST['pw_private2'] ?? '')) $errors[] = 'The two private-view passwords you typed don\'t match.';
-        elseif (($tooLong = password_length_problem($viewPw, 'The private-view password')) !== '') $errors[] = $tooLong;
-        elseif (preg_match('/[\x00-\x1F\x7F]/', $viewPw)) $errors[] = 'The private-view password can\'t contain control characters.';
-        else $setOrUnset('PRIVATE_VIEW_PASSWORD', password_for_storage($viewPw));
     }
     // A closed gallery needs a way in: share links on and an admin password. Refused only when this save is what makes it so (a settings
     // file that was already that way by hand does not block every other change).
@@ -17304,7 +17168,7 @@ function link_visitor_identity() {
 
 /* ---- Lockouts: too many wrong access codes, setup codes or addresses pause a connection for a minute (see login_throttle_record_failure); that is written down ---- */
 
-/** What a lockout is about, by the throttle's realm: the admin box and the private-view box are one sign-in. '' for a realm that is not written down. */
+/** What a lockout is about, by the throttle's realm: the admin box and the gallery's own sign-in box are one sign-in. '' for a realm that is not written down. */
 function lockout_kind_of($realm) { return ['admin' => 'signin', 'reveal' => 'signin', 'setup' => 'setup', 'link' => 'addr'][(string) $realm] ?? ''; }
 function lockout_kind_names() { return ['signin' => 'sign-in', 'setup' => 'setup code', 'addr' => 'addresses']; }
 function lockout_counts_path() { return __DIR__ . '/.gallery-lockouts.php'; }
@@ -17411,7 +17275,7 @@ function link_log_apply($link, $vid, $ip, $label, $country, $batch, $now = null,
     if (link_preview() !== null) return;
     $now = $now ?? time();
     $src = $link['id'];
-    $isPublic = link_is_public_log($link) || link_is_private_log($link);   // (neither has a button to press: a visit is a visitor back after half an hour)
+    $isPublic = link_is_public_log($link);   // (it has no button to press: a visit is a visitor back after half an hour)
     visitlog_tx(function ($db) use ($src, $vid, $ip, $label, $country, $batch, $now, $arrive, $isPublic) {
         $newSeen = [];   // folder => the items seen for the first time in this batch
         $getItem = $db->prepare('SELECT * FROM items WHERE src = ? AND vid = ? AND item = ?');
@@ -17537,10 +17401,10 @@ function linklog_grant_folder($l, $dir, $mediaExtensions, $self, $rel) {
 function run_linklog_route($dir, $mediaExtensions, $self) {
     header('Cache-Control: no-store');
     $isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
-    $link = $isPost ? visitor_log_link() : null;   // (someone on a link, someone with the private-view password, or an ordinary visitor when the public address's log is on)
+    $link = $isPost ? visitor_log_link() : null;   // (someone on a link, or an ordinary visitor when the public address's log is on)
     // Someone holding a share link's cookie but in the open gallery is logged as an ordinary visitor; what only the link shows them (a private photo) is still the link's.
     $grant = $isPost ? visitor_logged_link(true) : null;
-    $splitGrant = $grant !== null && !link_is_private_log($grant) && ($link === null || $link['id'] !== $grant['id']);
+    $splitGrant = $grant !== null && ($link === null || $link['id'] !== $grant['id']);
     if (($link === null && !$splitGrant) || !linklog_post_is_ours()) { http_response_code(204); return; }
     $raw = (string) file_get_contents('php://input', false, null, 0, 20000);
     $in = json_decode($raw, true);
@@ -18586,7 +18450,7 @@ function visit_country_codes_matching($word) {
 
 /** The visitor log's name for a source: the public address, or a link's name. */
 function visits_source_labels() {
-    $out = [PUBLIC_LOG_ID => 'Public', PRIVATE_LOG_ID => 'Private view', LOCKOUT_LOG_ID => 'Lockouts'];
+    $out = [PUBLIC_LOG_ID => 'Public', LOCKOUT_LOG_ID => 'Lockouts'];
     foreach ((array) (links_read()['links'] ?? []) as $l) if (is_array($l) && isset($l['id'], $l['label']) && !link_is_public_log($l)) $out[$l['id']] = (string) $l['label'];
     return $out;
 }
@@ -18599,7 +18463,6 @@ function visits_filters() {
         foreach (explode(',', $raw($k)) as $v) {
             $v = trim($v);
             if ($k === 'src' && $v === 'public') $v = PUBLIC_LOG_ID;
-            if ($k === 'src' && $v === 'private') $v = PRIVATE_LOG_ID;
             if ($k === 'src' && $v === 'lockouts') $v = LOCKOUT_LOG_ID;
             if (preg_match($rx, $v)) $out[$v] = true;
         }
@@ -18754,7 +18617,7 @@ function visits_ip_button($ip) {
 /** A link's name as a button that goes to that link on the Shares tab ($bare: just the arrow, for a place that already shows the name). A deleted link has nothing to go to. */
 function visits_link_go($id, array $labels, $bare = false) {
     $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
-    if (!isset($labels[$id]) || $id === PUBLIC_LOG_ID || $id === PRIVATE_LOG_ID || $id === LOCKOUT_LOG_ID) return $bare ? '' : $esc('A deleted link');
+    if (!isset($labels[$id]) || $id === PUBLIC_LOG_ID || $id === LOCKOUT_LOG_ID) return $bare ? '' : $esc('A deleted link');
     return '<button type="button" class="vt-gl' . ($bare ? ' vt-gla' : '') . '" data-link-go="' . $esc($id) . '" title="Show this link on the Shares tab" aria-label="Show ' . $esc($labels[$id]) . ' on the Shares tab">' . ($bare ? '' : $esc($labels[$id]) . ' ') . '&rarr;</button>';
 }
 
@@ -18875,13 +18738,12 @@ function render_visits_fragment($tab, array $f, $dir, $files) {
 
     if ($tab === 'visitors') {
         [$rows, $total] = visits_load_visitors($db, $f, 300);
-        $linkSrcs = []; foreach ($rows as $r) if ($r['src'] !== PUBLIC_LOG_ID && $r['src'] !== PRIVATE_LOG_ID && $r['src'] !== LOCKOUT_LOG_ID) $linkSrcs[$r['src']] = true;
+        $linkSrcs = []; foreach ($rows as $r) if ($r['src'] !== PUBLIC_LOG_ID && $r['src'] !== LOCKOUT_LOG_ID) $linkSrcs[$r['src']] = true;
         $via = visits_via_map($db, array_keys($linkSrcs), $labels);
         $out = '<div class="sl-scroll"><table class="sl-table sl-cards vt-table"><thead><tr><th scope="col">IP address</th><th scope="col">Where</th><th scope="col">Browser</th><th scope="col">Came in at</th><th scope="col">First seen</th><th scope="col">Last seen</th><th scope="col">Visits</th><th scope="col">Seen</th><th scope="col">Opened</th></tr></thead><tbody>';
         foreach ($rows as $r) {
-            $pub = $r['src'] === PUBLIC_LOG_ID; $priv = $r['src'] === PRIVATE_LOG_ID; $lock = $r['src'] === LOCKOUT_LOG_ID; $l = $links[$r['src']] ?? null;
+            $pub = $r['src'] === PUBLIC_LOG_ID; $lock = $r['src'] === LOCKOUT_LOG_ID; $l = $links[$r['src']] ?? null;
             if ($lock) $came = '<button type="button" class="vt-src" data-src="lockouts" title="Show only the lockouts">Locked out: ' . $esc(lockout_kind_names()[(string) $r['entry_h']] ?? 'sign-in') . (((int) $r['opens']) > 1 ? ' &times;' . (int) $r['opens'] : '') . '</button>';
-            elseif ($priv) $came = '<button type="button" class="vt-src" data-src="private" title="Show only the visitors who came in with the private-view password">Private view</button>';
             elseif ($pub) $came = visits_entry_html($dir, $r['entry_f'] !== null ? ['f' => $r['entry_f'], 'h' => $r['entry_h']] + ($r['entry_u'] ? ['u' => 1] : []) : null);
             else {
                 $viaText = visits_via_text($l, $via[$r['src']][$r['vid']] ?? null, !empty($via[$r['src']]), $r['first']);
@@ -18961,10 +18823,10 @@ function render_visits_fragment($tab, array $f, $dir, $files) {
         elseif ($k === 'arrive') $text = 'Arrived at ' . visits_entry_html($dir, ['f' => (string) $e['f'], 'h' => $e['h']] + ($e['u'] ? ['u' => 1] : [])) . '<div class="muted">' . $esc(['typed' => 'an address typed or pasted, or a bookmark or app', 'link' => 'a link on another site', 'other' => 'a way the browser did not say'][$e['h']] ?? '') . '</div>';
         elseif ($k === 'folder') $text = 'Opened the folder <b>' . $esc(($e['f'] ?? '') === '' ? 'front page' : link_folder_label($dir, (string) $e['f'])) . '</b>';
         elseif ($k === 'zip') $text = 'Downloaded a ZIP of <b>' . $esc(($e['f'] ?? '') === '' ? 'the gallery' : link_folder_label($dir, (string) $e['f'])) . '</b> (' . (int) ($e['n'] ?? 0) . ' files)';
-        elseif ($k === 'link') $text = ($e['_src'] === PUBLIC_LOG_ID || $e['_src'] === PRIVATE_LOG_ID) ? 'Visited the gallery' : 'Opened the link';
+        elseif ($k === 'link') $text = $e['_src'] === PUBLIC_LOG_ID ? 'Visited the gallery' : 'Opened the link';
         elseif ($k === 'lockout') $text = ['signin' => 'Locked out of signing in: too many wrong access codes', 'setup' => 'Locked out of setting up: too many wrong setup codes', 'addr' => 'Locked out: too many addresses that did not work'][(string) $e['d']] ?? 'Locked out';
         else continue;
-        $who = visits_ip_button($e['_ip']) . ' &middot; ' . ($e['_src'] === LOCKOUT_LOG_ID ? 'paused for a minute' : ($e['_src'] === PUBLIC_LOG_ID ? 'public address' : ($e['_src'] === PRIVATE_LOG_ID ? 'private view' : 'via ' . (isset($labels[$e['_src']]) ? visits_link_go($e['_src'], $labels) : 'a deleted link'))));
+        $who = visits_ip_button($e['_ip']) . ' &middot; ' . ($e['_src'] === LOCKOUT_LOG_ID ? 'paused for a minute' : ($e['_src'] === PUBLIC_LOG_ID ? 'public address' : 'via ' . (isset($labels[$e['_src']]) ? visits_link_go($e['_src'], $labels) : 'a deleted link')));
         $out .= '<div class="sl-ev"><span class="sl-evt">' . $when . '</span><div class="' . ($pic !== '' ? 'sl-evpic' : 'sl-evbody') . '">' . $pic . '<div>' . $text . '<div class="muted sl-evl">' . $who . '</div></div></div></div>';
     }
     $out .= '</div>' . ($evTotal > count($events) ? '<p class="note">Showing the latest ' . count($events) . ' of ' . number_format($evTotal) . ' lines. Narrow it with the choices above, or export the whole timeline.</p>' : '');
@@ -19000,11 +18862,11 @@ function visits_panel_data() {
         }
         foreach (visits_query($db, 'SELECT country, COUNT(*) AS c FROM visitors WHERE country <> \'\' GROUP BY country ORDER BY c DESC, country')->fetchAll() as $r) $countries[] = ['c' => $r['country'], 'name' => visit_country_name($r['country']), 'n' => (int) $r['c']];
     }
-    $pubN = (int) ($bySrc[PUBLIC_LOG_ID] ?? 0); $privN = (int) ($bySrc[PRIVATE_LOG_ID] ?? 0); $linkN = $total - $pubN - $privN - $lockN;
-    $info = ['total' => $total, 'pub' => $pubN, 'priv' => $privN, 'lock' => $lockN, 'blocked' => array_sum($blockedBy), 'links' => array_map(function ($l) use ($bySrc, $blockedBy) { return ['id' => $l['id'], 'name' => $l['label'], 'n' => (int) ($bySrc[$l['id']] ?? 0), 'b' => (int) ($blockedBy[$l['id']] ?? 0)]; }, $links), 'countries' => $countries];
+    $pubN = (int) ($bySrc[PUBLIC_LOG_ID] ?? 0); $linkN = $total - $pubN - $lockN;
+    $info = ['total' => $total, 'pub' => $pubN, 'lock' => $lockN, 'blocked' => array_sum($blockedBy), 'links' => array_map(function ($l) use ($bySrc, $blockedBy) { return ['id' => $l['id'], 'name' => $l['label'], 'n' => (int) ($bySrc[$l['id']] ?? 0), 'b' => (int) ($blockedBy[$l['id']] ?? 0)]; }, $links), 'countries' => $countries];
     $plural = function ($n, $one, $many) { return number_format($n) . ' ' . ($n === 1 ? $one : $many); };
     $span = LOG_KEEP_DAYS > 0 ? 'in the last ' . ($plural(LOG_KEEP_DAYS, 'day', 'days')) : 'so far';
-    $summary = $plural($pubN, 'public visitor', 'public visitors') . ($privN > 0 ? ', ' . $plural($privN, 'visitor', 'visitors') . ' with the private-view password' : '') . ' and ' . $plural($linkN, 'visitor', 'visitors') . ' on share links ' . $span . ' &middot; ' . $plural(count($links), 'share', 'shares') . ($lockTrips > 0 ? ' &middot; ' . $plural($lockTrips, 'lockout', 'lockouts') : '');
+    $summary = $plural($pubN, 'public visitor', 'public visitors') . ' and ' . $plural($linkN, 'visitor', 'visitors') . ' on share links ' . $span . ' &middot; ' . $plural(count($links), 'share', 'shares') . ($lockTrips > 0 ? ' &middot; ' . $plural($lockTrips, 'lockout', 'lockouts') : '');
     $info['unseen'] = $ok ? lockout_unseen_count() : 0;   // (lockouts since the tab was last opened: what the sidebar's red number counts)
     return ['ok' => $ok, 'info' => $info, 'summary' => $summary, 'links' => $links, 'pubN' => $pubN];
 }
@@ -19012,7 +18874,7 @@ function visits_panel_data() {
 /** The Trim dialog's choice of which records: all, the public address, the lockouts, each link. */
 function visits_trim_options(array $links) {
     $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
-    $h = '<option value="all">All of them</option><option value="' . $esc(PUBLIC_LOG_ID) . '">The public address</option><option value="' . $esc(PRIVATE_LOG_ID) . '">The private view</option><option value="' . $esc(LOCKOUT_LOG_ID) . '">The lockouts</option>';
+    $h = '<option value="all">All of them</option><option value="' . $esc(PUBLIC_LOG_ID) . '">The public address</option><option value="' . $esc(LOCKOUT_LOG_ID) . '">The lockouts</option>';
     foreach ($links as $l) $h .= '<option value="' . $esc($l['id']) . '">' . $esc($l['label']) . '</option>';
     return $h;
 }
@@ -19388,10 +19250,9 @@ function health_checks($dir, $files) {
     $pwRow = function ($label, $value, $emptyStatus, $emptyDetail) use ($add) {
         if ($value === '') $add('Settings and passwords', $emptyStatus, $label . ': not set', $emptyDetail);
         elseif (password_is_hashed($value)) $add('Settings and passwords', 'ok', $label . ': stored as a hash', '');
-        else $add('Settings and passwords', 'info', $label . ': stored as plain text', 'It is changed to a hash by the next successful sign-in with it; nothing to do.');
+        else $add('Settings and passwords', 'bad', $label . ': not a hash', 'The settings file holds something that is not a password hash (typed in by hand?), so it signs nobody in. Delete the ADMIN_PASSWORD line in .gallery-config.php and open ?admin: it asks for the code in gallery-setup-code.php, then for a new password.');
     };
     $pwRow('Admin password', ADMIN_PASSWORD, 'warn', 'Without one the admin is not available (open ?admin to set one: it asks for the code in gallery-setup-code.php).');
-    $pwRow('Private-view password', PRIVATE_VIEW_PASSWORD, 'info', 'Fine if you have no private items to share.');
     $add('Settings and passwords', is_file(rtrim($dir, '/') . '/.gallery-secret.php') ? 'ok' : 'info', is_file(rtrim($dir, '/') . '/.gallery-secret.php') ? 'Sign-in key present' : 'Sign-in key not made yet', is_file(rtrim($dir, '/') . '/.gallery-secret.php') ? '' : 'It is made the first time someone signs in.');
 
     // --- lockouts: how many times a connection was paused for too many wrong codes or addresses. A small count of times and kinds is kept whether or not anything is logged; with the Visitors tab there, the addresses are in it.
@@ -19522,7 +19383,7 @@ function health_checks($dir, $files) {
     // --- signed-in browsers: what looks wrong, and how big the histories have grown
     foreach (browser_rows() as $br) {
         foreach ($br['flags'] as $flagName => [$flagDetail, $flagAt, $flagLoud]) {
-            $add('Signed-in browsers', $flagLoud, signin_flag_info($flagName)[0] . ': ' . ($br['kind'] === 'owner' ? 'you' : 'private view') . ' on ' . ($br['lab'] !== '' ? $br['lab'] : 'a device'),
+            $add('Signed-in browsers', $flagLoud, signin_flag_info($flagName)[0] . ': you on ' . ($br['lab'] !== '' ? $br['lab'] : 'a device'),
                 $flagDetail . ' (' . date('M j, g:i a', $flagAt) . '). Looks fine clears it, Sign out ends that browser.', ['site', 'browsers-row', '→ Browsers signed in']);
         }
     }
@@ -19531,7 +19392,7 @@ function health_checks($dir, $files) {
     if ($sgFiles) {
         $sgSizes = (array) (signin_log_read()['sizes'] ?? []); krsort($sgSizes);
         $sgAgo = function ($days) use ($sgSizes) { $want = date('Y-m-d', time() - $days * 86400); foreach ($sgSizes as $day => $v) if ($day <= $want) return signin_size_text((int) ($v[0] ?? 0)); return 'not noted yet'; };
-        $sgWho = ''; foreach (browser_rows() as $sgR) if ($sgR['id'] === $sgBigId) $sgWho = ' (' . ($sgR['kind'] === 'owner' ? 'you' : 'private view') . ' on ' . $sgR['lab'] . ')';
+        $sgWho = ''; foreach (browser_rows() as $sgR) if ($sgR['id'] === $sgBigId) $sgWho = ' (you on ' . $sgR['lab'] . ')';
         $add('Signed-in browsers', 'info', 'Address history: ' . signin_size_text($sgTotal) . ' in ' . count($sgFiles) . ' file' . (count($sgFiles) === 1 ? '' : 's'),
             'The largest is ' . signin_size_text($sgBig) . $sgWho . '. A week ago the total was ' . $sgAgo(7) . ', a month ago ' . $sgAgo(30) . '. It is kept ' . BROWSER_HISTORY_DAYS . ' days and nothing else caps it; a history that grows fast is worth a look.', ['site', 'browsers-row', '→ Browsers signed in']);
     }
@@ -20057,7 +19918,7 @@ function health_sharing_rows($add) {
         [$st] = json_file_load(collections_path(), collections_default());
         if ($st === 'broken') $add($G, 'bad', 'The collections file can\'t be read', 'Your collections are not shown until it can be read again. The file (.gallery-collections.php) was left exactly as it is; the backup holds the last good copy.');
     }
-    if (gallery_is_closed()) $add($G, 'heads', 'The public gallery is closed', 'Someone who comes without a share link sees nothing. Only you, private-view visitors and share-link holders see photos.', ['site', 'setting-CLOSE_PUBLIC_GALLERY', '→ Close the public gallery']);
+    if (gallery_is_closed()) $add($G, 'heads', 'The public gallery is closed', 'Someone who comes without a share link sees nothing. Only you and share-link holders see photos.', ['site', 'setting-CLOSE_PUBLIC_GALLERY', '→ Close the public gallery']);
     if (LOG_PUBLIC_VISITS) $add($G, 'info', 'The public address is logged', 'Who opens the gallery without a link (their address and browser) is kept in the visitor log.', ['visits', 'vt-root', '→ Visitors']);
 }
 
@@ -20489,7 +20350,7 @@ function render_admin_thumbnails_panel($csrfToken) {
 <?php
 }
 
-/** The two password rows of Settings, inside the Signing in and passwords group. */
+/** The password rows of Settings (the admin password and passkeys), inside the Signing in and passwords group. */
 function render_admin_password_rows($fromFile) {
     $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
 ?>
@@ -20508,20 +20369,6 @@ function render_admin_password_rows($fromFile) {
           </div>
         </div>
 <?php render_admin_passkey_row(); ?>
-        <div class="site-row">
-          <div>
-            <div class="name">Private-view password <?php if (isset($fromFile['PRIVATE_VIEW_PASSWORD'])): ?><span class="src">your setting</span><?php endif; ?></div>
-            <div class="help"><?= PRIVATE_VIEW_PASSWORD === '' ? 'Not set: only you can see private items.' : 'Set.' ?> Give it to people who may see private items. Leave blank to keep it.</div>
-            <?php if (PRIVATE_VIEW_PASSWORD !== ''): ?><div class="warn-note">Removing it ends private view for everyone you gave it to. Nothing is deleted.</div><?php endif; ?>
-          </div>
-          <div class="ctl col">
-            <input type="password" name="pw_private" autocomplete="new-password" placeholder="New private-view password" aria-label="New private-view password">
-            <input type="password" name="pw_private2" autocomplete="new-password" placeholder="Type it again" aria-label="New private-view password, again">
-            <span class="pwline"><button type="button" class="pw-btn secondary" data-pw="private">Set private-view password</button><span class="rowstate" role="status" aria-live="polite"></span></span>
-            <?php if (PRIVATE_VIEW_PASSWORD !== ''): ?><span class="pwline"><button type="button" class="pw-btn secondary" data-pw="private-remove">Remove it (turn private view off)</button><span class="rowstate" role="status" aria-live="polite"></span></span>
-            <label class="muted nojs-only"><input type="checkbox" name="pw_private_remove" value="1"> Remove it (turn private view off)</label><?php endif; ?>
-          </div>
-        </div>
 
 <?php
 }
@@ -20618,7 +20465,7 @@ function render_admin_browsers_panel($csrfToken) {
 ?>
         <div class="site-row br-wide" id="browsers-row" data-csrf="<?= $e($csrfToken) ?>">
           <div class="name">Browsers signed in</div>
-          <div class="help">Every phone or computer signed in as you or in private view, with the addresses it has come from. Sign one out and it must type the password again: a lost phone or a shared computer, with no new password for everyone. A red or amber mark means it looks different from when it signed in.</div>
+          <div class="help">Every phone or computer signed in as you, with the addresses it has come from. Sign one out and it must type the password again: a lost phone or a shared computer, with no new password for everyone. A red or amber mark means it looks different from when it signed in.</div>
           <?php if ($hint !== ''): ?><div class="warn-note"><?= $e($hint) ?> Until then every visitor looks like the proxy, so the addresses here tell you nothing.</div><?php endif; ?>
           <div class="br-scroll">
           <table class="br-table">
@@ -20626,7 +20473,7 @@ function render_admin_browsers_panel($csrfToken) {
             <?php foreach ($rows as $r): $hs = signin_history_stats($r['id']); ?>
             <tbody class="br-item <?= trim(($r['current'] ? 'br-me ' : '') . ($r['flags'] ? 'br-flagged' : '')) ?>" data-id="<?= $e($r['id']) ?>">
               <tr class="br-main">
-                <td data-label="Browser"><strong class="br-who <?= $e($r['kind']) ?>"><?= $r['kind'] === 'owner' ? 'You (admin)' : 'Private view' ?></strong><?= $r['current'] ? ' <span class="br-this">this browser</span>' : '' ?><span class="br-dev"><?= $e($r['lab'] !== '' ? $r['lab'] : 'A device') ?></span></td>
+                <td data-label="Browser"><strong class="br-who <?= $e($r['kind']) ?>">You (admin)</strong><?= $r['current'] ? ' <span class="br-this">this browser</span>' : '' ?><span class="br-dev"><?= $e($r['lab'] !== '' ? $r['lab'] : 'A device') ?></span></td>
                 <td data-label="Signed in"><span class="br-v"><?= signin_time_html($r['made'], 'md') ?></span></td>
                 <td data-label="Last here"><span class="br-v"><?= $e(signin_ago($r['seen'], $now)) ?><span class="br-sub">stays until <?= signin_time_html($r['exp'], 'md') ?></span></span></td>
                 <td data-label="Last address"><span class="br-v"><?= $r['ip'] !== '' ? '<code>' . $e($r['ip']) . '</code>' . ($r['ccs'] ? ' <span class="br-cc">' . $e(end($r['ccs'])) . '</span>' : '') : '<span class="muted">none yet</span>' ?></span></td>
@@ -20653,7 +20500,7 @@ function render_admin_browsers_panel($csrfToken) {
               <?php foreach ($ended as $r): $hasH = is_file(signin_history_path($r['id'])); $hs = $hasH ? signin_history_stats($r['id']) : null; ?>
               <tbody class="br-item" data-id="<?= $e($r['id']) ?>">
                 <tr class="br-main">
-                  <td data-label="Browser"><strong class="br-who <?= $e($r['kind']) ?>"><?= $r['kind'] === 'owner' ? 'You (admin)' : 'Private view' ?></strong><span class="br-dev"><?= $e($r['label'] !== '' ? $r['label'] : 'A device') ?></span></td>
+                  <td data-label="Browser"><strong class="br-who <?= $e($r['kind']) ?>">You (admin)</strong><span class="br-dev"><?= $e($r['label'] !== '' ? $r['label'] : 'A device') ?></span></td>
                   <td data-label="Signed in"><span class="br-v"><?= signin_time_html((int) $r['made'], 'md') ?></span></td>
                   <td data-label="Signed out"><span class="br-v"><?= signin_time_html((int) $r['ended'], 'mdhm') ?></span></td>
                   <td data-label="Why"><span class="br-v"><b><?= $e(signin_reason_text($r['reason'])) ?></b><?= !empty($r['detail']) ? ' <span class="muted">· ' . $e($r['detail']) . '</span>' : '' ?></span></td>
@@ -21732,7 +21579,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     $GLOBALS['__admin_folder_label'] = $folderLabel;
     $adminHidden = admin_any_hidden($dir, $files, $folderGroupKeys) ? admin_hidden_data($dir, $files) : null;
     $adminEdited = admin_edited_overview($dir, $files, $adminHidden);   // (what was set by hand: the Edited tab)
-    $fresh = (function () { $st = gallery_config_load(); if (!in_array($st['status'], ['absent', 'ok'], true)) return false; foreach (array_keys($st['cfg'] ?? []) as $k) if (!in_array($k, ['ADMIN_PASSWORD', 'PRIVATE_VIEW_PASSWORD'], true)) return false; return true; })();   // (nothing configured yet: a fresh install)
+    $fresh = (function () { $st = gallery_config_load(); if (!in_array($st['status'], ['absent', 'ok'], true)) return false; foreach (array_keys($st['cfg'] ?? []) as $k) if ($k !== 'ADMIN_PASSWORD') return false; return true; })();   // (nothing configured yet: a fresh install)
     $GLOBALS['__admin_fresh'] = $fresh;
     $GLOBALS['__lock_probe'] = lock_probe_targets($dir, $files);
     $GLOBALS['__lock_probe']['anyPrivate'] = !empty($adminHidden['folders']) || !empty($adminHidden['items']);   // (the lock check only worries once something is private)
@@ -21750,7 +21597,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     $locWarn = 'Turning this on shows the location of ' . ($gpsCount > 0
         ? $gpsCount . ' photo' . ($gpsCount === 1 ? '' : 's') . ' here'
         : 'any photo here that has one')
-        . ' to visitors, on the gallery and the map. A photo can opt out with its own Location switch (press its pencil). You and private-view visitors always see every location.';
+        . ' to visitors, on the gallery and the map. A photo can opt out with its own Location switch (press its pencil). You always see every location.';
     $s_ = $adminSummary;
     $locStatus = '';
     if (media_meta_enabled() && ENABLE_PHOTO_LOCATION) {
@@ -22864,7 +22711,6 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     .br-acts { text-align:left; padding-bottom:10px; }
     .br-table tbody.br-flagged .br-main td:first-child { box-shadow:none; }
   }
-  .br-who.view { color:#aab2ff; }
   .br-this { display:inline-block; white-space:nowrap; font-size:0.72rem; font-weight:600; padding:1px 8px; border-radius:10px; background:rgba(88,101,242,0.25); color:#d4d8ff; margin-left:4px; }
   .sl-asis-note { color:#f5c26b; }
   .br-flag { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:8px; padding:6px 10px; border-radius:8px; font-size:0.85rem; line-height:1.4; }
@@ -25537,10 +25383,10 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     }
     function closeModal() { pending = null; if (modal) modal.hidden = true; var c = wrap.querySelector('input[name=vis]:checked'); if (c) c.focus(); }
     function rowsShown(on) { [].forEach.call(modal.querySelectorAll('.pm-row'), function (r) { r.style.display = on ? '' : 'none'; }); }   // (the counts belong to opening a private folder only)
-    // The two moves that are not about a folder's photos but about who gets to see the folder: letting people with the private-view password in (Only me to Private), and
+    // The moves that are not about a folder's photos but about who gets to see the folder: letting an "Everything" share link in (Only me to Private), and
     // putting an Unlisted folder on show (Unlisted to Public). Each asks once, in plain words, with no counts.
     var PLAIN = {
-      password: ['Let people with the private-view password open this folder?', 'Everyone you have given the private-view password will be able to open this folder and see what is in it (photos marked private on their own stay private). Not right? Cancel and leave it Only me.', 'Let them in'],
+      everything: ['Let "Everything" share links open this folder?', 'Anyone on a share link to Everything will be able to open this folder and see what is in it. Not right? Cancel and leave it Only me.', 'Let them in'],
       inparent: ['Show this folder on the page of the folder above it?', 'It is Unlisted in its own right, so it is left off the page of the folder above it too. Without that mark it will appear there, and come along with a share link that names that folder. Not right? Cancel and leave it as it is.', 'Show it there'],
       listed: ['Show this folder to everyone?', 'It will appear on the gallery\'s page, among the folders, on the map and in the counts, for every visitor. Not right? Cancel and leave it Unlisted.', 'Show it']
     };
@@ -25555,7 +25401,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
       var a = effective(from), b = effective(to);
       if (from === 'unlisted' && aboveLevel === 'unlisted' && to !== 'unlisted' && b === 'unlisted') return 'inparent';   // (an Unlisted folder inside an Unlisted one is left off its parent's page by its own mark: taking it away lists it there)
       if ((a === 'private' || a === 'me') && (b === 'public' || b === 'unlisted')) return 'open';
-      if (a === 'me' && b === 'private') return 'password';
+      if (a === 'me' && b === 'private') return 'everything';
       if (a === 'unlisted' && b === 'public') return 'listed';
       return null;
     }
@@ -26342,17 +26188,15 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     [].forEach.call(form.querySelectorAll('.pw-btn'), function (btn) {
       function go() {
         var kind = btn.getAttribute('data-pw'), node = stateOf(btn), f = {}, els = form.elements;
-        if (kind === 'admin') { f.pw_admin = els['pw_admin'].value; f.pw_admin2 = els['pw_admin2'].value; f.pw_admin_current = els['pw_admin_current'].value; }
-        else if (kind === 'private') { f.pw_private = els['pw_private'].value; f.pw_private2 = els['pw_private2'].value; }
-        else { f.pw_private_remove = '1'; }
-        if ((kind === 'admin' && !f.pw_admin) || (kind === 'private' && !f.pw_private)) { say(node, 'Type the new password first.', 'err'); return; }
-        if (kind === 'admin' && !f.pw_admin_current) { say(node, 'Type the current admin password first (it is how the gallery knows it is you).', 'err'); return; }
+        if (kind !== 'admin') return;
+        f.pw_admin = els['pw_admin'].value; f.pw_admin2 = els['pw_admin2'].value; f.pw_admin_current = els['pw_admin_current'].value;
+        if (!f.pw_admin) { say(node, 'Type the new password first.', 'err'); return; }
+        if (!f.pw_admin_current) { say(node, 'Type the current admin password first (it is how the gallery knows it is you).', 'err'); return; }
         post(f, node, null, function () {
-          ['pw_admin_current', 'pw_admin', 'pw_admin2', 'pw_private', 'pw_private2'].forEach(function (n) { if (els[n]) els[n].value = ''; });
+          ['pw_admin_current', 'pw_admin', 'pw_admin2'].forEach(function (n) { if (els[n]) els[n].value = ''; });
         });
       }
       btn.addEventListener('click', go);
-      if (btn.getAttribute('data-pw') === 'private-remove') return;
       // Enter in a password box does what the button next to it does.
       [].forEach.call(btn.closest('.ctl').querySelectorAll('input[type=password]'), function (input) {
         input.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); btn.click(); } });
@@ -26883,7 +26727,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
       });
     }
     function sources() { return S.src.slice(); }   // ('public', 'lockouts' and share link ids: the choices under Sources)
-    function sourceList() { var d = info(); return [{ id: 'public', name: 'Public', n: d.pub }].concat(d.priv > 0 || S.src.indexOf('private') >= 0 ? [{ id: 'private', name: 'Private view', n: d.priv || 0 }] : [], [{ id: 'lockouts', name: 'Lockouts', n: d.lock }, { id: 'blocked', name: 'Blocked', n: d.blocked || 0 }], d.links); }
+    function sourceList() { var d = info(); return [{ id: 'public', name: 'Public', n: d.pub }].concat([{ id: 'lockouts', name: 'Lockouts', n: d.lock }, { id: 'blocked', name: 'Blocked', n: d.blocked || 0 }], d.links); }
     function params(extra) {
       var q = '', add = function (k, v) { q += '&' + k + '=' + encodeURIComponent(v); };
       if (sources().length) add('src', sources().join(','));
@@ -27709,14 +27553,14 @@ function run_admin_route($dir, $files, $groups, $folderGroupKeys, $explicitGroup
         }
         if ($resultMessage['type'] === 'logout') {
             // Back to being an ordinary visitor: no admin session, and no
-            // private-view cookie either (a login sets both).
+            // sign-in token either (a login sets both).
             $_SESSION = [];
             if (ini_get('session.use_cookies')) {
                 gallery_cookie_expire(session_name(), 'Strict');
             }
             session_destroy();
             browser_revoke_current();
-            preview_clear_cookie();   // (a preview open in this browser ends with the sign-out: its cookie would keep showing the link's private view)
+            preview_clear_cookie();   // (a preview open in this browser ends with the sign-out: its cookie would keep showing the link's view)
             // Back on the gallery page of the folder being edited, now signed out.
             header('Location: ' . ($adminFolderPath !== null ? '?folder=' . rawurlencode($adminFolderPath) : gallery_root_href()), true, 303);
             return;
@@ -28233,7 +28077,7 @@ function is_non_viewing_request() {
 }
 
 /** Whether this browser is one the view counts count: anyone but the owner (their own browser, or while previewing a link as its guest) and the known
- *  bots and link-preview fetchers. A share link's guest and a private-view visitor are counted like anyone else: they looked. */
+ *  bots and link-preview fetchers. A share link's guest is counted like anyone else: they looked. */
 function view_is_counted() {
     return !is_bot_request() && !is_admin_browser() && link_preview() === null;
 }
@@ -28245,8 +28089,7 @@ function view_is_counted() {
  * link, reload and back button are all one visit. (Counting every page load,
  * as this once did, made the total several times the number of people.) It
  * does not count the admin's own browser, link-preview bots, prefetches or
- * HEAD requests; everyone else is counted, someone on a share link or with the
- * private-view password included. A small first-party cookie holds the time of the visitor's
+ * HEAD requests; everyone else is counted, someone on a share link included. A small first-party cookie holds the time of the visitor's
  * last page; every counted page load slides it forward.
  */
 function visit_is_new() {
@@ -28267,8 +28110,8 @@ function visit_is_new() {
 // ?track=<filename> is a tiny background ping fired by the lightbox each
 // time a photo is displayed. Only counts filenames that are actually in
 // this folder's photo list and skips known bots, previews and the owner's
-// own browser; everyone else counts (a share link's guest and a private-view
-// visitor too), every time, with no waiting period. Responds with the fresh photo +
+// own browser; everyone else counts (a share link's guest
+// too), every time, with no waiting period. Responds with the fresh photo +
 // group totals as JSON so the page can update the visible numbers
 // immediately, with no reload — and never renders the gallery itself.
 if (request_route() === 'track') {
@@ -30125,9 +29968,9 @@ function gallery_root_href() {
 
 /** What makes "Add to Home Screen" open the gallery as an app with no browser bars at all (the phone's address bar and
  *  toolbar, which on an iPhone can't be hidden from a web page, are what keep popping up). Only the pages of someone who is
- *  signed in (the owner, or a viewer with the private-view password) carry it; nothing changes in an ordinary visitor's tab. */
+ *  signed in (the owner) carry it; nothing changes in an ordinary visitor's tab. */
 function home_screen_app_tags($title) {
-    if (!is_revealed()) return '';
+    if (!is_admin_browser()) return '';
     $t = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
     $root = htmlspecialchars(gallery_root_href(), ENT_QUOTES, 'UTF-8');
     return '<meta name="apple-mobile-web-app-capable" content="yes">' . "\n"
@@ -30311,7 +30154,7 @@ function render_about_page() {
     <li>Make a link from a private folder, a photo or a selection, with a name and an address from it (<code>.../johndoe</code>); it starts by letting 2 browsers in, which you can raise to as many as you like</li>
     <li>Limit it by browsers, by time and to chosen folders or photos; choose whether it may download, show locations or carry a note, and send it as an address or a QR code</li>
     <li>Preview exactly what it shows, read a log of who looked at what, and pause, extend or revoke it: it is checked on every request, so it stops at once</li>
-    <li>Or close the public gallery altogether, so only you, private-view guests and people with a link see anything</li>
+    <li>Or close the public gallery altogether, so only you and people with a link see anything</li>
   </ul>
 
   <h2>Signing in</h2>
@@ -30472,7 +30315,7 @@ if ($currentFolderPath !== null) {
 if (isset($_GET['cover']) && !$requestedPhoto && empty($openMapOnLoad)) {
     $coverPick = $currentFolderPath !== null ? ($ogFolderPick ?? null) : $ogRootPhoto;
     if ($coverPick === null || is_video_file($coverPick)) { http_response_code(404); header('Cache-Control: no-store'); exit; }
-    $GLOBALS['__image_cache_control'] = (is_admin_browser() || is_revealed() || link_viewer() !== null) ? 'private, no-store' : 'public, max-age=3600';
+    $GLOBALS['__image_cache_control'] = (is_admin_browser() || link_viewer() !== null) ? 'private, no-store' : 'public, max-age=3600';
     serve_image($dir, $coverPick, 'share', [$coverPick], items_get_all_for_files($dir, [$coverPick]));
     exit;
 }
@@ -31802,15 +31645,13 @@ send_viewer_aware_cache_headers();
 </div>
 <?= $shellInframe ? shell_frame_script('gallery') : '' ?>
 <?php if (($previewLink = link_preview()) !== null) echo render_link_preview_banner($previewLink, $dir, $allFiles); ?>
-<?php if (($headsUpLink = link_viewer()) !== null && link_nav_is_link() && !is_revealed() && link_headsup_on($headsUpLink)) echo render_link_headsup($headsUpLink); ?>
+<?php if (($headsUpLink = link_viewer()) !== null && link_nav_is_link() && !is_admin_browser() && link_headsup_on($headsUpLink)) echo render_link_headsup($headsUpLink); ?>
 
 <?php
-// The lock in the icon strip, right beside the archive icon: the one way in. Shown when there is an admin password, or a private-view password and
-// something private to unlock. Closed: a link to the sign-in (the private-view password shows the private items, the
-// admin password opens the admin). Open: this browser is signed in (with either); pressing it signs out and locks the
+// The lock: shown when there is an admin password. Open (this browser is the owner's): pressing it signs out and locks the
 // private items again.
 $lockHtml = ''; $lockForm = '';
-if ((ADMIN_PASSWORD !== '' || (PRIVATE_VIEW_PASSWORD !== '' && $hasPrivateItems)) && !viewer_is_link()) {
+if (ADMIN_PASSWORD !== '' && !viewer_is_link()) {
     $lockFolderQuery = $currentFolderPath !== null ? '&amp;folder=' . htmlspecialchars(rawurlencode($currentFolderPath), ENT_QUOTES, 'UTF-8') : '';
     // The open photo and the open map are part of "the page you are on" too: signing in or out brings you back to them.
     $lockPhoto = isset($_GET['photo']) && is_string($_GET['photo']) && $_GET['photo'] !== '' && strlen($_GET['photo']) < 1024 && $photoPass === null ? $_GET['photo'] : '';   // (not on an Only me photo's own page: the way back would name the photo)
@@ -31820,7 +31661,7 @@ if ((ADMIN_PASSWORD !== '' || (PRIVATE_VIEW_PASSWORD !== '' && $hasPrivateItems)
         . (isset($_GET['map']) ? '<input type="hidden" name="map" value="1">' : '');
     // No lock icon in the icon strip any more: the admin (?admin or /admin) is the way in. What stays is the small form the owner's Log out
     // (in the phone Menu) submits to sign out of this page.
-    if (is_admin_browser() || is_revealed()) $lockForm = '<form method="post" action="?reveal" class="lock-form" id="lock-form" hidden>' . $lockHidden . '</form>';
+    if (is_admin_browser()) $lockForm = '<form method="post" action="?reveal" class="lock-form" id="lock-form" hidden>' . $lockHidden . '</form>';
 }
 ?>
 <?php if ($shellOwner && !$shellInframe) echo owner_phone_bar('gallery', $files, $currentFolderPath, (bool) (admin_any_hidden($dir, $files, $folderGroupKeys) ? true : admin_edited_overview($dir, $files, null)['total'] > 0), $lockForm !== '' ? '<button type="submit" form="lock-form" name="logout" value="1" title="Log out" aria-label="Log out">' . ui_icon('logout') . '</button>' : ''); ?>
@@ -31851,8 +31692,8 @@ if ((ADMIN_PASSWORD !== '' || (PRIVATE_VIEW_PASSWORD !== '' && $hasPrivateItems)
   <?php if (ADMIN_PASSWORD !== '' && is_admin_browser() && !$shellInframe): ?>
     <?php // Signed in as the owner: the title opens the admin (the shell) on wherever you are (a folder's own settings on its page); a phone gets the admin page. ?>
     <h1><a class="title-admin" rel="nofollow" href="?admin&amp;shell=1<?= $currentFolderPath !== null ? '&amp;folder=' . htmlspecialchars(rawurlencode($currentFolderPath), ENT_QUOTES, 'UTF-8') : '' ?>"><?= htmlspecialchars($pageTitle) ?></a></h1>
-  <?php elseif ((ADMIN_PASSWORD !== '' || PRIVATE_VIEW_PASSWORD !== '') && !$shellInframe && !is_revealed() && (($titleOwner = browser_lookup()) === null || $titleOwner['kind'] !== 'owner')): ?>
-    <?php // Not signed in: the title looks like plain text and is the quiet way to the one sign-in (it brings you back to this folder). Nothing marks it, so a visitor who isn't looking for it never sees it. The owner (even with a preview open) and a private-view visitor have plain text or the admin link. ?>
+  <?php elseif (ADMIN_PASSWORD !== '' && !$shellInframe && !is_admin_browser() && (($titleOwner = browser_lookup()) === null || $titleOwner['kind'] !== 'owner')): ?>
+    <?php // Not signed in: the title looks like plain text and is the quiet way to the one sign-in (it brings you back to this folder). Nothing marks it, so a visitor who isn't looking for it never sees it. The owner (even with a preview open) has plain text or the admin link. ?>
     <h1><a class="title-admin" rel="nofollow" href="?reveal<?= $currentFolderPath !== null ? '&amp;folder=' . htmlspecialchars(rawurlencode($currentFolderPath), ENT_QUOTES, 'UTF-8') : '' ?>"><?= htmlspecialchars($pageTitle) ?></a></h1>
   <?php else: ?>
     <h1><?= htmlspecialchars($pageTitle) ?></h1>
@@ -32065,7 +31906,7 @@ if ($currentFolderPath !== null) {
     // The flat list has to follow the new card order exactly: every
     // card's lightbox index is drawn from it.
     $files = viewer_flat_list($groups, $collectionCardKeys);
-} elseif (!is_revealed()) {
+} elseif (!is_admin_browser()) {
     // The front page: a link's own photos were moved into loose groups above, so the flat list follows the cards' order.
     $files = viewer_flat_list($groups, $collectionCardKeys);
 }
@@ -32134,7 +31975,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
   $sortShown = SHOW_SORT_BUTTON && count($sortScope) >= 2 && !$notesLayOut;
   $sortHasVideo = false; $sortHasLocated = false; $sortHasPrivate = false;
   if ($sortShown) {
-      $sortRevealed = is_revealed();
+      $sortRevealed = is_admin_browser();
       foreach ($sortScope as $sf) {
           if (!$sortHasVideo && is_video_file($sf)) $sortHasVideo = true;
           if (!$sortHasLocated && photo_location_visible($itemsData[$sf] ?? [])) $sortHasLocated = true;
@@ -32368,7 +32209,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
     <button class="lightbox-copy owner-priv" id="lightbox-private" type="button" data-owner="private" title="Make this private" aria-label="Make this private"><?= ui_icon('unlock') ?></button>
 <?php endif; ?>
     <button class="lightbox-copy lightbox-zoom" id="lightbox-zoom" type="button" title="Fill the width of the screen" aria-label="Fill the width of the screen"><?= ui_icon('zoom-in') ?></button>
-<?php $linkViewer = link_viewer(); if ($photoPass !== null ? viewer_may_download($dir, $photoPass, $itemsData) : (is_revealed() || ($linkViewer !== null ? (($linkViewer['downloads']['mode'] ?? 'off') !== 'off' || ENABLE_PUBLIC_DOWNLOAD) : ENABLE_PUBLIC_DOWNLOAD))): ?>
+<?php $linkViewer = link_viewer(); if ($photoPass !== null ? viewer_may_download($dir, $photoPass, $itemsData) : (is_admin_browser() || ($linkViewer !== null ? (($linkViewer['downloads']['mode'] ?? 'off') !== 'off' || ENABLE_PUBLIC_DOWNLOAD) : ENABLE_PUBLIC_DOWNLOAD))): ?>
     <a class="lightbox-copy lightbox-download" id="lightbox-download" href="#" download title="Download the original" aria-label="Download the original"><?= ui_icon('download') ?></a>
 <?php endif; ?>
 <?php if (is_admin_browser()): ?>
@@ -32398,7 +32239,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
       <label class="lbe-field"><span>Caption</span><input type="text" id="lbe-caption" maxlength="<?= text_limit('caption') ?>" data-count="<?= text_limit('caption') ?>" autocomplete="off" enterkeyhint="done"></label>
       <label class="lbe-field"><span>Information link</span><input type="url" id="lbe-web" maxlength="<?= text_limit('web') ?>" data-count="<?= text_limit('web') ?>" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://&hellip;" enterkeyhint="done"><em class="lbe-err" id="lbe-web-err"></em></label>
       <div class="lbe-pills" id="lbe-pills">
-        <button type="button" class="lbe-pill" id="lbe-private" aria-pressed="false" title="Hidden from visitors unless they have the private-view password"><?= ui_icon('lock') ?> Private</button>
+        <button type="button" class="lbe-pill" id="lbe-private" aria-pressed="false" title="Hidden from visitors (a share link can still show it)"><?= ui_icon('lock') ?> Private</button>
         <button type="button" class="lbe-pill" id="lbe-loc" aria-pressed="false" title="Show this photo's location to visitors"><?= ui_icon('pin') ?> Location</button>
         <button type="button" class="lbe-pill" id="lbe-cover" aria-pressed="false" title="Make this the folder's cover photo"><?= ui_icon('star') ?> Cover</button>
       </div>
@@ -32468,7 +32309,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
   // link to a private photo opens nothing for anyone without access, and a download is offered per what the person's link
   // allows. null means "all of them".
   const downloadOk = <?php
-      if ($photoPass !== null || (($linkViewer !== null || PUBLIC_DOWNLOAD_MODE === 'some') && !is_revealed())) echo js_json(array_map(function ($f) use ($dir, $itemsData) { return viewer_may_download($dir, $f, $itemsData); }, $files));
+      if ($photoPass !== null || (($linkViewer !== null || PUBLIC_DOWNLOAD_MODE === 'some') && !is_admin_browser())) echo js_json(array_map(function ($f) use ($dir, $itemsData) { return viewer_may_download($dir, $f, $itemsData); }, $files));
       else echo 'null';
   ?>;
   const copyLinkOk = <?php
@@ -33270,7 +33111,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
       else if (k === 'own' && ownerState.inh[st.file]) note = 'Kept private on its own. Tap to make it public.';
       else if (k === 'pub') note = 'Public, though its folder is private. Tap to follow the folder again.';
       else if (st.cfg.locationsOff) note = 'Locations are switched off for the whole gallery (Settings), so none show yet.';
-      pills.priv.title = addr ? (k === 'aoff' ? 'Switch this photo\u2019s link on' : 'Switch this photo\u2019s link off') : 'Hidden from visitors unless they have the private-view password';
+      pills.priv.title = addr ? (k === 'aoff' ? 'Switch this photo\u2019s link on' : 'Switch this photo\u2019s link off') : 'Hidden from visitors (a share link can still show it)';
       noteEl.textContent = note; noteEl.hidden = note === '';
       // The location switch follows its folder's until the photo has a choice of its own: dotted while it follows (as every inherited setting is), solid once it has one, and the line says which.
       const own = st.cfg.locationOwn || '', following = own === '';
@@ -35108,7 +34949,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
     el.querySelector('.lh-x').addEventListener('click', function () { el.hidden = true; try { localStorage.setItem(key, '1'); } catch (e) {} });
   })();
 
-<?php if (visitor_log_link() !== null || (($lg = visitor_logged_link(true)) !== null && !link_is_private_log($lg))): ?>
+<?php if (visitor_log_link() !== null || visitor_logged_link(true) !== null): ?>
   const galleryEntry = <?= js_json(public_log_arrival()) ?>;   // (how this page was reached, for the public address's log: null unless it was an arrival)
   // For someone using a share link (or, when the public address's log is on, an ordinary visitor): tell the gallery's owner, in small batches, what came on screen (a picture that stayed more than a
   // moment), what the viewer showed, what played and which folder page this is. Nothing is sent that the page itself didn't show.
