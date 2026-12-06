@@ -11153,6 +11153,7 @@ function gc_items_data($dir, $files, &$galleryNotices) {
     foreach ($candidateFolders as $folderPath) {
         $path = items_path($folderPath);
         if (!file_exists($path)) continue;
+        items_read($folderPath);   // (the rename check looks first, whatever read this folder before: an entry whose photo just went missing waits, it is not cleaned up)
         [$status, $stored] = json_file_load($path, items_default());
         if ($status === 'broken') {
             // (Not written to: see items_unreadable. The owner is told which folder, the visitor nothing.)
@@ -12567,8 +12568,13 @@ function moves_state($reset = false) {
         return $memo;
     }
     if ($st === 'missing') {
+        // a gallery with no settings anywhere writes no list (nothing to watch); that it has none is remembered in its cache for a minute, so it is not walked on every request
+        $dir = $GLOBALS['dir'] ?? null; $note = $dir !== null ? rename_side_path($dir) : null;
+        if ($note !== null && is_file($note) && time() - (int) (json_file_read($note, [])['movesNone'] ?? 0) < 60) return $memo = moves_default();
         $memo = moves_rebuild();
-        moves_write_whole($memo);   // (once: a gallery is not walked on every request)
+        if (!empty($GLOBALS['__moves_found'])) moves_write_whole($memo);   // (once: a gallery is not walked on every request)
+        elseif ($note !== null && (is_dir(dirname($note)) || (ENABLE_THUMBNAIL_CACHE && @mkdir(dirname($note), 0755)))) {   // (with the thumbnail cache off no cache folder is made for this)
+            $fb = $GLOBALS['__data_write_failed'] ?? false; json_file_update($note, ['v' => 1, 'dm' => null, 'fp' => []], function (&$d) { $d['movesNone'] = time(); }); $GLOBALS['__data_write_failed'] = $fb; }
         return $memo;
     }
     $memo = moves_default();
@@ -12580,7 +12586,7 @@ function moves_state($reset = false) {
  *  was first written down (earlier than when it was made private, never later: more files are held, never fewer). Lost photos are not made
  *  again (their folders find them again at their next look). Bounded like the scan. */
 function moves_rebuild() {
-    $out = moves_default();
+    $out = moves_default(); $GLOBALS['__moves_found'] = false;
     $dir = $GLOBALS['dir'] ?? null; if ($dir === null) return $out;
     $roots = ['' => $dir]; foreach (gallery_mounts() as $name => $real) $roots[(string) $name] = (string) $real;
     $seen = 0; $now = time();
@@ -12589,6 +12595,7 @@ function moves_rebuild() {
         while ($stack && $seen < SCAN_MAX_FOLDERS) {
             [$rel, $path] = array_pop($stack); $seen++;
             if (is_file(items_path($path))) {
+                $GLOBALS['__moves_found'] = true;
                 [$st, $d] = json_file_load(items_path($path), items_default());
                 $side = rename_side_load($path);
                 if ($st !== 'broken') foreach ((array) ($d['items'] ?? []) as $n => $e) {
@@ -12597,7 +12604,7 @@ function moves_rebuild() {
                     $fp = (string) ($side['fp'][$n][0] ?? ''); if ($fp === '' && is_file($path . '/' . $n)) $fp = file_fingerprint($path . '/' . $n);
                     $size = (int) explode('-', $fp)[0]; if ($size <= 0) continue;
                     $since = (int) ($e['held']['at'] ?? ($side['fp'][$n][1] ?? 0));   // (when its fingerprint was first written down: no later than when it was made private, unless it was never written: then from now)
-                    $out['priv'][(string) $rel][(string) $n] = [$size, $since > 0 ? min($since, $now) : $now];
+                    $out['priv'][(string) $rel][(string) $n] = [$size, $since > 0 ? min($since, $now) : $now + 1];   // (+1: a file of this very second was there already)
                 }
             }
             foreach ((array) @scandir($path) as $c) {
@@ -12752,7 +12759,7 @@ function moves_sync_folder($folderPath, array $items, array $fp) {
         if (!$there && $f === '' && empty($e['waiting'])) { $gone[$n] = $e; continue; }   // (gone, and this folder could not write its fingerprint down: see below)
         $size = (int) explode('-', $f)[0];
         if (($e['restriction'] ?? '') === 'private' && $size > 0) {
-            $since = isset($hadPriv[$n][0]) && (int) $hadPriv[$n][0] === $size ? (int) $hadPriv[$n][1] : (!empty($e['held']['at']) ? (int) $e['held']['at'] : $now);
+            $since = isset($hadPriv[$n][0]) && (int) $hadPriv[$n][0] === $size ? (int) $hadPriv[$n][1] : (!empty($e['held']['at']) ? (int) $e['held']['at'] + 1 : $now + 1);   // (from the next second: a file changed in this very second can't be told from one that was there)
             if (!isset($hadPriv[$n][0]) || (int) $hadPriv[$n][0] !== $size) foreach ($hadPriv as $on => $ov) if (!isset($items[$on]) && is_array($ov) && (int) ($ov[0] ?? 0) === $size) $since = min($since, (int) ($ov[1] ?? $since));   // (renamed here: it keeps its time)
             $priv[$n] = [$size, $since];
         }
@@ -12847,7 +12854,7 @@ function moves_folder_check($folderPath, $data) {
                 $rec = []; foreach ($list() as $n => $f) if ($now - max($f[1], $f[2]) >= moves_young_seconds()) $rec[$n] = $f[3];
                 if ($rec !== $known || (int) ($seen['dm'] ?? -1) !== $dm) {
                     $cacheDir = $folderPath . '/.gallery-cache';
-                    if (is_dir($cacheDir) || @mkdir($cacheDir, 0755)) {
+                    if (is_dir($cacheDir) || (ENABLE_THUMBNAIL_CACHE && @mkdir($cacheDir, 0755))) {
                         $fb = $GLOBALS['__data_write_failed'] ?? false;
                         json_file_update(rename_side_path($folderPath), ['v' => 1, 'dm' => null, 'fp' => []], function (&$d) use ($dm, $rec) { $d['seen'] = ['dm' => $dm, 'n' => $rec]; });
                         $GLOBALS['__data_write_failed'] = $fb;
@@ -12866,6 +12873,8 @@ function moves_folder_check($folderPath, $data) {
                 if (count($hits) !== 1) continue;
                 $sameFp = 0; foreach ($list() as $f2) if ($f2[3] === $f[3]) $sameFp++;
                 if ($sameFp !== 1) continue;   // (two files here with that fingerprint: which one it is can't be told)
+                $twins = 0; foreach (moves_idx() as $ir => $in) if (is_array($in)) foreach ($in as $on => $v) if (is_array($v) && (string) ($v[0] ?? '') === $f[3] && !((string) $ir === $hits[0][0] && (string) $on === $hits[0][1])) $twins++;
+                if ($twins > 0) continue;   // (another photo with settings has that very fingerprint too: which one moved can't be told)
                 if (moves_carry($hits[0][0], $hits[0][1], $rel, $n)) $wrote = true;
             }
             if ($wrote) { [$st0, $d0] = json_file_load(items_path($folderPath), items_default()); if ($st0 !== 'broken') $items = is_array($d0['items'] ?? null) ? $d0['items'] : []; $s = moves_state(); $byPriv = moves_priv_by_size(); }

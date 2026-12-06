@@ -377,6 +377,7 @@ function gc_items_data($dir, $files, &$galleryNotices) {
     foreach ($candidateFolders as $folderPath) {
         $path = items_path($folderPath);
         if (!file_exists($path)) continue;
+        items_read($folderPath);   // (the rename check looks first, whatever read this folder before: an entry whose photo just went missing waits, it is not cleaned up)
         [$status, $stored] = json_file_load($path, items_default());
         if ($status === 'broken') {
             // (Not written to: see items_unreadable. The owner is told which folder, the visitor nothing.)

@@ -5444,7 +5444,7 @@ $after = array_diff(scandir($fxPlain), ['.', '..']); sort($after);
 check('[plain] a copy of index.php with no settings changed shows the root photos and the subfolder as a cover card (subfolders are on by default)', str_contains($plain, 'alt="one.jpg"') && str_contains($plain, 'alt="two.jpg"') && str_contains($plain, 'Subfolder') && str_contains($plain, '?folder=Subfolder'));
 $newEntries = array_values(array_filter(array_diff($after, $before), fn ($f) => !preg_match('/^\.gallery-visits-[0-9a-f]{24}\.sqlite(-wal|-shm)?$/', $f)));   // (the log of disk activity is made by the first page, with the visitor log's name)
 $plainCache = is_dir("$fxPlain/.gallery-cache") ? array_diff(scandir("$fxPlain/.gallery-cache"), ['.', '..']) : [];
-check('[plain] ...writes only thumbnails and what is found in the photos, their dates and locations (a .gallery-cache folder) into the folder, whatever is requested: no stats, data or settings files', (array_diff($newEntries, ['.gallery-cache', '.gallery-ffmpeg.php']) === []) && !array_filter($plainCache, fn($f) => !preg_match('/\.(jpe?g|png|webp)$/i', $f) && !in_array($f, ['taken4.php', 'nopic1.php', 'meta1.php'], true)));
+check('[plain] ...writes only thumbnails and what is found in the photos, their dates and locations (a .gallery-cache folder) into the folder, whatever is requested: no stats, data or settings files', (array_diff($newEntries, ['.gallery-cache', '.gallery-ffmpeg.php']) === []) && !array_filter($plainCache, fn($f) => !preg_match('/\.(jpe?g|png|webp)$/i', $f) && !in_array($f, ['taken4.php', 'nopic1.php', 'meta1.php', 'renames1.php'], true)));   // (renames1.php: the rename check's cache, here only its note that the gallery has no settings to watch, so it is not walked on every request)
 http_get("$basePlain/?admin");
 check('[plain] ...asking for ?admin before any password exists is the one request that writes more: the set-up code file beside index.php (gallery-setup-code.php, a guard line and the code), and nothing else', array_values(array_diff(array_diff(scandir($fxPlain), ['.', '..']), $after)) === ['gallery-setup-code.php']);
 @unlink("$fxPlain/gallery-setup-code.php");
@@ -7050,7 +7050,7 @@ $lvCfg();
 // 13. The independent audit's findings: nothing about what EXISTS may show in the navigation cookie, the coverage, a body, or any answer; the cookie is set only on responses
 // that are private; the log never takes a private folder's name into the public log; and a located original is never stored by a shared cache.
 mkdir("$fxLv/Half/PrivSub", 0775, true); mkdir("$fxLv/Half/OnlyMeSub", 0775, true); mkdir("$fxLv/Eurotrip/Secret", 0775, true);
-foreach (['Half/h1.jpg' => 11, 'Half/PrivSub/x.jpg' => 12, 'Half/OnlyMeSub/o.jpg' => 13, 'Eurotrip/Secret/x1.jpg' => 14] as $f => $n) make_jpeg("$fxLv/$f", 60 + $n, 50, 20 * $n % 255, 90, 30 * $n % 255);
+foreach (['Half/h1.jpg' => 11, 'Half/PrivSub/x.jpg' => 12, 'Half/OnlyMeSub/o.jpg' => 13, 'Eurotrip/Secret/x1.jpg' => 14] as $f => $n) make_jpeg("$fxLv/$f", 60 + $n, 300 + $n * 16, 20 * $n % 255, 90, 30 * $n % 255);   // (sizes no private photo here has: one that had would be held as a possible copy)
 write_data_file("$fxLv/Half/PrivSub/.gallery-items.php", ['restriction' => 'private', 'items' => [], 'groups' => []]);
 write_data_file("$fxLv/Half/OnlyMeSub/.gallery-items.php", ['restriction' => 'private', 'unlisted' => true, 'items' => [], 'groups' => []]);
 write_data_file("$fxLv/Eurotrip/Secret/.gallery-items.php", ['restriction' => 'private', 'items' => [], 'groups' => []]);
@@ -8152,7 +8152,7 @@ check('[download id, elsewhere] renaming the place in the gallery\'s settings (I
 
 // Share links and collections that name a photo follow it when it is renamed (they name a photo by its folder's id and its name)
 $fxRl = new_fixture_dir('renamelinks'); mkdir("$fxRl/Q", 0775, true);
-foreach (['sec.jpg' => 111, 'pub.jpg' => 112, 'oth.jpg' => 113] as $f => $seed) { make_jpeg("$fxRl/Q/$f", $seed, 50, 20, 90, 30); touch("$fxRl/Q/$f", $rnT + $seed * 10); }
+foreach (['sec.jpg' => 111, 'pub.jpg' => 112, 'oth.jpg' => 113] as $f => $seed) { make_jpeg("$fxRl/Q/$f", $seed, 20 + ($seed - 110) * 16, 20, 90, 30); touch("$fxRl/Q/$f", $rnT + $seed * 10); }   // (each its own size: one of the private photo's size would be held as a possible copy)
 write_data_file("$fxRl/Q/.gallery-items.php", ['items' => ['sec.jpg' => ['restriction' => 'private']], 'groups' => []]);
 file_put_contents("$fxRl/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'rl-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 copy($indexSrc, "$fxRl/index.php"); sleep(2);
@@ -8190,7 +8190,7 @@ echo "== rename check, second look (an independent review's findings) ==\n";
 
 $fxRv = new_fixture_dir('renamereview'); $rvT = 1700000000;
 foreach (['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8'] as $d) mkdir("$fxRv/$d", 0775, true);
-$rvMk = function (string $f, int $seed, int $age) use ($fxRv, $rvT) { make_jpeg("$fxRv/$f", 40 + $seed, 50, 20, 90, 30); touch("$fxRv/$f", $rvT + $age); };
+$rvMk = function (string $f, int $seed, int $age) use ($fxRv, $rvT) { make_jpeg("$fxRv/$f", 40 + $seed, 20 + $seed * 16, 20, 90, 30); touch("$fxRv/$f", $rvT + $age); };   // (each its own size: one of a private photo's size would be held as a possible copy)
 $rvMk('S1/p1.jpg', 1, 100); $rvMk('S1/p2.jpg', 2, 200);
 $rvMk('S2/x.jpg', 3, 300); $rvMk('S2/y.jpg', 4, 400);
 $rvMk('S3/a.jpg', 5, 500);
