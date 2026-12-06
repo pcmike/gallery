@@ -243,7 +243,9 @@ function changes_record_carried($folderRel, array $pairs) {
  */
 function changes_kept_add($folderRel, $name, $entry, $t) {
     if (!changes_tab_wanted() || photo_entry_is_mark_only($entry)) return;
-    $line = changes_data_line((string) $name, $entry); $priv = (int) (is_array($entry) && ($entry['restriction'] ?? '') === 'private');
+    $priv = (int) (is_array($entry) && ($entry['restriction'] ?? '') === 'private');
+    if (is_array($entry)) unset($entry['waiting'], $entry['waitingAt'], $entry['held'], $entry['linked'], $entry['notCopy'], $entry['restriction']);   // (the gallery's own marks, and the private mark, which the line says in words)
+    $line = changes_data_line((string) $name, $entry);
     visitlog_tx(function ($db) use ($folderRel, $name, $line, $priv, $t) {
         $has = $db->prepare("SELECT 1 FROM changes_kept WHERE folder = ? AND name = ? AND state = 'wait' LIMIT 1"); $has->execute([(string) $folderRel, (string) $name]);
         if ($has->fetchColumn() !== false) return true;
