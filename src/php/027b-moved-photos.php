@@ -115,14 +115,17 @@ function moves_sync_folder($folderPath, array $items, array $fp) {
         if (!is_array($e) || !isset($fp[$n][0])) continue;
         if (empty($e['waiting'])) $idx[$n] = (string) $fp[$n][0];
         $size = (int) explode('-', (string) $fp[$n][0])[0];
-        if (!empty($e['waiting'])) { $lost[$n] = ['fp' => (string) $fp[$n][0], 'at' => (int) ($e['waitingAt'] ?? time()), 'e' => $e]; continue; }
-        if (($e['restriction'] ?? '') === 'private' && empty($e['held']) && $size > 0) $priv[$n] = [$size, time()];   // (a held file is not one of the owner's private photos: the photo it may be is the one written down)
+        if (($e['restriction'] ?? '') === 'private' && empty($e['held']) && $size > 0) $priv[$n] = [$size, time()];   // (a lost one too: a file of its size that turns up while it waits may be it)
+        if (!empty($e['waiting'])) $lost[$n] = ['fp' => (string) $fp[$n][0], 'at' => (int) ($e['waitingAt'] ?? time()), 'e' => $e];   // (a held file is not one of the owner's private photos: the photo it may be is the one written down)
     }
     $s = moves_state();
     $hadPriv = is_array($s['priv'][$rel] ?? null) ? $s['priv'][$rel] : [];
     $hadLost = is_array($s['lost'][$rel] ?? null) ? $s['lost'][$rel] : [];
     $hadIdx = is_array($s['idx'][$rel] ?? null) ? $s['idx'][$rel] : [];
-    foreach ($priv as $n => $v) if (isset($hadPriv[$n][0]) && (int) $hadPriv[$n][0] === $v[0]) $priv[$n][1] = (int) $hadPriv[$n][1];   // (since when it is written down here: only a file changed after that can be a move or a copy of it; a later look doesn't move it)
+    foreach ($priv as $n => $v) {
+        if (isset($hadPriv[$n][0]) && (int) $hadPriv[$n][0] === $v[0]) { $priv[$n][1] = (int) $hadPriv[$n][1]; continue; }
+        foreach ($hadPriv as $on => $ov) if (!isset($priv[$on]) && is_array($ov) && (int) ($ov[0] ?? 0) === $v[0]) $priv[$n][1] = min($priv[$n][1], (int) ($ov[1] ?? $v[1]));   // (renamed here: it keeps the time it was first written down)
+    }   // (since when it is written down here: only a file changed after that can be a move or a copy of it; a later look doesn't move it)
     $samePriv = $priv == $hadPriv;
     $sameLost = array_map(function ($r) { return [$r['fp'], $r['e']]; }, $lost) == array_map(function ($r) { return [(string) ($r['fp'] ?? ''), $r['e'] ?? null]; }, $hadLost);
     if ($samePriv && $sameLost && $idx == $hadIdx) return;
@@ -182,8 +185,8 @@ function moves_folder_look($folderPath, $data) {
         if ($fp === '') continue;
         // a photo with settings elsewhere has this fingerprint and is gone from its folder: that folder is looked at now (it may have no photos left, and then nothing else would)
         foreach ((array) $s['idx'] as $ir => $in) {
-            if ((string) $ir === $rel || !is_array($in) || isset($s['lost'][$ir])) continue;
-            foreach ($in as $on => $ofp) if ($ofp === $fp && ($oReal = moves_real((string) $ir)) !== null && !is_file($oReal . '/' . $on)) { items_read($oReal); $s = moves_state(); break 2; }
+            if ((string) $ir === $rel || !is_array($in)) continue;
+            foreach ($in as $on => $ofp) if ($ofp === $fp && !isset($s['lost'][$ir][$on]) && ($oReal = moves_real((string) $ir)) !== null && !is_file($oReal . '/' . $on)) { items_read($oReal); $s = moves_state(); break 2; }
         }
         // a lost photo with this exact fingerprint (somewhere else: a rename in the same folder is the rename check's)
         $lostHits = [];
@@ -192,7 +195,7 @@ function moves_folder_look($folderPath, $data) {
         // the size of a photo private on its own, written down before this file changed
         $from = [];
         foreach ((array) $s['priv'] as $pr => $pn) if (is_array($pn)) foreach ($pn as $on => $v) {
-            if (!is_array($v) || (int) ($v[0] ?? 0) !== $size || (int) ($v[1] ?? PHP_INT_MAX) > $ct) continue;
+            if (!is_array($v) || (int) ($v[0] ?? 0) !== $size || (int) ($v[1] ?? PHP_INT_MAX) >= $ct) continue;   // (changed after it was written down: a file of that second was there already)
             if ((string) $pr === $rel && (string) $on === $n) continue;
             if ((string) $pr === $rel && !is_file($folderPath . '/' . $on) && !empty($items[$on])) continue;   // (a photo of this folder that went missing: the rename check holds for it)
             $from[] = moves_held_name((string) $pr, (string) $on);
@@ -223,7 +226,8 @@ function moves_folder_look($folderPath, $data) {
         if ($arrivals) moves_update(function (&$d) use ($rel, $arrivals) { foreach ($arrivals as $n => $r) $d['arr'][$rel][$n] = $r; });
         // what was seen (best effort: a folder whose cache can't be written looks again next time)
         $cacheDir = $folderPath . '/.gallery-cache';
-        if (is_dir($cacheDir) || @mkdir($cacheDir, 0755)) {
+        $sameSeen = $seen !== null && (int) ($seen['dm'] ?? -1) === $dm && $before == $names;   // (written only when it changed: a page view does not rewrite the cache file)
+        if (!$sameSeen && (is_dir($cacheDir) || @mkdir($cacheDir, 0755))) {
             $fb = !empty($GLOBALS['__data_write_failed']);
             json_file_update(rename_side_path($folderPath), ['v' => 1, 'dm' => null, 'fp' => []], function (&$d) use ($dm, $names) { $d['seen'] = ['dm' => $dm, 'n' => array_keys($names)]; });
             $GLOBALS['__data_write_failed'] = $fb;
@@ -260,7 +264,9 @@ function moves_carry($srcRel, $srcName, $destRel, $destName) {
     items_update($srcReal, function (&$d) use ($srcName, $srcReal) {
         if (is_array($d['items'][$srcName] ?? null) && !empty($d['items'][$srcName]['waiting']) && !is_file($srcReal . '/' . $srcName)) unset($d['items'][$srcName]);
     });
-    moves_update(function (&$d) use ($srcRel, $srcName, $destRel, $destName) {
+    moves_update(function (&$d) use ($srcRel, $srcName, $destRel, $destName, $entry) {
+        if (($entry['restriction'] ?? '') === 'private' && is_array($d['priv'][$srcRel][$srcName] ?? null)) $d['priv'][$destRel][$destName] = $d['priv'][$srcRel][$srcName];   // (it keeps the time it was first written down: a copy made from it later is still a copy)
+        unset($d['priv'][$srcRel][$srcName]); if (empty($d['priv'][$srcRel])) unset($d['priv'][$srcRel]);
         unset($d['lost'][$srcRel][$srcName], $d['arr'][$destRel][$destName]);
         if (empty($d['lost'][$srcRel])) unset($d['lost'][$srcRel]);
         if (empty($d['arr'][$destRel])) unset($d['arr'][$destRel]);

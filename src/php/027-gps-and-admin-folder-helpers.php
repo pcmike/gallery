@@ -280,7 +280,8 @@ function items_dir_pass($folderPath, $data) {
     $side = rename_side_load($folderPath);
     $dm = (int) @filemtime($folderPath); $quick = $side['dm'] === $dm && $dm < time() - 2;   // (a change in the last moments can share the modified time that was written down: looked at again until it is older)
     if ($quick) foreach ($data['items'] as $bare => $e) {
-        if (!is_array($e) || !empty($e['waiting'])) continue;
+        if (!is_array($e)) continue;
+        if (!empty($e['waiting'])) { if (time() - (int) ($e['waitingAt'] ?? 0) > rename_grace_seconds()) { $quick = false; break; } continue; }   // (a waiting entry whose time is up is let go even in a folder where nothing else changed)
         $fp = file_fingerprint($folderPath . '/' . $bare);
         if ($fp === '') continue;   // (no such file: nothing to be fooled by, and a file that comes back changes the folder's time)
         if ((string) ($side['fp'][$bare][0] ?? '') !== $fp) { $quick = false; break; }

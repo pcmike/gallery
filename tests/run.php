@@ -134,6 +134,14 @@ function rrmdir($dir) {
     @rmdir($dir);
 }
 
+/** What was typed for a photo that went missing waits 14 days (a move can still find it): this makes the waiting entries of one folder's
+ *  settings file 15 days old, so the next look lets them go, as it would two weeks later. */
+function age_waiting_entries($itemsPath) {
+    $d = read_data_file($itemsPath);
+    foreach ($d['items'] ?? [] as $n => $e) if (is_array($e) && !empty($e['waiting'])) $d['items'][$n]['waitingAt'] = time() - 15 * 86400;
+    write_data_file($itemsPath, $d);
+}
+
 function make_jpeg($path, $w, $h, $r, $g, $b) {
     $im = imagecreatetruecolor($w, $h);
     imagefill($im, 0, 0, imagecolorallocate($im, $r, $g, $b));
@@ -2988,6 +2996,9 @@ http_post("$baseAdmin/?admin", [
     'action' => 'save_item', 'file' => 'orphan-soon.jpg', 'caption' => 'about to vanish', 'csrf_token' => $csrf,
 ], [$authHeader, "Cookie: $sessionCookie"]);
 unlink("$fxAdmin/orphan-soon.jpg");
+$bodyWaiting = http_get("$baseAdmin/", [$authHeader, "Cookie: $sessionCookie"])[1];
+check('[moved] what was typed for a deleted photo waits first (14 days, so a move to another folder can still find it): not cleaned up at the first look', !str_contains($bodyWaiting, 'was cleaned up') && !empty(read_data_file("$fxAdmin/.gallery-items.php")['items']['orphan-soon.jpg']['waiting']));
+age_waiting_entries("$fxAdmin/.gallery-items.php");   // (two weeks later)
 [, $bodyAfterOrphan] = http_get("$baseAdmin/", [$authHeader, "Cookie: $sessionCookie"]);   // (setup notices are for the signed-in owner)
 $bodyAfterOrphanPublic = http_get("$baseAdmin/")[1];
 check('a stale caption entry for a deleted photo is reported in the notices', str_contains($bodyAfterOrphan, 'was cleaned up'));
@@ -4419,6 +4430,7 @@ $afterOn = $snapshot();
 check('[keep data] ...and the stored captions, locations, hide flags and descriptions are exactly what was there before (only counts moved)', array_intersect_key($afterOn, ['.gallery-items.php' => 1, 'Sub/.gallery-items.php' => 1]) === array_intersect_key($before, ['.gallery-items.php' => 1, 'Sub/.gallery-items.php' => 1]));
 // A file that really is deleted is still cleaned up (the old, intended behaviour).
 unlink("$fxKeep/photo.jpg");
+http_get("$baseKeep/"); age_waiting_entries("$fxKeep/.gallery-items.php");   // (it waits 14 days first: two weeks later)
 http_get("$baseKeep/");
 $afterDelete = read_data_file("$fxKeep/.gallery-items.php");
 check('[keep data] but an entry whose file was really deleted is still cleaned up, and the video\'s entry is untouched', !isset($afterDelete['items']['photo.jpg']) && isset($afterDelete['items']['clip.mp4']) && ($afterDelete['items']['clip.mp4']['caption'] ?? '') === 'Waves at dusk');
@@ -4456,7 +4468,7 @@ $siteSnap = function () use ($fxSite) {
     $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($fxSite, FilesystemIterator::SKIP_DOTS));
     foreach ($it as $f) {
         $rel = substr($f->getPathname(), strlen($fxSite) + 1);
-        if ($rel === '.gallery-config.php' || $rel === '.gallery-browsers.php' || $rel === 'index.php' || str_contains($rel, '.gallery-cache/') || str_contains($rel, '.tmp.') || str_starts_with(basename($rel), '.gallery-visits-')) continue;   // (who is signed in is not a data file; the log of visitors and disk activity is written by the gallery on its own)
+        if ($rel === '.gallery-config.php' || $rel === '.gallery-browsers.php' || $rel === '.gallery-moves.php' || $rel === 'index.php' || str_contains($rel, '.gallery-cache/') || str_contains($rel, '.tmp.') || str_starts_with(basename($rel), '.gallery-visits-')) continue;   // (who is signed in is not a data file; the log of visitors and disk activity is written by the gallery on its own)
         $snap[$rel] = md5_file($f->getPathname());
     }
     ksort($snap); return $snap;
@@ -6397,7 +6409,7 @@ check('[files made] the delete reports what it did and removes only the gallery\
 $fNotOurs = ['/one.jpg', '/Pics/a.jpg', '/Pics/b.jpg', '/Notes/n.jpg', '/Notes/gallery.md', '/Linked/l.jpg', '/NoGuard/g.jpg', '/index.php', '/.gallery-items.php.bak', '/.gallery-config.php.old', '/.gallery-linklog-zz.php', '/.gallery-signin-0123456789ab.php.bak', '/.gallery-signin-notahexid1234.php', '/.gallery-signin-0123456789cd.php', '/Pics/my.gallery-items.php', '/NoGuard/.gallery-items.php', '/deep/.gallery-items.php', '/.gallery-setup', '/Pics/.gallery-cache/notes.txt'];
 $fSame = true; foreach ($fNotOurs as $k) if (($fBefore[$k] ?? null) !== ($fAfter[$k] ?? 'gone')) { $fSame = false; echo "    changed or gone: $k\n"; }
 check('[files made] every photo, note, decoy, lookalike and index.php is exactly as it was (checksums before and after), the symlink still points where it did, and the file outside is untouched', $fSame && ($fAfter['/Linked/.gallery-items.php'] ?? '') === 'link:' . "$fxFOut/important.txt" && file_get_contents("$fxFOut/important.txt") === 'a file outside the gallery that a link points at' && ($fMapAfter['/m.jpg'] ?? '') === ($fMapBefore['/m.jpg'] ?? 'x'));
-check('[files made] a .gallery-cache folder that holds something else stays, an emptied one goes, and nothing else disappears: the only things gone are the gallery\'s own files', is_dir("$fxF/Pics/.gallery-cache") && !is_dir("$fxFMap/.gallery-cache") && !glob("$fxF/.gallery-visits-*.sqlite") && !array_diff(array_filter(array_keys($fGone), fn ($k) => !preg_match('~^/\.gallery-(?:signin-[0-9a-f]{12}\.php|visits-[0-9a-f]{24}\.sqlite|backup-[0-9a-f]{24}\.zip|backup\.(?:php|lock)|health-cache\.php|archive-[12]\.lock|ffmpeg\.(?:php|lock))$~', $k)), ['/.gallery-config.php', '/.gallery-links.php', '/.gallery-secret.php', '/.gallery-stay.php', '/.gallery-browsers.php', '/.gallery-browsers-log.php', '/.gallery-signin-0123456789ab.php', '/.gallery-login-attempts.php', '/.gallery-health.php', '/Pics/.gallery-items.php', '/Pics/.gallery-stats.php', '/Pics/.gallery-items.before-tidy-20261001-120000.php', '/Pics/.gallery-cache/' . $fThumbA, '/Pics/.gallery-cache/meta1.php', '/Pics/.gallery-cache/nopic1.php', '/Pics/.gallery-cache/taken4.php', '/Pics/.gallery-cache/renames1.php', '/NoGuard/.gallery-cache', '/NoGuard/.gallery-cache/nopic1.php', '/NoGuard/.gallery-cache/renames1.php']) && !array_filter(array_keys($fGone), fn ($k) => preg_match('/\.(jpg|md|bak|old|txt)$/', $k) && !str_contains($k, '/.gallery-cache/')), json_encode(array_keys($fGone)) . ' ' . json_encode(array_keys($fGoneMap)));
+check('[files made] a .gallery-cache folder that holds something else stays, an emptied one goes, and nothing else disappears: the only things gone are the gallery\'s own files', is_dir("$fxF/Pics/.gallery-cache") && !is_dir("$fxFMap/.gallery-cache") && !glob("$fxF/.gallery-visits-*.sqlite") && !array_diff(array_filter(array_keys($fGone), fn ($k) => !preg_match('~^/\.gallery-(?:signin-[0-9a-f]{12}\.php|visits-[0-9a-f]{24}\.sqlite|backup-[0-9a-f]{24}\.zip|backup\.(?:php|lock)|health-cache\.php|archive-[12]\.lock|ffmpeg\.(?:php|lock))$~', $k)), ['/.gallery-config.php', '/.gallery-links.php', '/.gallery-moves.php', '/.gallery-cache', '/.gallery-cache/nopic1.php', '/.gallery-cache/renames1.php', '/.gallery-secret.php', '/.gallery-stay.php', '/.gallery-browsers.php', '/.gallery-browsers-log.php', '/.gallery-signin-0123456789ab.php', '/.gallery-login-attempts.php', '/.gallery-health.php', '/Pics/.gallery-items.php', '/Pics/.gallery-stats.php', '/Pics/.gallery-items.before-tidy-20261001-120000.php', '/Pics/.gallery-cache/' . $fThumbA, '/Pics/.gallery-cache/meta1.php', '/Pics/.gallery-cache/nopic1.php', '/Pics/.gallery-cache/taken4.php', '/Pics/.gallery-cache/renames1.php', '/NoGuard/.gallery-cache', '/NoGuard/.gallery-cache/nopic1.php', '/NoGuard/.gallery-cache/renames1.php', '/Notes/.gallery-cache', '/Notes/.gallery-cache/nopic1.php', '/Notes/.gallery-cache/renames1.php']) && !array_filter(array_keys($fGone), fn ($k) => preg_match('/\.(jpg|md|bak|old|txt)$/', $k) && !str_contains($k, '/.gallery-cache/')), json_encode(array_keys($fGone)) . ' ' . json_encode(array_keys($fGoneMap)));
 @unlink("$fxF/.gallery-setup");   // (the owner's own marker file is left by the delete; here it is removed by hand to see the plain state)
 check('[files made] afterwards the gallery has no admin (only the set-up page, which asks for a code), the old sign-in cookie opens nothing, and the gallery itself is plain and public', !str_contains(http_get("$baseF/?admin", [])[1], 'Gallery Admin') && str_contains(http_get("$baseF/?admin", [])[1], 'Set up your gallery') && !str_contains(http_get("$baseF/?admin", ["Cookie: $fCookie"])[1], 'Gallery Admin') && http_get("$baseF/")[0] === 200);
 @unlink("$fxF/gallery-setup-code.php");
@@ -6882,7 +6894,7 @@ $ncSave = $ncLinks; $ncLinks['links'][$ncPause]['status'] = 'paused'; write_data
 $ncAfter = http_get("$baseS2/?admin&shell=1", $shOwner)[1];
 check('[shell] a paused link is not counted as in use', ($ncLive - 1 > 0 ? preg_match('~data-tab="links">Shares\s*<span class="count"[^>]*>' . ($ncLive - 1) . '</span>~', $ncAfter) === 1 : !preg_match('~data-tab="links">Shares\s*<span class="count"[^>]*>\d+</span>~', $ncAfter)));
 write_data_file("$fxS2/.gallery-links.php", $ncSave);
-preg_match_all('~<span class="ft-chip ft-on">~', http_get("$baseS2/?admin", $shOwner)[1], $ncOn); $ncOf = str_contains(http_get("$baseS2/?admin", $shOwner)[1], 'Passkeys <span class="ft-chip ft-off">Not available') ? 10 : 11;   // (passkeys count where they can be used: not at a bare IP address) preg_match_all('~<span class="ft-chip ft-need">~', http_get("$baseS2/?admin", $shOwner)[1], $ncNeed);
+preg_match_all('~<span class="ft-chip ft-on">~', http_get("$baseS2/?admin", $shOwner)[1], $ncOn); $ncOf = str_contains(http_get("$baseS2/?admin", $shOwner)[1], 'Passkeys <span class="ft-chip ft-off">Not available') ? 10 : 11; preg_match_all('~<span class="ft-chip ft-need">~', http_get("$baseS2/?admin", $shOwner)[1], $ncNeed);   // (passkeys count where they can be used: not at a bare IP address)
 check('[shell] Features shows how many of the features you can switch on are on (11 with passkeys, 10 where they can\'t be used, as here at an IP address), and that is the number of "On" chips on the Features page (one that needs setup is shown alone, in amber)', $ncNeed[0] ? preg_match('~data-tab="features">Features\s*<span class="count warn"[^>]*>' . count($ncNeed[0]) . '</span>~', $shBody) === 1 : preg_match('~data-tab="features">Features\s*<span class="count"[^>]*>' . count($ncOn[0]) . '/' . $ncOf . '</span>~', $shBody) === 1, 'on=' . count($ncOn[0]) . ' need=' . count($ncNeed[0]) . ' shell=' . (preg_match('~data-tab="features">Features.{0,160}~s', $shBody, $dbg) ? strip_tags($dbg[0]) : 'none'));
 $ncHealth = preg_match('~(\d+) things? to look at~', http_get("$baseS2/?admin", $shOwner)[1], $ncH) ? (int) $ncH[1] : 0;
 check('[shell] Settings has a red number only when the Health check has something to fix, and it is that number', $ncHealth > 0 ? preg_match('~data-tab="site">Settings\s*<span class="count bad"[^>]*>' . $ncHealth . '</span>~', $shBody) === 1 : !str_contains($shBody, 'count bad'), "health=$ncHealth");
@@ -6987,7 +6999,7 @@ check('[link view] in a closed gallery a link\'s holder never gets the open view
 check('[link view] ...while a stranger still gets nothing from a closed gallery', $st !== 200 || !$lvHas(http_get("$baseLv/", $lvTyped)[1], 'Sunrises'));
 $lvCfg();
 // 10. An Only me photo's own address ignores a share link's cookie in the browser: no link banner, and the navigation marker is left as it was.
-mkdir("$fxLv/Mine", 0775); make_jpeg("$fxLv/Mine/m1.jpg", 70, 50, 99, 90, 30);
+mkdir("$fxLv/Mine", 0775); make_jpeg("$fxLv/Mine/m1.jpg", 401, 301, 99, 90, 30);   // (a size no private photo of the fixture has: one that had would be held back as a possible copy)
 write_data_file("$fxLv/Mine/.gallery-items.php", ['restriction' => 'private', 'unlisted' => true, 'items' => [], 'groups' => []]);
 $lvAdminQ = function (array $fields, string $q = '') use ($baseLv, &$lvAdminCookie, &$lvCsrf) {
     [, $body] = http_post("$baseLv/?admin$q", $fields + ['csrf_token' => $lvCsrf], ['X-Requested-With: gallery-fetch', "Cookie: $lvAdminCookie"]);
@@ -7837,7 +7849,7 @@ check('[held] without the owner\'s sign-in a request to settle it does nothing',
 $rnSame = $rnPost('B', ['action' => 'held_resolve', 'file' => 'copy.jpg', 'choice' => 'same', 'from' => 'a.jpg']);
 $rnBi = $rnItems('B')['items'];
 check('[held] "same photo": the held file takes the old photo\'s settings (private, caption), the old entry is gone, nothing is held, and a stranger still cannot see it', ($rnSame['ok'] ?? false) === true && ($rnBi['copy.jpg']['restriction'] ?? '') === 'private' && ($rnBi['copy.jpg']['caption'] ?? '') === 'Louvre at night' && !isset($rnBi['a.jpg']) && empty($rnBi['copy.jpg']['held']) && !str_contains($rnPage('B'), 'copy.jpg'));
-mkdir("$fxRn/F", 0775, true); make_jpeg("$fxRn/F/p.jpg", 95, 50, 20, 90, 30); touch("$fxRn/F/p.jpg", $rnT + 9500); make_jpeg("$fxRn/F/q.jpg", 96, 50, 20, 90, 30); touch("$fxRn/F/q.jpg", $rnT + 9600);
+mkdir("$fxRn/F", 0775, true); make_jpeg("$fxRn/F/p.jpg", 95, 50, 20, 90, 30); touch("$fxRn/F/p.jpg", $rnT + 9500); make_jpeg("$fxRn/F/q.jpg", 96, 130, 20, 90, 30);   // (a size no private photo here has: one that had would be held back as a possible copy of it) touch("$fxRn/F/q.jpg", $rnT + 9600);
 write_data_file("$fxRn/F/.gallery-items.php", ['items' => ['p.jpg' => ['restriction' => 'private', 'caption' => 'Old caption']], 'groups' => []]);
 sleep(2); $rnPage('F');
 copy("$fxRn/F/p.jpg", "$fxRn/F/p-copy.jpg"); touch("$fxRn/F/p-copy.jpg", $rnT + 12345); unlink("$fxRn/F/p.jpg"); $rnPage('F');
@@ -7859,11 +7871,11 @@ check('[held] a visitor\'s page of the same folder says nothing of it (no captio
 
 echo "== moved photos: a photo moved into another folder keeps its settings, and a private one is never shown on the way ==\n";
 $fxMv = new_fixture_dir('moved'); foreach (['R', 'V', 'Q', 'P', 'S'] as $d) mkdir("$fxMv/$d", 0775, true);
-$mvSeeds = ['R/a.jpg' => 141, 'R/b.jpg' => 142, 'R/c.jpg' => 143, 'R/keep.jpg' => 144, 'R/gone.jpg' => 145, 'V/v.jpg' => 146, 'Q/q.jpg' => 147, 'P/p.jpg' => 148, 'S/s.jpg' => 149];
+$mvSeeds = ['R/a.jpg' => 141, 'R/b.jpg' => 142, 'R/c.jpg' => 143, 'R/keep.jpg' => 144, 'R/gone.jpg' => 145, 'R/d.jpg' => 150, 'V/v.jpg' => 146, 'Q/q.jpg' => 147, 'P/p.jpg' => 148, 'S/s.jpg' => 149];
 foreach ($mvSeeds as $f => $seed) { make_jpeg("$fxMv/$f", $seed, 50, 20, 90, 30); touch("$fxMv/$f", $rnT + $seed * 100); }
 // a different picture of exactly R/a.jpg's size, there before anything was private: never held
 $mvTwin = file_get_contents("$fxMv/R/a.jpg"); $mvTwin[strlen($mvTwin) - 3] = chr((ord($mvTwin[strlen($mvTwin) - 3]) + 1) % 256); file_put_contents("$fxMv/S/twin.jpg", $mvTwin); touch("$fxMv/S/twin.jpg", $rnT + 777);
-write_data_file("$fxMv/R/.gallery-items.php", ['items' => ['a.jpg' => ['restriction' => 'private', 'caption' => 'Colosseum at dawn'], 'b.jpg' => ['caption' => 'The Forum'], 'gone.jpg' => ['caption' => 'Deleted for real']], 'groups' => []]);
+write_data_file("$fxMv/R/.gallery-items.php", ['items' => ['a.jpg' => ['restriction' => 'private', 'caption' => 'Colosseum at dawn'], 'b.jpg' => ['caption' => 'The Forum'], 'gone.jpg' => ['caption' => 'Deleted for real'], 'd.jpg' => ['restriction' => 'private', 'caption' => 'Trevi fountain']], 'groups' => []]);
 write_data_file("$fxMv/P/.gallery-items.php", ['restriction' => 'private', 'items' => ['p.jpg' => ['caption' => 'From the private folder']], 'groups' => []]);
 file_put_contents("$fxMv/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'mv-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 copy($indexSrc, "$fxMv/index.php");
@@ -7929,6 +7941,13 @@ check('[moved] "a new photo" on a copy: it is an ordinary public photo, and the 
 rename("$fxMv/P/p.jpg", "$fxMv/Q/p.jpg");
 $mvPage('Q'); $mvPage('P', true); $mvPage('Q');
 check('[moved] a photo private only by its folder, moved to a public one: its caption goes with it and it is not held (moving it out is the owner\'s choice)', ($mvItems('Q')['p.jpg']['caption'] ?? '') === 'From the private folder' && empty($mvItems('Q')['p.jpg']['held']) && str_contains($mvPage('Q'), 'p.jpg'), json_encode($mvItems('Q')));
+
+// 5b. a private photo copied to another folder with a new date and deleted (a sync tool): the old folder is looked at first; the file is held, and "same photo" moves the settings
+copy("$fxMv/R/d.jpg", "$fxMv/V/d-synced.jpg"); touch("$fxMv/V/d-synced.jpg", $rnT + 99999); unlink("$fxMv/R/d.jpg");
+$mvPage('R'); $mvVd = $mvPage('V');
+check('[moved] a private photo that went missing, and a file of its size but another date in another folder: held back (a visitor does not see it), naming the old photo by its path', !str_contains($mvVd, 'd-synced.jpg') && ($mvItems('V')['d-synced.jpg']['held']['from'] ?? null) === ['/R/d.jpg'], json_encode($mvItems('V')));
+$mvSame2 = $mvPost(['action' => 'held_resolve', 'file' => 'd-synced.jpg', 'choice' => 'same', 'from' => '/R/d.jpg'], '&folder=V');
+check('[moved] ..."same photo": its settings move here (private, caption) and the old folder drops them', ($mvSame2['ok'] ?? false) === true && ($mvItems('V')['d-synced.jpg']['caption'] ?? '') === 'Trevi fountain' && ($mvItems('V')['d-synced.jpg']['restriction'] ?? '') === 'private' && empty($mvItems('V')['d-synced.jpg']['held']) && !isset($mvItems('R')['d.jpg']) && !str_contains($mvPage('V'), 'd-synced.jpg'), json_encode([$mvSame2, $mvItems('V'), $mvItems('R')]));
 
 // 6. a photo deleted for real: its caption waits, then goes to the Changes tab as before
 unlink("$fxMv/R/gone.jpg"); $mvPage('R');
@@ -15523,6 +15542,7 @@ echo "== chunk 9 follow-up: removed captions are logged in the Changes tab ==\n"
     http_get("$cpBase/?admin&classic=1", $cpOwn);   // (the first look takes the picture of the folders: the log starts here)
     $cpItemsNow = fn () => json_decode(data_file_strip_guard_for_tests((string) file_get_contents("$cpFx/Alpha/.gallery-items.php")), true)['items'] ?? [];
     unlink("$cpFx/Alpha/a1.jpg"); unlink("$cpFx/Alpha/a3.jpg");   // (deleted, or renamed, by hand on disk)
+    http_get("$cpBase/"); age_waiting_entries("$cpFx/Alpha/.gallery-items.php");   // (what was typed waits 14 days first, for a move: two weeks later)
     http_get("$cpBase/");   // a stranger's page view does the clean-up
     $cpAfter = $cpItemsNow();
     check('[caption log] a stranger\'s view still takes out the data of the photos that are gone, and keeps the data of the photo that is still there', !isset($cpAfter['a1.jpg']) && !isset($cpAfter['a3.jpg']) && ($cpAfter['a2.jpg']['caption'] ?? null) === 'Second photo', json_encode($cpAfter));
@@ -15777,6 +15797,7 @@ echo "== chunk 9 follow-up N15: the removed data is completely in the Changes ta
         } else {
             $tdDb = new PDO('sqlite:' . $tdLog[0]); $tdDb->exec("CREATE TRIGGER refuse_data BEFORE INSERT ON changes WHEN NEW.kind = 'data' BEGIN SELECT RAISE(ABORT, 'refused for the test'); END");
             unlink("$tdFx2/Alpha/a1.jpg");
+            http_get("$tdBase2/", $tdOwn2); age_waiting_entries("$tdFx2/Alpha/.gallery-items.php");   // (it waits 14 days first: two weeks later)
             $tdPage = (string) http_get("$tdBase2/", $tdOwn2)[1];   // (the owner's view of the gallery tries, is refused, and says so in its banner)
             $tdHeld = $tdNow2();
             $tdDb->exec('DROP TRIGGER refuse_data'); unset($tdDb);

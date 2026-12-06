@@ -252,7 +252,7 @@ function owned_delete($plan, $alsoShared = false) {
         if (!owned_verify($e['path'], $e['folder'], $e['kind'], $e['top'])) return ['ok' => false, 'deleted' => 0, 'thumbs' => 0, 'left' => [], 'text' => 'Something in the list did not check out, so nothing was deleted: ' . $e['rel']];
     }
     // order: everything in the folders and the thumbnails first, then the gallery's own data, the settings file last
-    $order = ['thumbs', 'meta', 'items', 'stats', 'links', 'collections', 'visits', 'backup', 'leftovers', 'lockouts', 'signin', 'passkeys', 'geo', 'update', 'previous', 'health', 'work', 'secret', 'settings'];
+    $order = ['thumbs', 'meta', 'items', 'stats', 'links', 'collections', 'moves', 'visits', 'backup', 'leftovers', 'lockouts', 'signin', 'passkeys', 'geo', 'update', 'previous', 'health', 'work', 'secret', 'settings'];
     $deleted = 0; $thumbs = 0; $left = [];
     $byKind = [];
     foreach ($plan['entries'] as $e) $byKind[$e['kind']][] = $e;
