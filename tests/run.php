@@ -7655,7 +7655,7 @@ $pkCode7 = $pkCodeFor();
 [$pkC7St, $pkC7Ck, ] = $pkPw((string) ($pkCode7['code'] ?? ''), 'reveal');
 [, $pkC7PwCk, ] = $pkPw('pk-admin-pw-1', 'reveal');
 check('[code] with Sign in with passkeys only on, a code still signs in (a passkey confirmed it), while the password is refused', ($pkOnC['ok'] ?? null) === true && $pkC7St === 303 && $pkIsOwner($pkC7Ck) && !$pkIsOwner($pkC7PwCk), json_encode([$pkOnC, $pkCode7]));
-check('[passkeys only] the sign-in page\'s drawing has its sun in red while the switch is on (a quiet sign that the box takes a code, not the password), with the rule that draws it', str_contains(http_get("$basePk/?reveal", [$pkHost])[1], '<a class="mark pk-only" id="goback"') && str_contains((string) file_get_contents($indexSrc), '.mark.pk-only svg circle { stroke:#e5484d; }'));
+check('[passkeys only] the sign-in page\'s drawing has its sun in periwinkle while the switch is on (a quiet sign that the box takes a code, not the password), with the rule that draws it', str_contains(http_get("$basePk/?reveal", [$pkHost])[1], '<a class="mark pk-only" id="goback"') && str_contains((string) file_get_contents($indexSrc), '.mark.pk-only svg circle { stroke:#aab2ff; }'));
 $pkCcOff = $pkConfirm($pkR3, $pkCk, $pkCsrf); $pkCk = (string) ($pkCcOff['cookie'] ?? $pkCk);
 $pkAct(['action' => 'passkeys_only', 'on' => '']);
 @unlink("$fxPk/.gallery-login-attempts.php");
