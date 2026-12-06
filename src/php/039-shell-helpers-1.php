@@ -108,6 +108,7 @@ function admin_nav_counts($dir, $files) {
     $closed = gallery_is_closed(); $of = $closed ? 9 : 10;   // (a closed gallery's downloads are each share link's own choice: not one of the switches)
     $on = (int) AUTO_GROUP_BY_FOLDER + (int) ENABLE_VIDEO + (int) ENABLE_PHOTO_LOCATION + (int) ENABLE_SHARE_LINKS + (int) (ENABLE_PUBLIC_DOWNLOAD && !$closed)
         + (int) (TRACK_VIEWS || LOG_PUBLIC_VISITS) + (int) (!$inactive && $notesOn) + (int) ENABLE_THUMBNAIL_CACHE + (int) COUNTRY_LOOKUP + (int) INFO_PANEL;   // (nine switches and the photo info panel: one "On" chip each on the Features page)
+    if (passkeys_unusable_reason() === '') { $of++; $on += (int) (passkeys_count() > 0); }   // (passkeys: one more, where they can be used at all)
     if ($inactive > 0) $out['features'][] = ['text' => (string) $inactive, 'kind' => 'warn', 'title' => $inactive . ' feature' . ($inactive === 1 ? '' : 's') . ' to set up'];
     else $out['features'][] = ['text' => $on . '/' . $of, 'kind' => '', 'title' => $on . ' of the ' . $of . ' features you can switch on are on'];
     if (ENABLE_SHARE_LINKS) {

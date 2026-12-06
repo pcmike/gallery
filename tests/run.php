@@ -6882,8 +6882,8 @@ $ncSave = $ncLinks; $ncLinks['links'][$ncPause]['status'] = 'paused'; write_data
 $ncAfter = http_get("$baseS2/?admin&shell=1", $shOwner)[1];
 check('[shell] a paused link is not counted as in use', ($ncLive - 1 > 0 ? preg_match('~data-tab="links">Shares\s*<span class="count"[^>]*>' . ($ncLive - 1) . '</span>~', $ncAfter) === 1 : !preg_match('~data-tab="links">Shares\s*<span class="count"[^>]*>\d+</span>~', $ncAfter)));
 write_data_file("$fxS2/.gallery-links.php", $ncSave);
-preg_match_all('~<span class="ft-chip ft-on">~', http_get("$baseS2/?admin", $shOwner)[1], $ncOn); preg_match_all('~<span class="ft-chip ft-need">~', http_get("$baseS2/?admin", $shOwner)[1], $ncNeed);
-check('[shell] Features shows how many of the 10 features you can switch on are on, and that is the number of "On" chips on the Features page (one that needs setup is shown alone, in amber)', $ncNeed[0] ? preg_match('~data-tab="features">Features\s*<span class="count warn"[^>]*>' . count($ncNeed[0]) . '</span>~', $shBody) === 1 : preg_match('~data-tab="features">Features\s*<span class="count"[^>]*>' . count($ncOn[0]) . '/10</span>~', $shBody) === 1, 'on=' . count($ncOn[0]) . ' need=' . count($ncNeed[0]) . ' shell=' . (preg_match('~data-tab="features">Features.{0,160}~s', $shBody, $dbg) ? strip_tags($dbg[0]) : 'none'));
+preg_match_all('~<span class="ft-chip ft-on">~', http_get("$baseS2/?admin", $shOwner)[1], $ncOn); $ncOf = str_contains(http_get("$baseS2/?admin", $shOwner)[1], 'Passkeys <span class="ft-chip ft-off">Not available') ? 10 : 11;   // (passkeys count where they can be used: not at a bare IP address) preg_match_all('~<span class="ft-chip ft-need">~', http_get("$baseS2/?admin", $shOwner)[1], $ncNeed);
+check('[shell] Features shows how many of the features you can switch on are on (11 with passkeys, 10 where they can\'t be used, as here at an IP address), and that is the number of "On" chips on the Features page (one that needs setup is shown alone, in amber)', $ncNeed[0] ? preg_match('~data-tab="features">Features\s*<span class="count warn"[^>]*>' . count($ncNeed[0]) . '</span>~', $shBody) === 1 : preg_match('~data-tab="features">Features\s*<span class="count"[^>]*>' . count($ncOn[0]) . '/' . $ncOf . '</span>~', $shBody) === 1, 'on=' . count($ncOn[0]) . ' need=' . count($ncNeed[0]) . ' shell=' . (preg_match('~data-tab="features">Features.{0,160}~s', $shBody, $dbg) ? strip_tags($dbg[0]) : 'none'));
 $ncHealth = preg_match('~(\d+) things? to look at~', http_get("$baseS2/?admin", $shOwner)[1], $ncH) ? (int) $ncH[1] : 0;
 check('[shell] Settings has a red number only when the Health check has something to fix, and it is that number', $ncHealth > 0 ? preg_match('~data-tab="site">Settings\s*<span class="count bad"[^>]*>' . $ncHealth . '</span>~', $shBody) === 1 : !str_contains($shBody, 'count bad'), "health=$ncHealth");
 [, $ncFrag] = http_get("$baseS2/?admin&shellcounts=1", $shOwner);
@@ -7377,6 +7377,15 @@ $pkAct = function (array $f, string $ck = '', string $csrf = '') use ($basePk, $
     [, $b] = http_post("$basePk/?admin", $f + ['csrf_token' => $csrf !== '' ? $csrf : $pkCsrf], ['X-Requested-With: gallery-fetch', 'Cookie: ' . ($ck !== '' ? $ck : $pkCk), $pkHost]);
     return json_decode($b, true) ?? ['ok' => false, 'text' => 'not JSON: ' . substr($b, 0, 120)];
 };
+// Before any passkey: the Features page offers it, counts it among the features, and the Health check suggests it once, with Set aside
+$pkFtPage = http_get("$basePk/?admin", ["Cookie: $pkCk", $pkHost])[1];
+check('[passkey suggestion] Features has a Passkeys row (Off, with Set up) and counts it: 11 features you can switch on', preg_match('~<div class="ft-name">Passkeys <span class="ft-chip ft-off">Off</span>~', $pkFtPage) === 1 && str_contains($pkFtPage, 'Set up →') && preg_match('~ of the 11 features you can switch on are on~', $pkFtPage) === 1);
+$pkHl = (string) ($pkAct(['action' => 'health_panel'])['html'] ?? '');
+check('[passkey suggestion] the Health check suggests a passkey (a suggestion, not a fault) with a way to Passkeys and a Set aside button', str_contains($pkHl, 'No passkey yet') && str_contains($pkHl, 'data-aside="passkey-none"') && !preg_match('~health-warn[^>]*>[^<]*No passkey~', $pkHl));
+$pkAs = $pkAct(['action' => 'health_set_aside', 'key' => 'passkey-none']);
+$pkHl2 = (string) ($pkAct(['action' => 'health_panel'])['html'] ?? '');
+check('[passkey suggestion] Set aside moves it among the quiet rows (with Bring back), and the settings file remembers it', ($pkAs['ok'] ?? null) === true && str_contains($pkHl2, 'No passkey yet (set aside)') && str_contains($pkHl2, 'data-aside-back="passkey-none"') && isset(read_data_file("$fxPk/.gallery-config.php")['HEALTH_SET_ASIDE']['passkey-none']), json_encode($pkAs));
+[$pkCk, $pkCsrf] = $pkSignIn();   // (the settings file changed: sign in again)
 // Make a passkey: begin, answer as a device would ($tweak changes one thing), finish.
 $pkRegister = function ($dev, array $tweak = []) use ($pkAct, $pkCbor, $pkB64, $pkUnB64, $pkCose, $pkAaguid, $pkOrigin) {
     $b = $pkAct(['action' => 'passkey_reg_begin']);
@@ -7568,6 +7577,9 @@ check('[passkeys] the sign-in box is as it was (no suggestions asked for: nothin
 // ---- Sign in another device: six digits, made after Confirm it's you made for it, that sign in another browser once, for four hours.
 echo "== sign in another device: a code made after Confirm it's you ==\n";
 $pkCodePage = http_get("$basePk/?admin", ["Cookie: $pkCk", $pkHost])[1];
+$pkHl3 = (string) ($pkAct(['action' => 'health_panel'])['html'] ?? '');
+check('[passkey suggestion] with a passkey kept the suggestion is gone, and Features says On', !str_contains($pkHl3, 'No passkey yet') && preg_match('~<div class="ft-name">Passkeys <span class="ft-chip ft-on">On</span>~', $pkCodePage) === 1);
+check('[passkey suggestion] with two passkeys and passkeys only off, the Health check suggests switching it on (source: the row is there for that case)', str_contains((string) file_get_contents($indexSrc), "Sign in with passkeys only can be switched on") && str_contains((string) file_get_contents($indexSrc), "'passkey-only'"));
 check('[code] Settings > Signing in has the "Sign in another device" block with its button (usable: a passkey is kept)', str_contains($pkCodePage, 'id="pk-code"') && preg_match('~<button type="button" class="secondary" data-pk="code">Sign in another device</button>~', $pkCodePage) === 1);
 $pkCodeNo = $pkAct(['action' => 'passkey_code_make']);
 check('[code] making one needs Confirm it\'s you first: without it, nothing is made and the page is asked to confirm', ($pkCodeNo['ok'] ?? null) === false && ($pkCodeNo['confirm'] ?? null) === true && !isset($pkCodeNo['code']) && !is_file("$fxPk/.gallery-signin-code.php"), json_encode($pkCodeNo));

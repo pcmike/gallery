@@ -51,6 +51,8 @@ function health_aside_state($key, $dir, $files) {
         foreach ($lo['folders'] as $f) foreach ($f['names'] as $nm) $all[] = $f['real'] . '/' . $nm;
         sort($all); return [(int) $lo['count'], md5(implode("\n", $all))];
     }
+    if ($key === 'passkey-none') return passkeys_count() < 1 ? [1, 'none'] : null;   // (a suggestion that ends by itself once a passkey is added)
+    if ($key === 'passkey-only') return passkeys_count() >= 2 && PASSKEYS_ONLY !== true ? [passkeys_count(), 'only'] : null;
     if ($key === 'loose-photos') { $l = EXTRA_ROOTS ? loose_media_in_roots() : []; sort($l); return [count($l), md5(implode("\n", $l))]; }
     return null;
 }

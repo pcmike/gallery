@@ -3775,6 +3775,8 @@ function health_aside_state($key, $dir, $files) {
         foreach ($lo['folders'] as $f) foreach ($f['names'] as $nm) $all[] = $f['real'] . '/' . $nm;
         sort($all); return [(int) $lo['count'], md5(implode("\n", $all))];
     }
+    if ($key === 'passkey-none') return passkeys_count() < 1 ? [1, 'none'] : null;   // (a suggestion that ends by itself once a passkey is added)
+    if ($key === 'passkey-only') return passkeys_count() >= 2 && PASSKEYS_ONLY !== true ? [passkeys_count(), 'only'] : null;
     if ($key === 'loose-photos') { $l = EXTRA_ROOTS ? loose_media_in_roots() : []; sort($l); return [count($l), md5(implode("\n", $l))]; }
     return null;
 }
@@ -18838,6 +18840,17 @@ function health_checks($dir, $files) {
         else $add('Settings and passwords', 'bad', $label . ': not a hash', 'The settings file holds something that is not a password hash (typed in by hand?), so it signs nobody in. Delete the ADMIN_PASSWORD line in .gallery-config.php and open ?admin: it asks for the code in gallery-setup-code.php, then for a new password.');
     };
     $pwRow('Admin password', ADMIN_PASSWORD, 'warn', 'Without one the admin is not available (open ?admin to set one: it asks for the code in gallery-setup-code.php).');
+    // Passkeys: suggested (a suggestion, not a fault) until one is added; with two, the passkeys-only switch is. Each can be set aside, and comes back when what it is about changes.
+    if (ADMIN_PASSWORD !== '' && passkeys_unusable_reason() === '') {
+        $pkAside = is_array(HEALTH_SET_ASIDE) ? HEALTH_SET_ASIDE : [];
+        $pkKey = passkeys_count() < 1 ? 'passkey-none' : (passkeys_count() >= 2 && PASSKEYS_ONLY !== true ? 'passkey-only' : '');
+        if ($pkKey !== '') {
+            $pkIsAside = is_array($pkAside[$pkKey] ?? null) && ($pkAside[$pkKey]['h'] ?? null) === (health_aside_state($pkKey, $dir, $files)[1] ?? '');
+            $pkBtn = '<div class="health-act"><button type="button" class="secondary" data-' . ($pkIsAside ? 'aside-back' : 'aside') . '="' . $pkKey . '">' . ($pkIsAside ? 'Bring back' : 'Set aside') . '</button></div>';
+            if ($pkKey === 'passkey-none') $add('Settings and passwords', $pkIsAside ? 'aside' : 'opt', 'No passkey yet' . ($pkIsAside ? ' (set aside)' : ''), 'A passkey signs you in with your fingerprint, face or the device\'s PIN instead of the password, and can\'t be guessed or stolen the way a password can. Add one on each device you use.', ['site', 'pk-row', '→ Passkeys'], $pkBtn);
+            else $add('Settings and passwords', $pkIsAside ? 'aside' : 'opt', 'You have ' . passkeys_count() . ' passkeys: Sign in with passkeys only can be switched on' . ($pkIsAside ? ' (set aside)' : ''), 'Then a stolen or guessed password gets nobody in. With passkeys on two devices, losing one still leaves you a way in; a browser where passkeys don\'t work signs in with a code from Sign in another device.', ['site', 'pk-row', '→ Passkeys'], $pkBtn);
+        }
+    }
     $add('Settings and passwords', is_file(rtrim($dir, '/') . '/.gallery-secret.php') ? 'ok' : 'info', is_file(rtrim($dir, '/') . '/.gallery-secret.php') ? 'Sign-in key present' : 'Sign-in key not made yet', is_file(rtrim($dir, '/') . '/.gallery-secret.php') ? '' : 'It is made the first time someone signs in.');
 
     // --- lockouts: how many times a connection was paused for too many wrong codes or addresses. A small count of times and kinds is kept whether or not anything is logged; with the Visitors tab there, the addresses are in it.
@@ -20151,6 +20164,8 @@ function render_admin_features_panel($adminEdited, $adminHidden) {
       <?php endif; ?>
       <?= $row('View counts and a visitor log', (TRACK_VIEWS || LOG_PUBLIC_VISITS) ? $chip('on', 'On') : $chip('off', 'Off'), (TRACK_VIEWS || LOG_PUBLIC_VISITS) ? 'Counting views' . (LOG_PUBLIC_VISITS ? ' and logging visitors to the public address.' : '.') : 'See how often photos are looked at, and by whom.', $goSetting((TRACK_VIEWS || LOG_PUBLIC_VISITS) ? 'Settings →' : 'Turn on →', 'setting-TRACK_VIEWS')) ?>
       <?= $row('Country lookup', $onOff(COUNTRY_LOOKUP), COUNTRY_LOOKUP ? (is_file(geo_db_path()) ? 'Saying which country each signed-in browser\'s addresses are in, from a file kept on this server.' : 'Switched on, but the country file is not here yet.') : 'Says which country a signed-in browser is used from, so a new country can be flagged. Downloads one small file.', $goSetting(COUNTRY_LOOKUP ? 'Settings →' : 'Turn on →', 'geo-row')) ?>
+      <?php $pkWhy = passkeys_unusable_reason(); $pkN = passkeys_count(); ?>
+      <?= $row('Passkeys', $pkWhy !== '' ? $chip('off', 'Not available') : $onOff($pkN > 0), $pkWhy !== '' ? 'Not available here: ' . $pkWhy . ' The password works as before.' : ($pkN > 0 ? $pkN . ' passkey' . ($pkN === 1 ? '' : 's') . '; Sign in with passkeys only is ' . (PASSKEYS_ONLY === true ? 'on.' : 'off' . ($pkN >= 2 ? ': with two, on two devices, it can safely be switched on.' : '.')) : 'Sign in with your fingerprint, face or the device\'s PIN instead of typing the password.'), $pkWhy !== '' ? '' : $goSetting($pkN > 0 ? 'Settings →' : 'Set up →', 'pk-row')) ?>
       <?= $row('Notes', $inactive ? $chip('need', 'Needs setup') : ($mdActive ? $chip('on', 'On') : $chip('off', 'Not used')), $inactive ? (count($inactive) === 1 ? $inactive[0] . ' is not active: it is missing {gallery}.' : count($inactive) . ' notes files are not active: they are missing {gallery}.') : ($mdActive ? 'A notes page is in use.' : 'A notes.md with {gallery} on its first line puts words around your photos.'), '<button type="button" class="secondary" onclick="return adminGoTo(\'notes\');">' . ($inactive ? 'Fix it →' : 'Notes →') . '</button>') ?>
       <?= $row('Thumbnails', $onOff(ENABLE_THUMBNAIL_CACHE), ENABLE_THUMBNAIL_CACHE ? 'Small copies make pages load fast; made as people look.' : 'Photos are sent at full size and iPhone (HEIC) photos cannot show.', $goSetting('Settings →', 'setting-ENABLE_THUMBNAIL_CACHE')) ?>
       <?= $row('Short share addresses', $chip('opt', 'Optional'), 'Links look like …/?k7Q… until the server has one rule; then …/trip/k7Q… or a name of your own.', '<button type="button" class="secondary" onclick="return adminGoToRules();">Open the rules →</button>', ' data-ft-sharetidy data-ft-was="Links look like …/?k7Q… until the server has one rule; then …/trip/k7Q… or a name of your own."') ?>
@@ -20631,6 +20646,7 @@ function admin_nav_counts($dir, $files) {
     $closed = gallery_is_closed(); $of = $closed ? 9 : 10;   // (a closed gallery's downloads are each share link's own choice: not one of the switches)
     $on = (int) AUTO_GROUP_BY_FOLDER + (int) ENABLE_VIDEO + (int) ENABLE_PHOTO_LOCATION + (int) ENABLE_SHARE_LINKS + (int) (ENABLE_PUBLIC_DOWNLOAD && !$closed)
         + (int) (TRACK_VIEWS || LOG_PUBLIC_VISITS) + (int) (!$inactive && $notesOn) + (int) ENABLE_THUMBNAIL_CACHE + (int) COUNTRY_LOOKUP + (int) INFO_PANEL;   // (nine switches and the photo info panel: one "On" chip each on the Features page)
+    if (passkeys_unusable_reason() === '') { $of++; $on += (int) (passkeys_count() > 0); }   // (passkeys: one more, where they can be used at all)
     if ($inactive > 0) $out['features'][] = ['text' => (string) $inactive, 'kind' => 'warn', 'title' => $inactive . ' feature' . ($inactive === 1 ? '' : 's') . ' to set up'];
     else $out['features'][] = ['text' => $on . '/' . $of, 'kind' => '', 'title' => $on . ' of the ' . $of . ' features you can switch on are on'];
     if (ENABLE_SHARE_LINKS) {

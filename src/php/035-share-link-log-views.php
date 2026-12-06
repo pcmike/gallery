@@ -848,6 +848,17 @@ function health_checks($dir, $files) {
         else $add('Settings and passwords', 'bad', $label . ': not a hash', 'The settings file holds something that is not a password hash (typed in by hand?), so it signs nobody in. Delete the ADMIN_PASSWORD line in .gallery-config.php and open ?admin: it asks for the code in gallery-setup-code.php, then for a new password.');
     };
     $pwRow('Admin password', ADMIN_PASSWORD, 'warn', 'Without one the admin is not available (open ?admin to set one: it asks for the code in gallery-setup-code.php).');
+    // Passkeys: suggested (a suggestion, not a fault) until one is added; with two, the passkeys-only switch is. Each can be set aside, and comes back when what it is about changes.
+    if (ADMIN_PASSWORD !== '' && passkeys_unusable_reason() === '') {
+        $pkAside = is_array(HEALTH_SET_ASIDE) ? HEALTH_SET_ASIDE : [];
+        $pkKey = passkeys_count() < 1 ? 'passkey-none' : (passkeys_count() >= 2 && PASSKEYS_ONLY !== true ? 'passkey-only' : '');
+        if ($pkKey !== '') {
+            $pkIsAside = is_array($pkAside[$pkKey] ?? null) && ($pkAside[$pkKey]['h'] ?? null) === (health_aside_state($pkKey, $dir, $files)[1] ?? '');
+            $pkBtn = '<div class="health-act"><button type="button" class="secondary" data-' . ($pkIsAside ? 'aside-back' : 'aside') . '="' . $pkKey . '">' . ($pkIsAside ? 'Bring back' : 'Set aside') . '</button></div>';
+            if ($pkKey === 'passkey-none') $add('Settings and passwords', $pkIsAside ? 'aside' : 'opt', 'No passkey yet' . ($pkIsAside ? ' (set aside)' : ''), 'A passkey signs you in with your fingerprint, face or the device\'s PIN instead of the password, and can\'t be guessed or stolen the way a password can. Add one on each device you use.', ['site', 'pk-row', '→ Passkeys'], $pkBtn);
+            else $add('Settings and passwords', $pkIsAside ? 'aside' : 'opt', 'You have ' . passkeys_count() . ' passkeys: Sign in with passkeys only can be switched on' . ($pkIsAside ? ' (set aside)' : ''), 'Then a stolen or guessed password gets nobody in. With passkeys on two devices, losing one still leaves you a way in; a browser where passkeys don\'t work signs in with a code from Sign in another device.', ['site', 'pk-row', '→ Passkeys'], $pkBtn);
+        }
+    }
     $add('Settings and passwords', is_file(rtrim($dir, '/') . '/.gallery-secret.php') ? 'ok' : 'info', is_file(rtrim($dir, '/') . '/.gallery-secret.php') ? 'Sign-in key present' : 'Sign-in key not made yet', is_file(rtrim($dir, '/') . '/.gallery-secret.php') ? '' : 'It is made the first time someone signs in.');
 
     // --- lockouts: how many times a connection was paused for too many wrong codes or addresses. A small count of times and kinds is kept whether or not anything is logged; with the Visitors tab there, the addresses are in it.
