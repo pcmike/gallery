@@ -8,9 +8,9 @@ $src = file_get_contents($argv[2] ?? (dirname(__DIR__, 3) . '/index.php'));
 foreach ([
   'AUTO_GROUP_BY_FOLDER' => 'true', 'AUTO_GROUP_BY_FILENAME' => 'true', 'ENABLE_VIDEO' => 'true', 'ENABLE_THUMBNAIL_CACHE' => 'true',
   'TRACK_VIEWS' => 'true', 'SHOW_VIEW_COUNTS_PUBLICLY' => 'true', 'ENABLE_PHOTO_LOCATION' => 'true',
-  'ADMIN_PASSWORD' => "'adm-pw'", 'PRIVATE_VIEW_PASSWORD' => "'viewer-pw'", 'ENABLE_SHARE_LINKS' => 'true', 'SHARE_HEADS_UP' => 'true',
+  'ADMIN_PASSWORD' => var_export(password_hash('adm-pw', PASSWORD_BCRYPT, ['cost' => 4]), true), 'ENABLE_SHARE_LINKS' => 'true', 'SHARE_HEADS_UP' => 'true',   // (the gallery signs in with a hash only)
 ] as $name => $value) {
-  $src = preg_replace("/define\\('" . $name . "',\\s*gallery_setting\\([^)]*\\)\\)/", "define('$name', $value)", $src, 1, $n);
+  $src = preg_replace_callback("/define\\('" . $name . "',\\s*gallery_setting\\([^)]*\\)\\)/", fn () => "define('$name', $value)", $src, 1, $n);   // (a callback: a hash's "$2y$" would be read as a back-reference)
   if ($n !== 1) { fwrite(STDERR, "patch miss: $name\n"); exit(1); }
 }
 file_put_contents("$d/index.php", $src);

@@ -274,12 +274,12 @@ function edited_record_keys() {
         'folder' => [
             'displayName' => 'shown', 'description' => 'shown', 'dates' => 'shown', 'sortOrder' => 'shown', 'restriction' => 'shown', 'unlisted' => 'shown',
             'ownGallery' => 'shown', 'allowOriginals' => 'shown', 'addressFile' => 'shown', 'keepLocation' => 'shown', 'subfolderStyle' => 'shown', 'flatNames' => 'shown', 'flatNotes' => 'shown', 'locationEnabled' => 'shown', 'mediaInfo' => 'shown', 'quiet' => 'shown',
-            'mapEnabled' => 'shown', 'mapRadius' => 'shown', 'photoSort' => 'shown', 'groups' => 'shown', 'stacks' => 'shown', 'cover' => 'shown', 'coverFollow' => 'shown', 'coverFollowId' => 'shown',
+            'mapEnabled' => 'shown', 'mapRadius' => 'shown', 'photoSort' => 'shown', 'groups' => 'shown', 'stacks' => 'shown', 'cover' => 'shown', 'coverFollowId' => 'shown',
             'folderId' => 'internal', 'pageviews' => 'internal', 'items' => 'internal',
         ],
         'photo' => [
             'caption' => 'shown', 'web' => 'shown', 'location' => 'shown', 'locationCleared' => 'shown', 'locationVisibility' => 'shown', 'restriction' => 'shown', 'addr' => 'shown',
-            'gpsChecked' => 'internal', 'waiting' => 'internal', 'waitingAt' => 'internal', 'held' => 'internal', 'linked' => 'internal',   // (the rename check's marks: see items_rename_compute)
+            'waiting' => 'internal', 'waitingAt' => 'internal', 'held' => 'internal', 'linked' => 'internal',   // (the rename check's marks: see items_rename_compute)
         ],
     ];
 }
@@ -347,9 +347,6 @@ function admin_edited_overview($dir, $files, $hidden) {
         } elseif (is_string($d['coverFollowId'] ?? null) && preg_match('/^[0-9a-f]{12}$/D', $d['coverFollowId']) === 1) {   // (follows a folder by its id)
             $fp = cover_follow_path($d['coverFollowId']);
             $cover = ['name' => 'follows ' . ($fp !== null ? basename($fp) : 'a folder that is gone'), 'file' => $fp === null ? null : ($path === '' ? root_cover_choice($dir, $files, 'followid:' . $d['coverFollowId']) : (dirname($fp) === $path ? pick_folder_cover(folder_files_under($files, $path), 'followid:' . $d['coverFollowId'], $path) : null))];
-        } elseif (is_string($d['coverFollow'] ?? null) && $d['coverFollow'] !== '' && $path !== '') {
-            $under = folder_files_under($files, $path . '/' . $d['coverFollow']);
-            $cover = ['name' => 'follows ' . $d['coverFollow'], 'file' => $under ? pick_folder_cover(folder_files_under($files, $path), 'follow:' . $d['coverFollow'], $path) : null];
         }
         $items = [];
         foreach ($byFolder[$path] ?? [] as $file) {
@@ -681,19 +678,19 @@ function render_admin_cover_row($folderPath) {
 }
 
 /** What visitors without a link may download: [the folders (paths, as they are now named) that allow it, whether the main page's own photos do]. Off reads as none. The settings hold each folder by its
- *  hidden id (an older version wrote its path); an id that no folder carries any more, or that a copy carries too, is not in the answer. */
+ *  hidden id (or its path, for a folder that could not be given one); an id that no folder carries any more, or that a copy carries too, is not in the answer. */
 function public_download_current() {
     if (PUBLIC_DOWNLOAD_MODE !== 'some') return [[], false];
     $dir = $GLOBALS['dir']; $files = $GLOBALS['__admin_files'] ?? ($GLOBALS['allFiles'] ?? ($GLOBALS['files'] ?? []));
     $map = folder_id_map_folders($dir, $files); $paths = [];
     foreach (PUBLIC_DOWNLOAD_FOLDERS as $entry) {
         if (isset($map[$entry])) { if (count($map[$entry]) === 1) $paths[] = $map[$entry][0]; }   // (an id)
-        else $paths[] = $entry;   // (a path, as an older version wrote it)
+        else $paths[] = $entry;   // (a path: a folder that could not be given an id, see public_download_write)
     }
     return [array_values(array_unique($paths)), PUBLIC_DOWNLOAD_ROOT];
 }
 
-/** Saves that choice in the settings file (replacing an older "Everything" or on/off line), or says why not. $folders are paths; each is stored as its folder's hidden id (made if it has none), so
+/** Saves that choice in the settings file, or says why not. $folders are paths; each is stored as its folder's hidden id (made if it has none), so
  *  renaming a folder keeps the switch. A folder that can't be given an id (it isn't writable) is kept by its path. Nothing is stored when nothing is on. */
 function public_download_write(array $folders, $root, $stampElsewhere = true) {
     $dir = $GLOBALS['dir']; $stored = [];
@@ -706,40 +703,7 @@ function public_download_write(array $folders, $root, $stampElsewhere = true) {
     foreach (PUBLIC_DOWNLOAD_FOLDERS as $e) if (isset(download_folder_ids_ambiguous()[$e])) $stored[] = $e;   // (an id a copy carries too stays in the list, inactive, so sorting the copy out brings the switch back)
     $stored = array_values(array_unique($stored)); sort($stored, SORT_NATURAL | SORT_FLAG_CASE);
     $on = $stored !== [] || $root;
-    return gallery_config_merge(['PUBLIC_DOWNLOAD_MODE' => $on ? 'some' : null, 'PUBLIC_DOWNLOAD_FOLDERS' => $stored ?: null, 'PUBLIC_DOWNLOAD_ROOT' => $root ? true : null, 'ENABLE_PUBLIC_DOWNLOAD' => null]);
-}
-
-/** The owner opening the admin turns the paths an older version wrote into ids (once; nothing to do when there are none, or when the settings can't be written). A folder from elsewhere on the server keeps its
- *  path until the owner next changes a download switch, because opening a page writes nothing into a place outside the gallery's own folder. */
-function public_download_paths_to_ids() {
-    static $done = false;
-    if ($done || PUBLIC_DOWNLOAD_MODE !== 'some' || !PUBLIC_DOWNLOAD_FOLDERS) return;
-    $done = true;
-    $legacy = false; foreach (PUBLIC_DOWNLOAD_FOLDERS as $e) if (!preg_match('/^[0-9a-f]{12}$/', $e)) { $legacy = true; break; }
-    if (!$legacy) return;
-    [$paths, $root] = public_download_current();
-    public_download_write($paths, $root, false);
-}
-
-/** A folder that follows another folder's cover by that folder's NAME (what versions before 2.6.8 wrote) is changed to follow it by the hidden id, once, when the owner opens the admin page: from then on
- *  renaming the followed folder keeps the choice. Only this gallery's own folders; a name that is not a folder under it is left as it is. */
-function cover_follow_names_to_ids() {
-    static $done = false;
-    if ($done) return; $done = true;
-    $dir = $GLOBALS['dir']; $files = $GLOBALS['__admin_files'] ?? ($GLOBALS['allFiles'] ?? ($GLOBALS['files'] ?? []));
-    $root = realpath($dir); if ($root === false) return;
-    $inside = function ($p) use ($root) { $r = is_string($p) && $p !== '' ? realpath($p) : false; return $r !== false && is_dir($r) && ($r === $root || strncmp($r, $root . DIRECTORY_SEPARATOR, strlen($root) + 1) === 0); };
-    foreach (array_merge([''], all_folder_paths($files)) as $path) {
-        $real = $path === '' ? $dir : resolve_real_path($dir, $path);
-        if (!$inside($real)) continue;
-        $d = items_read($real);
-        if (!is_string($d['coverFollow'] ?? null) || $d['coverFollow'] === '' || strpbrk($d['coverFollow'], "/\\") !== false) continue;
-        $childRel = ($path === '' ? '' : $path . '/') . $d['coverFollow'];
-        $childReal = resolve_real_path($dir, $childRel);
-        if (!$inside($childReal)) continue;
-        $fid = folder_id_stamp($childReal); if ($fid === '') continue;
-        items_update($real, function (&$data) use ($fid) { if (is_string($data['coverFollow'] ?? null) && !isset($data['cover'])) { unset($data['coverFollow']); $data['coverFollowId'] = $fid; } });
-    }
+    return gallery_config_merge(['PUBLIC_DOWNLOAD_MODE' => $on ? 'some' : null, 'PUBLIC_DOWNLOAD_FOLDERS' => $stored ?: null, 'PUBLIC_DOWNLOAD_ROOT' => $root ? true : null]);
 }
 
 /** The folders inside $folderPath, at any depth, that hold photos directly: [the public ones, the private ones (which never offer downloads)]. */

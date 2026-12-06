@@ -34,7 +34,7 @@ function shell_frame_script($kind) {
 /** Does the admin offer a lock beside each folder (a one-press private/visible)? Only while the gallery is shown Flat: there are no folder
  *  cards then to carry the lock the cards have. */
 function folder_lock_toggles_shown() {
-    return AUTO_GROUP_BY_FOLDER && in_array(FOLDER_DISPLAY_MODE, ['flat', 'inline'], true);
+    return AUTO_GROUP_BY_FOLDER && FOLDER_DISPLAY_MODE === 'flat';
 }
 
 /** The lock beside a folder in a tree: it SHOWS who can see the folder and opens the folder's settings, where "Who can see this folder" is changed (with the questions
@@ -143,7 +143,7 @@ function shell_whole_nav($dir, $files, $folderGroupKeys) {
     $counts = admin_nav_counts($dir, $files);
     $h = '<a href="?admin&amp;shell=1&amp;tab=features" data-tab="features">Features' . admin_nav_badges($counts['features']) . '</a>';
     if (AUTO_GROUP_BY_FOLDER) $h .= '<a href="?admin&amp;shell=1&amp;tab=collections" data-tab="collections">Collections' . (collections_list() ? ' <span class="count">' . count(collections_list()) . '</span>' : '') . '</a>';
-    if ($hidden || $edited['total'] > 0) $h .= '<a href="?admin&amp;shell=1&amp;tab=hidden" data-tab="hidden">Edited <span class="count">' . number_format($edited['total']) . '</span></a>';
+    if ($hidden || $edited['total'] > 0) $h .= '<a href="?admin&amp;shell=1&amp;tab=edited" data-tab="edited">Edited <span class="count">' . number_format($edited['total']) . '</span></a>';
     if (ENABLE_SHARE_LINKS) $h .= '<a href="?admin&amp;shell=1&amp;tab=links" data-tab="links">Shares' . admin_nav_badges($counts['links']) . '</a>';
     if (visits_tab_wanted()) $h .= '<a href="?admin&amp;shell=1&amp;tab=visits" data-tab="visits">Visitors' . admin_nav_badges($counts['visits']) . '</a>';
     if (changes_tab_wanted()) $h .= '<a href="?admin&amp;shell=1&amp;tab=changes" data-tab="changes">Changes' . admin_nav_badges($counts['changes']) . '</a>';
@@ -163,7 +163,7 @@ function owner_phone_bar($context, $files, $folder, $showEdited, $logoutHtml, $c
     $tab = function ($t) use ($inAdmin, $admBase) { return $inAdmin ? '#' . $t : $admBase . '#' . $t; };
     $whole = ['features' => 'Features'];
     if (AUTO_GROUP_BY_FOLDER) $whole['collections'] = 'Collections';
-    if ($showEdited) $whole['hidden'] = 'Edited';
+    if ($showEdited) $whole['edited'] = 'Edited';
     if (ENABLE_SHARE_LINKS) $whole['links'] = 'Shares';
     if (visits_tab_wanted()) $whole['visits'] = 'Visitors';
     if (changes_tab_wanted()) $whole['changes'] = 'Changes';
@@ -203,7 +203,7 @@ function owner_phone_bar($context, $files, $folder, $showEdited, $logoutHtml, $c
        . '<button type="button" class="pb-i" id="pb-menu" data-pb="menu" aria-expanded="false" aria-controls="pb-sheet">' . ui_icon('menu') . '<span>Menu</span></button>'
        . '</nav><div class="pb-sheet" id="pb-sheet" hidden' . ($counts === null ? ' data-lazy' : '') . '><div class="pb-top"><div class="pb-grab" aria-hidden="true"></div><div class="pb-head"><span class="pb-title">' . $e((string) ($GLOBALS['pageTitle'] ?? 'Gallery')) . '</span>' . $logoutHtml . '</div></div><div class="pb-scroll"><div class="pb-lab">The whole gallery</div>';
     foreach ($whole as $t => $label) {
-        $badges = $t === 'hidden' ? ($editedTotal !== null ? ' <span class="count">' . number_format($editedTotal) . '</span>' : '') : ($t === 'collections' ? (collections_list() ? ' <span class="count">' . count(collections_list()) . '</span>' : '') : admin_nav_badges($counts[$t === 'site' ? 'site' : $t] ?? []));
+        $badges = $t === 'edited' ? ($editedTotal !== null ? ' <span class="count">' . number_format($editedTotal) . '</span>' : '') : ($t === 'collections' ? (collections_list() ? ' <span class="count">' . count(collections_list()) . '</span>' : '') : admin_nav_badges($counts[$t === 'site' ? 'site' : $t] ?? []));
         $h .= '<a class="pb-w" href="' . $e($tab($t)) . '" data-pb-tab="' . $t . '"><span>' . $e($label) . '</span><span class="pb-b" data-b="' . $t . '">' . $badges . '</span></a>';
     }
     $h .= '<div class="pb-lab">Folders</div>' . $node('', 'Root', 0) . '</div></div>';
@@ -321,10 +321,10 @@ function render_shell_page($dir, $files, $adminFolderPath, $folderGroupKeys) {
     $hidden = admin_any_hidden($dir, $files, $folderGroupKeys) ? admin_hidden_data($dir, $files) : null;
     $edited = admin_edited_overview($dir, $files, $hidden);
     $showEdited = (bool) $hidden || $edited['total'] > 0;
-    $whole = ['features' => 'Features', 'hidden' => 'Edited', 'links' => 'Shares', 'site' => 'Settings', 'visits' => 'Visitors', 'collections' => 'Collections', 'changes' => 'Changes'];
+    $whole = ['features' => 'Features', 'edited' => 'Edited', 'links' => 'Shares', 'site' => 'Settings', 'visits' => 'Visitors', 'collections' => 'Collections', 'changes' => 'Changes'];
     $tab = (string) ($_GET['tab'] ?? '');
     if ($tab !== '' && $tab !== 'settings' && $tab !== 'notes' && !isset($whole[$tab])) $tab = '';
-    if (($tab === 'hidden' && !$showEdited) || ($tab === 'links' && !ENABLE_SHARE_LINKS) || ($tab === 'visits' && !visits_tab_wanted())) $tab = '';
+    if (($tab === 'edited' && !$showEdited) || ($tab === 'links' && !ENABLE_SHARE_LINKS) || ($tab === 'visits' && !visits_tab_wanted())) $tab = '';
     $labels = shell_folder_labels($dir, $files);
     $rootHref = gallery_root_href();
     $folderQ = $adminFolderPath !== null ? 'folder=' . rawurlencode($adminFolderPath) . '&' : '';

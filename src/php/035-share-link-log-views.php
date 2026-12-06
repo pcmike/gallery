@@ -799,30 +799,6 @@ function render_link_photo_picker($folder, $files, $dir = '', $cover = false, $d
     return $out . (count($list) > 400 ? '<p class="muted">Showing the first 400 of ' . count($list) . '.</p>' : '');
 }
 
-/** What an older version's visitor logs left beside index.php: [paths of the files, their size in bytes, whether the public address's stand-in record is still in the links file]. Only names owned_kind_of_name knows, regular files, no links. */
-function visitlog_old_leftovers() {
-    $files = []; $bytes = 0; $real = realpath(__DIR__) ?: __DIR__;
-    foreach ((array) @scandir($real) as $name) {
-        if (!is_string($name) || owned_kind_of_name($name, true) !== 'oldlogs') continue;
-        $path = $real . '/' . $name;
-        if (is_link($path) || !is_file($path)) continue;
-        $files[] = $path; $bytes += (int) @filesize($path);
-    }
-    $rec = (array) (links_read()['links'] ?? []);
-    return [$files, $bytes, isset($rec[PUBLIC_LOG_ID])];
-}
-
-/** Takes those leftovers away: the files (each checked again as the gallery's own) and the stand-in record. Returns how many files went, or null when something did not check out. */
-function visitlog_old_leftovers_remove() {
-    [$files, , $rec] = visitlog_old_leftovers();
-    $real = realpath(__DIR__) ?: __DIR__;
-    foreach ($files as $path) if (!owned_verify($path, $real, 'oldlogs', true)) return null;   // (nothing is deleted unless every one checks out)
-    $n = 0;
-    foreach ($files as $path) if (@unlink($path)) $n++;
-    if ($rec) links_update(function (&$d) { if (isset($d['links'][PUBLIC_LOG_ID]) && link_is_public_log($d['links'][PUBLIC_LOG_ID])) unset($d['links'][PUBLIC_LOG_ID]); });
-    return $n;
-}
-
 /** Remembers which version of this script last ran against this install (a small guarded data file beside index.php), so
  *  the health panel can say "upgraded from X on Y". Written only when the version changes; null if it can't be kept. */
 function health_version_record($dir) {
@@ -937,7 +913,7 @@ function health_checks($dir, $files) {
         ($lockOnly ? 'The web server may not open the file the gallery uses to run one backup at a time, so no backup can be made (your captions, settings and share links are not affected): '
             : 'What is saved in ' . (count($unwritableFiles) === 1 ? 'it' : 'them') . ' (captions, locations, private flags, share links, collections, thumbnails) can\'t be changed, and a deleted photo\'s caption can\'t be tidied away: ') . implode(', ', array_slice($unwritableFiles, 0, 5)) . (count($unwritableFiles) > 5 ? ' and ' . (count($unwritableFiles) - 5) . ' more' : '') . '. This happens when the files belong to another user (a restore, or a copy made as root); the folder being writable is not enough.', null, '', [
         'Find the web server\'s user (usually `www-data` on Debian or Ubuntu; `nginx`, `apache` or `http` elsewhere: `ps aux | grep -E "php-fpm|apache|nginx"` shows it).',
-        ['Give it just the gallery\'s own files and the thumbnail folders (the ones named above; your photos and folders stay with their owner), for example:', 'sudo find /path/to/the/gallery/ \\( -type f \\( -name \'.gallery-*.php\' -o -name \'.gallery-*.lock\' -o -name \'.gallery-*.sqlite*\' -o -name \'.gallery-*.zip\' -o -name \'.gallery-*.tmp\' -o -name \'.gallery-*.tmp.*\' -o -name \'.gallery-stats.json\' -o -name \'.gallery-setup\' \\) -o -type d -name \'.gallery-cache\' -o -path \'*/.gallery-cache/*\' \\) ! -type l -execdir chown -h www-data: {} +'],
+        ['Give it just the gallery\'s own files and the thumbnail folders (the ones named above; your photos and folders stay with their owner), for example:', 'sudo find /path/to/the/gallery/ \\( -type f \\( -name \'.gallery-*.php\' -o -name \'.gallery-*.lock\' -o -name \'.gallery-*.sqlite*\' -o -name \'.gallery-*.zip\' -o -name \'.gallery-*.tmp\' -o -name \'.gallery-*.tmp.*\' \\) -o -type d -name \'.gallery-cache\' -o -path \'*/.gallery-cache/*\' \\) ! -type l -execdir chown -h www-data: {} +'],
         'Or let the group write to those only: `sudo find /path/to/the/gallery/ \\( -type f -name \'.gallery-*.php\' -o -type f -name \'.gallery-*.lock\' -o -type d -name \'.gallery-cache\' -o -path \'*/.gallery-cache/*\' \\) ! -type l -execdir chmod g+w {} +`, with the web server\'s user in that group. A network share may need its own permissions changed instead. A place from elsewhere that is named above needs the same command with its own path.',
         'Then press Check again at the top of this page.']);
     $add('Folders and files', $unwritable ? 'bad' : 'ok', $unwritable ? count($unwritable) . ' of ' . count($folders) . ' folders ' . (count($unwritable) === 1 ? 'is' : 'are') . ' not writable by the web server' . $sampled : 'All ' . count($folders) . ' folders are writable' . $sampled,
@@ -1037,12 +1013,10 @@ function health_checks($dir, $files) {
         $rowFor = [
             'notpicture' => ['warn', function ($c) use ($n) { return $n($c, 'picture') . ' couldn\'t be made'; }, 'These files start like a picture but no program here can open them (a damaged or cut-off one), so their tiles stay blank. Replace or delete them. (A file that is no picture at all, an empty or text file, is left out and named in its own row above.)'],
             'unreadable' => ['warn', function ($c) use ($n) { return $n($c, 'file') . ' couldn\'t be read'; }, 'No capture date or location could be read from these (a damaged file, or a kind the gallery can\'t read). They still show.'],
-            'legacy' => ['info', function ($c) use ($n) { return $n($c, 'old "nothing found" mark'); }, 'An earlier version looked at these and found no location; they are left alone. Tidy up and Read everything again deal with them.'],
             'videoFailed' => ['warn', function ($c) use ($n) { return $n($c, 'video') . ' ffmpeg couldn\'t make pictures for'; }, 'Not tried again for six hours.'],
             'unread' => ['info', function ($c) use ($n) { return $n($c, 'file') . ' not read yet'; }, 'Prepare media reads them (it happens by itself the first time a photo is shown).'],
             'videoMissing' => ['info', function ($c) use ($n) { return $n($c, 'video') . ' without pictures yet'; }, 'Prepare media makes them.'],
             'undated' => ['info', function ($c) use ($n) { return $n($c, 'file') . ' with no capture date'; }, 'They are ordered by when the file was changed. Nothing to fix: screenshots, downloads and some videos carry no date.'],
-            'differs' => ['info', function ($c) use ($n) { return $n($c, 'saved location') . ' that differ from their file'; }, 'Yours, kept as they are.'],
         ];
         foreach ($ma['groups'] as $grp) {
             [$status, $labelFn, $detail] = $rowFor[$grp['key']];
@@ -1053,25 +1027,9 @@ function health_checks($dir, $files) {
         if ($mr['videos'] > 0 && !$mr['videoWanted']) $add('Videos', 'info', 'Video pictures are switched off', 'Video thumbnails and video previews are off in Settings, so videos show the browser\'s own first frame.');
     }
 
-    [$olFiles, $olBytes, $olRec] = visitlog_old_leftovers();
-    if ($olFiles || $olRec) {
-        $olText = $olBytes >= 1048576 ? number_format($olBytes / 1048576, 1) . ' MB' : max(1, (int) ceil($olBytes / 1024)) . ' KB';
-        $add('Left behind', 'info', 'Older visitor logs are still on disk', ($olFiles ? count($olFiles) . ' file' . (count($olFiles) === 1 ? '' : 's') . ' (' . $olText . ')' : 'The public address\'s stand-in record in the links file') . ' from before 2.6.6. Nothing reads them now: the log lives in the new SQLite file. Remove them once you have seen the new log work.', null,
-            '<div class="health-act"><button type="button" class="secondary" data-oldlogs-remove>Remove them</button></div>');
-    }
-    $odd = old_dates_leftovers($dir, $files); $odCut = !empty($GLOBALS['__old_dates_cut']); $odCutText = ' Only the first ' . number_format((int) ($GLOBALS['__old_dates_looked'] ?? 0)) . ' folders were looked through for these (a very large tree is not walked to its end: the most is ' . number_format(old_dates_ceiling()) . ' folders or a few seconds), so there may be more further on.';
-    if ($odd) {   // (the plain capture-dates files an earlier version made: they hold file names, and no look of the gallery's own reaches them with the cache off and the order by name, or in a place from elsewhere)
-        $odN = count($odd); $odElse = count(array_filter($odd, function ($e) { return $e['elsewhere']; }));
-        $odWhere = array_values(array_unique(array_map(function ($e) { return $e['folder'] === '' ? 'the main page' : $e['folder']; }, $odd)));
-        $add('Left behind', 'info', number_format($odN) . ' old capture-date file' . ($odN === 1 ? '' : 's') . ' from an earlier version',
-            'Earlier versions kept the dates used for the date order in plain files (taken3.json and its older names) inside each folder\'s .gallery-cache. They hold the names of the folder\'s files and, where the web server has no rule for .gallery- names, can be read by their address. Nothing reads them now: the dates are in a guarded file (taken4.php). In: '
-            . implode(', ', array_slice($odWhere, 0, 6)) . (count($odWhere) > 6 ? ' and ' . number_format(count($odWhere) - 6) . ' more' : '') . '.' . ($odCut ? $odCutText : ''), null,
-            '<div class="health-act">' . ($odElse ? '<label class="check"><input type="checkbox" class="olddates-others"> Also the ' . number_format($odElse) . ' in places from elsewhere on the server (no other gallery that shows those places still needs them)</label> ' : '') . '<button type="button" class="secondary" data-olddates-remove>Remove them</button></div>');
-    }
-    elseif ($odCut) $add('Left behind', 'info', 'Old capture-date files: the look was cut short', trim($odCutText) . ' None were found in those.');
     health_server_rows($add);   // (disk room, HTTPS, the visitor address, what PHP allows: 035b)
 
-    // --- what another gallery, a copy or a tidy-up left that nothing has acted on. Each can be set aside (it then sits among the quiet rows, and comes
+    // --- what another gallery or a copy left that nothing has acted on. Each can be set aside (it then sits among the quiet rows, and comes
     // back by itself if there is more of it), except a copied folder, which stays until it is dealt with.
     $aside = is_array(HEALTH_SET_ASIDE) ? HEALTH_SET_ASIDE : [];
     $leftBehind = function ($key, $status, $label, $detail, $link) use (&$add, $aside, $dir, $files) {
@@ -1099,9 +1057,6 @@ function health_checks($dir, $files) {
             $add('Left behind', 'warn', number_format(count($copied)) . ' hidden id' . (count($copied) === 1 ? ' is' : 's are') . ' carried by more than one folder (a copy)',
                 $sample . '. A link to such a folder, ' . ($anyUnl ? 'and the photo links of an Only me one, ' : '') . 'open nothing until it is told apart: remove the copy, or delete the .gallery-items.php inside the copy so it gets an id of its own (its captions and settings go with that file).');
         }
-        $bk = media_tidy_backups($dir, $files);
-        $bkN = is_array($bk) ? (isset($bk['count']) ? (int) $bk['count'] : count($bk)) : 0;
-        if ($bkN > 0) $add('Left behind', 'info', number_format($bkN) . ' backup' . ($bkN === 1 ? '' : 's') . ' from Tidy up saved locations', 'Copies of folder data from before a tidy-up. They stay until you delete them in Prepare media, once you are sure.', ['site', 'media-panel', '→ Prepare media']);
     }
     return $rows;
 }

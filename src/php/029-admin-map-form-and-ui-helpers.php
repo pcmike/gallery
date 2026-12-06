@@ -182,7 +182,7 @@ function render_admin_identity_form($itemsHere, $csrfToken, $adminFolderPath, $d
           <p class="hint">Centred box at the top of <?= $isRoot ? 'the page' : 'its page' ?>, also used in shared-link previews. A little Markdown works (<code>**bold**</code>, <code>*italic*</code>, <code>[words](https://…)</code>, <code>- list</code>, <code>## heading</code>); <code>{left}</code>, <code>{center}</code> or <code>{right}</code> aligns a paragraph.</p>
         </div>
         <?php if (!$isRoot && AUTO_GROUP_BY_FOLDER):
-          $siteFlat = in_array(FOLDER_DISPLAY_MODE, ['flat', 'inline'], true);
+          $siteFlat = FOLDER_DISPLAY_MODE === 'flat';
           $ownStyle = (string) ($itemsHere['subfolderStyle'] ?? ''); $ownNames = $itemsHere['flatNames'] ?? null; $ownNotes = $itemsHere['flatNotes'] ?? null;
           $nowFlat = $ownStyle !== '' ? $ownStyle === 'flat' : $siteFlat;
           $nowNames = is_bool($ownNames) ? $ownNames : FOLDER_FLAT_NAMES; ?>
@@ -268,7 +268,7 @@ function inside_box_is_custom($itemsHere, $isRoot) {
 function inside_box_summary($itemsHere, $isRoot) {
     $parts = [];
     if (!$isRoot) {
-        $siteFlat = in_array(FOLDER_DISPLAY_MODE, ['flat', 'inline'], true);
+        $siteFlat = FOLDER_DISPLAY_MODE === 'flat';
         $ownStyle = (string) ($itemsHere['subfolderStyle'] ?? '');
         $flat = $ownStyle !== '' ? $ownStyle === 'flat' : $siteFlat;
         $names = is_bool($itemsHere['flatNames'] ?? null) ? $itemsHere['flatNames'] : FOLDER_FLAT_NAMES;
@@ -382,7 +382,7 @@ function render_admin_folder_settings($itemsHere, $csrfToken, $adminFolderPath, 
           <summary><span class="ib-title"><?= $isRoot ? 'Photo order' : 'Inside this folder' ?></span><span class="ib-sum"><?= $esc(inside_box_summary($itemsHere, $isRoot)) ?></span><span class="rowstate" role="status" aria-live="polite"></span><span class="ib-chev" aria-hidden="true">&#8250;</span></summary>
           <div class="ib-body">
 <?php if ($flatRows):
-          $siteFlat = in_array(FOLDER_DISPLAY_MODE, ['flat', 'inline'], true);
+          $siteFlat = FOLDER_DISPLAY_MODE === 'flat';
           $ownStyle = (string) ($itemsHere['subfolderStyle'] ?? ''); $ownNames = $itemsHere['flatNames'] ?? null; $ownNotes = $itemsHere['flatNotes'] ?? null;
           $nowFlat = $ownStyle !== '' ? $ownStyle === 'flat' : $siteFlat;
           $nowNames = is_bool($ownNames) ? $ownNames : FOLDER_FLAT_NAMES; ?>
@@ -558,7 +558,7 @@ function gallery_setting_definitions() {
              'risk' => 'Nobody can see the gallery without a link. The web server can still hand out a photo file to anyone who knows its exact address unless the rule that makes a bare photo address answer 403 is in place (see the Health check).',
              'offwarn' => 'The public part of the gallery can be seen by anyone again.'],
             ['name' => 'PUBLIC_DOWNLOAD_MODE', 'type' => 'enum', 'in' => true, 'label' => 'Let visitors download originals', 'help' => '',
-             'options' => ['off' => 'Off', 'all' => 'Everything', 'some' => 'Only some folders']],   // (no row: it is each folder's own switch now, and this entry only holds where they save)
+             'options' => ['off' => 'Off', 'some' => 'Only some folders']],   // (no row: it is each folder's own switch now, and this entry only holds where they save)
             ['name' => 'PUBLIC_DOWNLOAD_FOLDERS', 'type' => 'pathlist', 'in' => true, 'label' => 'Folders visitors may download from', 'help' => ''],
         ]],
         ['title' => 'Signing in and passwords', 'items' => [
@@ -919,10 +919,8 @@ function site_settings_save_locked($ajax) {
                 $value = (float) $raw == (int) $raw ? (int) $raw : (float) $raw;
             }
             $setOrUnset($name, $value);
-            if ($name === 'PUBLIC_DOWNLOAD_MODE') unset($cfg['ENABLE_PUBLIC_DOWNLOAD']);   // (the answer is now this setting's: the older on/off line would only get in its way)
         }
     }
-    unset($cfg['ENABLE_MAP']);   // (the gallery-wide Map switch is gone: an older file's line is dropped by the next save)
     $newAdmin = null;
     $adminPw = (string) ($_POST['pw_admin'] ?? '');
     if ($adminPw !== '') {

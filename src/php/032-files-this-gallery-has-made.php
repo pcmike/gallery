@@ -12,7 +12,7 @@
 
 /** The files the gallery makes beside index.php, by exact name: name => kind. */
 function owned_top_names() {
-    return ['.gallery-config.php' => 'settings', '.gallery-links.php' => 'links', '.gallery-collections.php' => 'collections', '.gallery-secret.php' => 'secret', '.gallery-stay.php' => 'signin', '.gallery-browsers.php' => 'signin', '.gallery-browsers-log.php' => 'signin',
+    return ['.gallery-config.php' => 'settings', '.gallery-links.php' => 'links', '.gallery-collections.php' => 'collections', '.gallery-secret.php' => 'secret', '.gallery-browsers.php' => 'signin', '.gallery-signin-code.php' => 'signin', '.gallery-browsers-log.php' => 'signin',
             '.gallery-login-attempts.php' => 'signin', '.gallery-passkeys.php' => 'passkeys', '.gallery-passkeys-used.php' => 'signin', '.gallery-lockouts.php' => 'lockouts', '.gallery-health.php' => 'health', '.gallery-tidy.php' => 'health', '.gallery-backup.php' => 'backup', '.gallery-health-cache.php' => 'health', '.gallery-update.php' => 'update', '.gallery-previous.php' => 'previous', '.gallery-geo.php' => 'geo', '.gallery-geo-state.php' => 'geo', '.gallery-geo-state.php.lock' => 'geo', '.gallery-backup.lock' => 'backup',
             '.gallery-ffmpeg.php' => 'work', '.gallery-ffmpeg.lock' => 'work', '.gallery-archive-1.lock' => 'work', '.gallery-archive-2.lock' => 'work'];
 }
@@ -22,7 +22,6 @@ function owned_kind_of_name($name, $isTop) {
     if ($isTop) {
         $top = owned_top_names();
         if (isset($top[$name])) return $top[$name];
-        if (preg_match('/^\.gallery-linklog-[0-9a-f]{10}(?:-items|-q)?\.php$/D', $name)) return 'oldlogs';   // (what versions before 2.6.6 kept the visitor logs in)
         if (preg_match('/^\.gallery-visits-[0-9a-f]{24}(?:\.damaged-\d{8}-\d{6}(?:-\d+)?)?\.sqlite(?:-wal|-shm)?$/D', $name)) return 'visits';   // (a log set aside because it was damaged keeps its name and gets .damaged-<date>)
         if (preg_match('/^\.gallery-backup-[0-9a-f]{24}\.zip(?:\.tmp)?$/D', $name)) return 'backup';   // (the backup, and the one being made)   // (the visitor log and the side files SQLite keeps beside it)
         if (preg_match('/^\.gallery-geo\.[0-9a-f]{8}\.php$/D', $name)) return 'geo';   // (a download that was cut off)
@@ -34,8 +33,7 @@ function owned_kind_of_name($name, $isTop) {
     if ($name === '.gallery-items.php') return 'items';
     if ($name === '.gallery-stats.sqlite-wal' || $name === '.gallery-stats.sqlite-shm') return 'stats';   // (the side files SQLite keeps beside the view counts)
     if ($name === '.gallery-stats-key.php') return 'stats';   // (the folder's own key to its view counts: kept, and deleted, with them)
-    if ($name === '.gallery-stats.php' || $name === '.gallery-stats.sqlite' || $name === '.gallery-stats.json' || preg_match('/^\.gallery-stats\.joined-\d{8}-\d{6}\.php$/D', $name)) return 'stats';   // (the last: a JSON store set aside once its counts were joined to the database)
-    if (preg_match('/^\.gallery-items\.before-tidy-\d{8}-\d{6}(?:-[0-9a-f]{8})?\.php$/D', $name)) return 'backups';   // (an optional mark at the end says which gallery made it: see tidy_backup_id)
+    if ($name === '.gallery-stats.php' || $name === '.gallery-stats.sqlite' || preg_match('/^\.gallery-stats\.joined-\d{8}-\d{6}\.php$/D', $name)) return 'stats';   // (the last: a JSON store set aside once its counts were joined to the database)
     return '';
 }
 
@@ -50,9 +48,8 @@ function owned_kind_info() {
         'visits' => ['Visitor log', 'beside index.php', 'Who opened the gallery and each share link, what they looked at and when (a SQLite file).', 'The log is gone; it starts again from nothing.'],
         'backup' => ['Backup', 'beside index.php', 'The one backup copy (a ZIP of your settings, share links, collections, captions, view counts, the visitor log and the rest that can\'t be made again) and the note of how the last one went. It holds password hashes, the install secret and visitor IP addresses.', 'The backup is gone; the next one is made within a week (or press Back up now in the Health check).'],
         'leftovers' => ['Left-over temporary files', 'beside index.php or in a folder', 'Half-written copies that a save, a Restore or an update leaves when it is cut off. Nothing reads them.', 'They are gone; nothing else changes.'],
-        'oldlogs' => ['Older visitor logs', 'beside index.php', 'The logs that versions before 2.6.6 kept in these files. Nothing reads them any more, and the backup holds them until you remove them.', 'They are gone; nothing else changes.'],
         'collections' => ['Collections', 'beside index.php', 'The collections you made: where each one lives and which folders and photos it holds.', 'Every collection is gone; the folders and photos in them are untouched.'],
-        'secret' => ['Install secret', 'beside index.php', 'The key behind the names of thumbnails, the cookies of people on a share link, every Only me photo\'s own address and the mark on Tidy up\'s backups. (Passwords do not use it; a passkey sign-in signs its one-time challenge with it.)', 'Every Only me photo\'s address stops working (a new key is made, and the addresses are different), people on a share link have to open their link again, and thumbnails are made again under new names. The backup keeps the key.'],
+        'secret' => ['Install secret', 'beside index.php', 'The key behind the names of thumbnails, the cookies of people on a share link, and every Only me photo\'s own address. (Passwords do not use it; a passkey sign-in signs its one-time challenge with it.)', 'Every Only me photo\'s address stops working (a new key is made, and the addresses are different), people on a share link have to open their link again, and thumbnails are made again under new names. The backup keeps the key.'],
         'passkeys' => ['Passkeys', 'beside index.php', 'The passkeys that can sign in to the admin: the public half of each (never anything secret), its name, and when and from where it was last used.', 'Every passkey stops working (the password still signs in, even with Sign in with passkeys only on); add them again in Settings.'],
         'signin' => ['Sign-in records', 'beside index.php', 'Who is signed in (one token each), the address history of each browser, and the wrong-password throttle.', 'Everyone is signed out and the histories are gone; the throttle starts again.'],
         'lockouts' => ['Lockout counts', 'beside index.php', 'How many times a connection was paused for too many wrong codes or addresses, per day and kind (no addresses), for the Health check.', 'The count starts again from nothing.'],
@@ -63,7 +60,6 @@ function owned_kind_info() {
         'previous' => ['Earlier version kept', 'beside index.php', 'The index.php that Update now replaced, kept so Go back can put it in again.', 'Go back is no longer possible; the gallery itself is not affected.'],
         'items' => ['Captions, locations, private marks, folder names', 'in each folder', 'What you typed or chose for the photos and folders in it.', 'All of it is lost.'],
         'stats' => ['View counts', 'in each folder', 'How many times each photo was looked at, and the small key file (.gallery-stats-key.php) the counts are kept under. A folder copied with both keeps its counts wherever it is shown.', 'Counts start again from 0.'],
-        'backups' => ['Tidy-up backups', 'in each folder', 'Copies kept when Tidy up changed a folder\'s data.', 'The backups are gone.'],
         'meta' => ['What the files say about themselves', 'in each .gallery-cache', 'When each photo was taken and where, read once, and which files with a picture\'s name are no picture.', 'Read again as photos are shown (Prepare media).'],
         'thumbs' => ['Thumbnails and video clips', 'in each .gallery-cache', 'Small copies that make pages fast and let iPhone photos show.', 'Made again as photos are shown (Prepare media).'],
     ];
@@ -78,22 +74,8 @@ function owned_verify($path, $folderReal, $kind, $isTop) {
     if ($kind === 'thumbs') return owned_is_thumb_name($name) && basename($folderReal) === '.gallery-cache';
     if ($kind === 'meta') return basename($folderReal) === '.gallery-cache' && (($name === MEDIA_META_FILE || $name === MEDIA_TAKEN_FILE || $name === 'nopic1.php' || $name === RENAME_FP_FILE) && owned_head_ok($path, true));
     if (owned_kind_of_name($name, $isTop) !== $kind) return false;
-    if ($kind === 'stats' && !owned_stats_file_ok($path, $name)) return false;
     if (substr($name, -4) === '.php') return owned_head_ok($path, $kind !== 'settings' && $kind !== 'leftovers');
-    return true;   // (a .sqlite or .json file of view counts has no guard line)
-}
-
-/** The plain-JSON view-count file of an older version (.gallery-stats.json) is the gallery's only if it is what that version wrote: an object with pageviews or photos. It is
- *  only ever imported, never used, so a file of the owner's own with that name is not the gallery's. The .sqlite one is the gallery's live store by name, and a damaged one
- *  (its header gone) is exactly what the Health check has to find, so it is not tested here; the PHP one has its guard line (checked by the caller). */
-function owned_stats_file_ok($path, $name) {
-    if (substr($name, -5) === '.json') {
-        $size = (int) @filesize($path);
-        if ($size < 2 || $size > 16777216) return false;
-        $d = json_decode((string) @file_get_contents($path), true);
-        return is_array($d) && (isset($d['pageviews']) || isset($d['photos']));
-    }
-    return true;
+    return true;   // (a .sqlite file of view counts has no guard line: it is the gallery's live store by name, and a damaged one is what Health has to find)
 }
 
 function owned_head_ok($path, $strict) {
@@ -138,7 +120,7 @@ function owned_plan($dir, $files) {
             }
             $kind = owned_kind_of_name($name, $top);
             if ($kind !== '' && owned_verify($path, $real, $kind, $top)) $entries[] = ['rel' => ($rel === '' ? '' : $rel . '/') . $name, 'path' => $path, 'kind' => $kind, 'size' => (int) @filesize($path), 'mtime' => (int) @filemtime($path), 'folder' => $real, 'top' => $top];
-            elseif ($name !== '.gallery-setup' && is_file($path)) $unknown[] = ($rel === '' ? '' : $rel . '/') . $name;
+            elseif (is_file($path)) $unknown[] = ($rel === '' ? '' : $rel . '/') . $name;
         }
     }
     usort($entries, function ($a, $b) { return strcmp($a['rel'], $b['rel']); });
@@ -157,7 +139,7 @@ function owned_plan($dir, $files) {
     foreach ($entries as $k => $e) {
         if (strpos($e['path'], $dir . '/') === 0) continue;
         $mapped++;   // (a file in a place from elsewhere on the server: another gallery may use it too)
-        if (in_array($e['kind'], ['items', 'stats', 'backups', 'leftovers'], true)) {   // (what another gallery showing the same folder shares: its captions, private marks, view counts, backups)
+        if (in_array($e['kind'], ['items', 'stats', 'leftovers'], true)) {   // (what another gallery showing the same folder shares: its captions, private marks, view counts)
             $entries[$k]['shared'] = true; $shared['count']++; $shared['bytes'] += $e['size'];
             $where = dirname($e['rel']); if ($where === '.') $where = '(top level)';   // (the folder as the gallery names it)
             $shared['where'][$where] = ($shared['where'][$where] ?? 0) + 1;
@@ -269,7 +251,7 @@ function owned_delete($plan, $alsoShared = false) {
         if (!owned_verify($e['path'], $e['folder'], $e['kind'], $e['top'])) return ['ok' => false, 'deleted' => 0, 'thumbs' => 0, 'left' => [], 'text' => 'Something in the list did not check out, so nothing was deleted: ' . $e['rel']];
     }
     // order: everything in the folders and the thumbnails first, then the gallery's own data, the settings file last
-    $order = ['thumbs', 'meta', 'items', 'stats', 'backups', 'links', 'collections', 'visits', 'backup', 'leftovers', 'oldlogs', 'lockouts', 'signin', 'passkeys', 'geo', 'update', 'previous', 'health', 'work', 'secret', 'settings'];
+    $order = ['thumbs', 'meta', 'items', 'stats', 'links', 'collections', 'visits', 'backup', 'leftovers', 'lockouts', 'signin', 'passkeys', 'geo', 'update', 'previous', 'health', 'work', 'secret', 'settings'];
     $deleted = 0; $thumbs = 0; $left = [];
     $byKind = [];
     foreach ($plan['entries'] as $e) $byKind[$e['kind']][] = $e;
@@ -326,7 +308,7 @@ function files_admin_action($action, $dir, $files) {
     $res = owned_delete($plan, ($_POST['also_shared'] ?? '') === '1');
     if (($_POST['also_shared'] ?? '') !== '1' && !empty($plan['shared']['count'])) {
         $res['sharedLeft'] = (int) $plan['shared']['count'];
-        $res['text'] = (string) $res['text'] . ' ' . $plan['shared']['count'] . ' file' . ($plan['shared']['count'] === 1 ? '' : 's') . ' in places from elsewhere on the server (captions, private marks, view counts and backups that another gallery showing the same folders may use) ' . ($plan['shared']['count'] === 1 ? 'was' : 'were') . ' left alone.';
+        $res['text'] = (string) $res['text'] . ' ' . $plan['shared']['count'] . ' file' . ($plan['shared']['count'] === 1 ? '' : 's') . ' in places from elsewhere on the server (captions, private marks and view counts that another gallery showing the same folders may use) ' . ($plan['shared']['count'] === 1 ? 'was' : 'were') . ' left alone.';
     }
     if ($res['ok']) $_SESSION = [];
     admin_json_exit($res);

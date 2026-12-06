@@ -255,10 +255,7 @@ function gallery_setting($name, $default, $allowed = null) {
         // End of the settings block: whatever the file names that nothing asked for is a typo.
         foreach (array_keys($cfg) as $k) {
             if (isset($asked[$k])) continue;
-            $renamed = ['LOG_PUBLIC_DAYS' => ['LOG_KEEP_DAYS', 'Keep visitor records for (days)']][$k] ?? null;   // (a setting an earlier version had, under its new name: see docs/LEGACY-REMOVAL.md)
-            $GLOBALS['__gallery_config_problems'][] = $renamed !== null
-                ? ".gallery-config.php: \"" . $k . "\" is now \"" . $renamed[1] . "\" (" . $renamed[0] . ") — set that instead; this line is ignored."
-                : ".gallery-config.php: \"" . (is_string($k) ? $k : '?') . "\" isn't a setting (a typo?) — ignored.";
+            $GLOBALS['__gallery_config_problems'][] = ".gallery-config.php: \"" . (is_string($k) ? $k : '?') . "\" isn't a setting (a typo?) — ignored.";
         }
         return null;
     }
@@ -344,17 +341,9 @@ define('SHOW_VIEW_COUNTS_PUBLICLY', gallery_setting('SHOW_VIEW_COUNTS_PUBLICLY',
 // hands out every picture at full resolution. The owner, signed in, always
 // has the button. Where the gallery doesn't show a photo's location, a visitor who isn't signed in is given the file
 // with the location blanked out (see location_scrub_plan).
-// 2.4.0: the same question a share link answers, minus what does not apply to a stranger (they only ever see public photos, and they get no
-// ZIP). A settings file from before has the old on/off switch and "all"; since 2.6.6 both read as off until a folder's own switch is used
-// (then the old line is replaced, see site_settings_save()).
+// The same question a share link answers, minus what does not apply to a stranger (they only ever see public photos, and they get no ZIP).
 define('PUBLIC_DOWNLOAD_MODE', (function () {
-    $legacy = gallery_setting('ENABLE_PUBLIC_DOWNLOAD', false);
-    $mode = gallery_setting('PUBLIC_DOWNLOAD_MODE', 'off', ['off', 'all', 'some']);
-    $mode = (!array_key_exists('PUBLIC_DOWNLOAD_MODE', gallery_config_load()['cfg']) && $legacy) ? 'all' : $mode;
-    // 2.6.6: each folder stands on its own (a folder's switch covers the photos directly in it), so there is no "Everything" any more. A settings
-    // file that still says so (or has the old on/off line) is read as Off: downloads are never on by accident. The line itself is left as it is until
-    // a download switch is used (then it is replaced), so going back to an older version still finds it.
-    return $mode === 'all' ? 'off' : $mode;
+    return gallery_setting('PUBLIC_DOWNLOAD_MODE', 'off', ['off', 'some']);   // (each folder stands on its own: its own switch covers the photos directly in it)
 })());
 define('PUBLIC_DOWNLOAD_FOLDERS', array_values(array_filter((array) gallery_setting('PUBLIC_DOWNLOAD_FOLDERS', []), 'is_string')));
 define('PUBLIC_DOWNLOAD_ROOT', gallery_setting('PUBLIC_DOWNLOAD_ROOT', false) === true);   // (the photos lying directly on the gallery's main page)
@@ -399,12 +388,11 @@ const TILE_SIZES = ['tile' => [560, 82], 'tilehd' => [1080, 80]];
 define('AUTO_GROUP_BY_FILENAME', gallery_setting('AUTO_GROUP_BY_FILENAME', false));
 
 // How photos are ordered inside a folder before any .md-driven repositioning: 'taken' (when each photo or video was
-// taken, read from the file itself, else its modified date; oldest first), 'filename' (natural sort by name) or 'mtime'
-// (file modification time, oldest first). Left unset, it is 'taken', so a video sits among the photos it was shot with,
+// taken, read from the file itself, else its modified date; oldest first) or 'filename' (natural sort by name). Left unset, it is 'taken', so a video sits among the photos it was shot with,
 // except when AUTO_GROUP_BY_FILENAME is on: then it is 'filename', which keeps the files of a group (alpha_01, alpha_02…)
 // in sequence. Dates are read from the files once and kept in the folder's cache. A folder can have its own order, and
 // visitors can change it for themselves with the sort button.
-define('PHOTO_SORT_ORDER', gallery_setting('PHOTO_SORT_ORDER', AUTO_GROUP_BY_FILENAME ? 'filename' : 'taken', ['filename', 'mtime', 'taken']));
+define('PHOTO_SORT_ORDER', gallery_setting('PHOTO_SORT_ORDER', AUTO_GROUP_BY_FILENAME ? 'filename' : 'taken', ['filename', 'taken']));
 // Which way round the photos inside a folder run, and what comes first whatever the order: see media_sort_apply().
 define('PHOTO_SORT_DESC', gallery_setting('PHOTO_SORT_DESC', false));
 define('SORT_VIDEOS_FIRST', gallery_setting('SORT_VIDEOS_FIRST', false));
@@ -429,20 +417,13 @@ const SCAN_MAX_FILES = 60000;
 // How a folder-group renders once AUTO_GROUP_BY_FOLDER is on: 'overview'
 // (default) shows one cover card per subfolder — a highlight photo, a
 // label, a recursive photo count — and clicking it drills into that
-// folder's own page; 'inline' flattens every subfolder's photos
-// (including anything in deeper sub-subfolders) into one ordinary full
-// grid box, the same shape a filename-based group already renders as.
-// 'overview' fits a trip album meant to be browsed one place at a time;
-// 'inline' fits a handful of items organized into folders purely for the
-// owner's own convenience, where everything should stay visible at once
-// (this script's other real use case — a seller with a few items, each
-// in its own folder). Only read when AUTO_GROUP_BY_FOLDER is on.
-// Since 2.5.0 the style is Cover cards ('overview') or Flat ('flat'). The older words keep working: 'cards' is 'overview', and 'inline' is Flat
-// with the folder names shown, which is how Inline always looked (one labelled box per folder).
-define('FOLDER_DISPLAY_MODE', gallery_setting('FOLDER_DISPLAY_MODE', 'overview', ['overview', 'cards', 'flat', 'inline']));
+// folder's own page; 'flat' puts every subfolder's photos (including anything in deeper sub-subfolders) on the one page.
+// 'overview' fits a trip album meant to be browsed one place at a time; 'flat' fits a handful of items organized into folders purely for
+// the owner's own convenience, where everything should stay visible at once. Only read when AUTO_GROUP_BY_FOLDER is on.
+define('FOLDER_DISPLAY_MODE', gallery_setting('FOLDER_DISPLAY_MODE', 'overview', ['overview', 'flat']));
 // Flat's two switches: show each folder's name (a box for the folders directly under the page, a divider for those inside), and show
 // each folder's notes under it (needs the names).
-define('FOLDER_FLAT_NAMES', gallery_setting('FOLDER_FLAT_NAMES', FOLDER_DISPLAY_MODE === 'inline'));
+define('FOLDER_FLAT_NAMES', gallery_setting('FOLDER_FLAT_NAMES', false));
 define('FOLDER_FLAT_NOTES', gallery_setting('FOLDER_FLAT_NOTES', false) && FOLDER_FLAT_NAMES);
 /** Folder names and folder notes in Flat for the page being built: the folder's own choice, else the gallery's. */
 function flat_names_on() {
@@ -453,7 +434,7 @@ function flat_notes_on() {
 }
 /** Is the page being built shown Flat? The gallery's style, unless the page's folder says otherwise (set per page once the folder is known). */
 function folder_style_flat() {
-    return $GLOBALS['__folder_style_flat'] ?? in_array(FOLDER_DISPLAY_MODE, ['flat', 'inline'], true);
+    return $GLOBALS['__folder_style_flat'] ?? FOLDER_DISPLAY_MODE === 'flat';
 }
 
 // Map a virtual top-level folder name to a real path elsewhere on the
@@ -627,4 +608,4 @@ const LINK_ADDRESS_TAKEN = 'Another link has (or had) that address: pick another
 const LINK_RESERVED_NAMES = ['admin', 'administrator', 'login', 'logout', 'signin', 'reveal', 'index', 'about', 'link', 'links', 'share', 'gallery', 'robots', 'sitemap', 'favicon', 'assets', 'static', 'public', 'private', 'photos', 'media', 'download', 'downloads', 'cache', 'config', 'null', 'none', 'test'];
 const LINK_REOPEN_GRACE_SECONDS = 900;   // the same address opening again this soon (an app's own browser, then Safari) is not a second use
 const LOCKOUT_LOG_ID = 'fffffffffe';   // the source of the lockouts in the visitor log (a lockout is a line there, like a visit)
-const PUBLIC_LOG_ID = 'ffffffffff';   // the source of the public address's records in the visitor log (an older version kept it as a record in the links file)
+const PUBLIC_LOG_ID = 'ffffffffff';   // the source of the public address's records in the visitor log

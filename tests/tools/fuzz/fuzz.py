@@ -4,7 +4,7 @@
 Builds a "kitchen sink" fixture (every feature on, awkward folder/file names),
 runs PHP's built-in server with every error reported and logged, then sends a
 few thousand requests -- GETs against every endpoint as an anonymous visitor, a
-revealed viewer and the admin, plus randomized admin POSTs -- and fails if any
+share-link holders and the admin, plus randomized admin POSTs -- and fails if any
 response or the PHP error log contains a Warning/Notice/Fatal/Deprecated or a
 5xx. Needs: python3, php (with gd + imagick for the fixture). Run from anywhere:
 
@@ -48,13 +48,12 @@ q=urllib.parse.quote
 folders=['Europe','Europe/France','Europe/France/Paris','Europe/France/Lyon','Europe/Germany','Asia','Day 1','Weird & Name','Üñí',"quo'te",'a<b>c','semi;colon','dot.dot','100%']
 files=['loose1.jpg','loose2.jpg','dp104_01.jpg','dp104_02.jpg','secret.jpg','geo1.jpg','clip.mp4','phone.heic','Asia/geo2.jpg','Europe/intro.jpg','Europe/France/Paris/eiffel.jpg','Day 1/p.jpg','Weird & Name/p.jpg','Üñí/p.jpg',"quo'te/p.jpg",'a<b>c/p.jpg','100%/p.jpg']
 junk=['','.','..','../','/','//','\\','%00','%2e%2e%2f','a'*5000,'<script>alert(1)</script>',"'\"",'0','-1','null','Europe//France','Europe/./France','EUROPE','europe','Europe%2FFrance','nope/nope','index.php','.gallery-items.php','/etc/passwd','Europe/France/Paris/eiffel.jpg/','😀']
-# --- cookies for revealed + admin viewers
+# --- the owner's cookies
 def cookie_from(path,auth):
     r=urllib.request.Request(B+path,headers={"Authorization":"Basic "+base64.b64encode(auth.encode()).decode()})
     try: resp=op.open(r,timeout=10)
     except urllib.error.HTTPError as e: resp=e
     return "; ".join(h.split(';')[0] for h in resp.headers.get_all('Set-Cookie') or []), resp
-revealC,_=cookie_from("/?reveal","viewer:viewer-pw")
 adminC,adminResp=cookie_from("/?admin","admin:adm-pw")
 adminAuth={"Authorization":"Basic "+base64.b64encode(b"admin:adm-pw").decode(),"Cookie":adminC}
 # --- share links: a link to a folder, a link to photos and a link to everything, each as a signed-in link holder
@@ -75,7 +74,7 @@ def make_link(label,**fields):
 linkTokF,linkF=make_link("folder",scope_type="folders",scope_folders=json.dumps(["Europe/Germany","Europe/France"]),open_in="Europe/France",downloads="all",zip="all",locations="public")
 linkTokP,linkP=make_link("photos",scope_type="photos",scope_photos=json.dumps(["loose1.jpg","secret.jpg","Europe/France/Paris/eiffel.jpg"]),downloads="all")
 linkTokA,linkA=make_link("all",downloads="all",zip="all",locations="all")
-sess=[("anon",{}),("revealed",{"Cookie":revealC}),("admin",adminAuth),("link-folders",{"Cookie":linkF}),("link-photos",{"Cookie":linkP}),("link-all",{"Cookie":linkA})]
+sess=[("anon",{}),("admin",adminAuth),("link-folders",{"Cookie":linkF}),("link-photos",{"Cookie":linkP}),("link-all",{"Cookie":linkA})]
 # --- Preview as this link: the owner's own browser (admin cookie and all) as a holder of each link, and the routes that start and end it
 def preview_for(lid):
     r=urllib.request.Request(B+"/?admin",data=urllib.parse.urlencode({"linkpreview":lid,"csrf_token":_csrf()}).encode(),headers=adminAuth,method="POST")
@@ -100,7 +99,7 @@ for name,h in sess:
 # --- the log: reports from link holders, and the owner's views of it
 raw=open(SITE+"/.gallery-links.php").read(); LINK_IDS=list(json.loads(raw[raw.index("\n")+1:])["links"].keys())
 beacons=[{"e":[["s","loose1.jpg"],["o","loose1.jpg"],["p","clip.mp4"],["f","Europe"],["f",""]]},{"e":[["s","secret.jpg"],["o","Asia/geo2.jpg"],["d","loose1.jpg"]]},{"e":"x"},{"e":[["s"]]},{"e":[["s",["a"]]]},{"e":[[1,2]]},{"e":[["s","a"*5000]]},{"e":[["f","../.."],["f","Europe/../x"],["s","../index.php"]]},{"e":[["s","loose1.jpg"]]*200},{},[],"str",None,{"e":[["s","\u0000"]]}]
-for name,h in [(nm,hh) for nm,hh in sess if nm.startswith("link") or nm in ("anon","admin","revealed")]:
+for name,h in [(nm,hh) for nm,hh in sess if nm.startswith("link") or nm in ("anon","admin")]:
     for b in beacons:
         r=urllib.request.Request(B+"/?linklog",data=json.dumps(b).encode(),method="POST",headers=dict(h,**{"Content-Type":"application/json"}))
         n+=1

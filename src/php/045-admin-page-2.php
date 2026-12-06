@@ -31,7 +31,7 @@
     <a href="#collections" data-tab="collections" class="side-link">Collections<?= collections_list() ? ' <span class="count">' . count(collections_list()) . '</span>' : '' ?></a>
   <?php endif; ?>
   <?php if ($adminHidden || $adminEdited['total'] > 0): ?>
-    <a href="#hidden" data-tab="hidden" class="side-hidden edited">Edited <span class="count"><?= number_format($adminEdited['total']) ?></span></a>
+    <a href="#edited" data-tab="edited" class="side-hidden edited">Edited <span class="count"><?= number_format($adminEdited['total']) ?></span></a>
   <?php endif; ?>
   <?php if (ENABLE_SHARE_LINKS): ?>
     <a href="#links" data-tab="links" class="side-link">Shares<?= admin_nav_badges($navCounts['links']) ?></a>
@@ -51,7 +51,7 @@
 </aside>
 <main class="admin-main" id="admin-main" tabindex="-1"<?= !empty($GLOBALS['__admin_fresh']) ? ' data-land="features"' : '' ?>>
 <script>(function () {   // Before the sections are drawn: hide them all, and let the one the address or the last visit names show as soon as it is drawn, so no other section flashes up while the page loads (the tab script below takes over, and without JavaScript every section stays visible).
-  var m = document.currentScript.parentNode, n = ['features', 'hidden', 'links', 'visits', 'changes', 'settings', 'notes', 'collections', 'site'], h = '', s = '';
+  var m = document.currentScript.parentNode, n = ['features', 'edited', 'links', 'visits', 'changes', 'settings', 'notes', 'collections', 'site'], h = '', s = '';
   try { h = decodeURIComponent((location.hash || '').slice(1)); } catch (e) {}
   try { s = sessionStorage.getItem('galleryAdminTab') || ''; } catch (e) {}
   m.classList.add('js-tabs');
@@ -75,7 +75,7 @@
 <?= render_admin_features_panel($adminEdited, $adminHidden ?: []) ?>
   </div>
 <?php if ($adminHidden || $adminEdited['total'] > 0): ?>
-  <div class="tab-panel" data-tab="hidden">
+  <div class="tab-panel" data-tab="edited">
 <?php render_admin_hidden_panel($adminHidden, $csrfToken); ?>
   </div>
 <?php endif; ?>

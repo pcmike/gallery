@@ -168,7 +168,7 @@ http {
     ng = start([os.path.join(X, 'usr/sbin/nginx'), '-p', work, '-c', os.path.join(work, 'nginx.conf')], {'LD_LIBRARY_PATH': LIBS}, os.path.join(work, 'nginx.out'))
     check('nginx starts', wait_port(nport), open(os.path.join(work, 'nginx.out')).read() if os.path.exists(os.path.join(work, 'nginx.out')) else '')
     site = Site('nginx', nport)
-    st, _, _, r = site.post('/trip/index.php?admin', {'access_code': 'rig-admin-pw-1'})
+    st, _, _, r = site.post('/trip/index.php?admin', {'lens': 'rig-admin-pw-1'})
     st, page, _, _ = site.get('/trip/index.php?admin')
     check('the admin opens through nginx', st == 200 and 'id="sl-root"' in page, st)
     nrule = re.search(r'<pre><code>(location ~ [^<]*?index\.php\?link=[^<]*?)</code></pre>', page, re.S)
@@ -223,7 +223,7 @@ TypesConfig "%(w)s/apache/mime.types"
 
     # --- links, made through nginx (the admin session is that server's)
     site = Site('nginx', nport)
-    site.post('/trip/index.php?admin', {'access_code': 'rig-admin-pw-1'})
+    site.post('/trip/index.php?admin', {'lens': 'rig-admin-pw-1'})
     st, page, _, _ = site.get('/trip/index.php?admin')
     csrf = (re.search(r'csrf_token" value="([a-f0-9]+)"', page) or re.search(r'data-csrf="([^"]+)"', page)).group(1)
     def make(label, address=''):
@@ -315,7 +315,7 @@ TypesConfig "%(w)s/apache/mime.types"
         check('[%s, closed] /trip/admin still goes to the sign-in' % n, st == 302 and '?reveal' in loc, (st, loc))
         check('[%s, closed] a link\'s own name still opens its page' % n, srv.get('/trip/carol-and-sam')[0] == 200)
     # the owner signed in sees the gallery, through nginx
-    own = Site('nginx', nport); own.post('/trip/index.php?reveal', {'access_code': 'rig-admin-pw-1'})
+    own = Site('nginx', nport); own.post('/trip/index.php?reveal', {'lens': 'rig-admin-pw-1'})
     st, body, loc, r = own.get('/trip/')
     check('[nginx, closed] the owner signed in sees the gallery', st == 200 and 'Rome' in body, st)
 

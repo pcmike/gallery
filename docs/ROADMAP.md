@@ -25,7 +25,7 @@ Make the backup's "this part lost a lot" check look inside records, so a bulk ed
 
 - **Today:** the weekly backup keeps the earlier copy of a list (share links, collections, a folder's captions file) when at least 3 records, and at least a quarter of what the backup held, have gone from the live file. It looks only at which records are still there. A caption emptied or a private mark flipped changes a record without removing it, so it is not caught, and the changed copy replaces the old one.
 - **Sketch:** compare the records field by field (for captions, the caption, the location and the private mark), and hold the part when many of them changed the same way, with the same Health row and one-click confirm as for removed records.
-- **Note:** held back because it needs a rule for what counts as "many" for each field, and an ordinary bulk edit (Tidy up, a long editing session) would trip it often. Worth revisiting once the removed-records check has been in use for a while and the owner knows how often it speaks up.
+- **Note:** held back because it needs a rule for what counts as "many" for each field, and an ordinary bulk edit (a long editing session, Select and make private) would trip it often. Worth revisiting once the removed-records check has been in use for a while and the owner knows how often it speaks up.
 
 ## Tidy folder links without the closing slash, and copy-link buttons that give them
 
@@ -131,11 +131,3 @@ Let the owner see how many galleries run which version.
 - **Today:** the rename check reads a folder's settings first and its cache file after. A request that read the settings just before another request saved a recognised rename, and the cache just after, works from the old settings with no fingerprint for the lost entry: it answers once with the new name unprotected, and the next look sets it right.
 - **Sketch:** read the cache file before the settings (so a newer cache implies newer settings are being written), or re-read the settings when an entry's file is missing and the cache has no fingerprint for it.
 - **Note:** held back because it needs two requests landing within the same few milliseconds as a rename, and has no deterministic test.
-
-
-## Sign in on another device by approving it from your phone
-*A maybe: for a browser that can't use a passkey (a car's or a TV's), probably only the owner would use it.*
-
-- **Today:** the admin is signed in with the password (and, from 2.6.8, a passkey). A passkey kept on a phone can be used in another browser only if that browser offers the "use a phone" QR-code step, which a car's browser may not.
-- **Sketch:** a quiet address on the sign-in page shows a short one-time code in the new browser; on the phone, already signed in, the owner types it into the admin, sees which browser is asking (its kind and address), and presses Approve; the new browser is then signed in through the same finishing step as a password or passkey sign-in. The code works once, for a few minutes, and wrong codes count against the sign-in lockout like wrong passwords.
-- **Note:** held back (owner, 2026-11-29) until it is known whether a passkey's QR-code step works in the owner's car browser; if it does, this is not needed.

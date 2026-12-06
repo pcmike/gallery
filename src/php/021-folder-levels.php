@@ -94,7 +94,6 @@ function folder_display_meta($dir, $folderRel) {
     $d = items_read(resolve_real_path($dir, $folderRel));
     $cover = is_string($d['cover'] ?? null) && $d['cover'] !== '' ? $d['cover'] : null;   // (a photo's name, or its path inside this folder when the photo is in a folder under it)
     if ($cover === null && is_string($d['coverFollowId'] ?? null) && preg_match('/^[0-9a-f]{12}$/D', $d['coverFollowId']) === 1) $cover = 'followid:' . $d['coverFollowId'];   // (the cover of a folder directly under it, kept by that folder's hidden id so renaming it keeps the choice)
-    if ($cover === null && is_string($d['coverFollow'] ?? null) && $d['coverFollow'] !== '' && strpbrk($d['coverFollow'], "/\\") === false) $cover = 'follow:' . $d['coverFollow'];   // (the same, as an older version kept it: by the folder's name)
     return [
         'label' => is_string($d['displayName'] ?? null) ? $d['displayName'] : '',
         'cover' => $cover,
@@ -105,8 +104,7 @@ function folder_display_meta($dir, $folderRel) {
 }
 
 /** Orders sibling folder names: an explicit admin-set position first
- *  (ascending), everything else after in natural order — by name, or by
- *  folder mtime when PHOTO_SORT_ORDER says so. */
+ *  (ascending), everything else after in natural order, by name. */
 function order_folder_children($dir, $prefix, $names) {
     $names = array_map('strval', array_values((array) $names));   // (names come from array keys, where a name of digits is a number: they are given back as text, so a strict comparison with a name never misses one)
     $meta = [];
@@ -119,11 +117,6 @@ function order_folder_children($dir, $prefix, $names) {
         if ($oa !== null && $ob !== null && $oa !== $ob) return $oa <=> $ob;
         if ($oa !== null && $ob === null) return -1;
         if ($oa === null && $ob !== null) return 1;
-        if (PHOTO_SORT_ORDER === 'mtime') {
-            $ma = @filemtime(resolve_real_path($dir, $prefix . $a)) ?: 0;
-            $mb = @filemtime(resolve_real_path($dir, $prefix . $b)) ?: 0;
-            if ($ma !== $mb) return $ma <=> $mb;
-        }
         return strnatcasecmp($a, $b);
     });
     return $names;
@@ -189,6 +182,18 @@ function run_reveal_route($dir) {
     $attempting = $formPass !== null || isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']);
     if ($attempting && (!login_throttle_allows($dir, 'reveal', $ip) || !login_throttle_allows($dir, 'admin', $ip))) {
         render_lockout_page('Out of focus for a moment', 'Too many tries from your connection. Hold still for a moment.', max(login_throttle_wait($dir, 'reveal', $ip), login_throttle_wait($dir, 'admin', $ip)));
+        return;
+    }
+    if ($formPass !== null && signin_code_shape($formPass)) {   // (six digits: a code from Sign in another device, never a password, which has a letter)
+        if (signin_code_take($formPass)) {
+            login_throttle_record_success($dir, 'reveal', $ip);
+            owner_signin_complete($dir, false, true);
+            header('Location: ./' . $backPage, true, 303);
+            return;
+        }
+        login_throttle_record_failure($dir, 'reveal', $ip);
+        login_throttle_record_failure($dir, 'admin', $ip);
+        render_login_page($heading, $prompt, 'Out of focus.');
         return;
     }
     $asAdmin = is_string($supplied) && ADMIN_PASSWORD !== '' && password_matches(ADMIN_PASSWORD, $supplied) && !passkeys_only_active();   // (the password is checked first either way, so the time taken says nothing about the switch)   // (with Sign in with passkeys only on, the admin password is refused like a wrong one)

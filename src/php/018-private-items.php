@@ -21,11 +21,11 @@
 /** Makes sure this browser carries the owner's token, on every authenticated admin request: it is how a valid admin login lets the owner
  *  see their own private items (in the admin's thumbnails and when browsing the plain gallery). $password is passed only right after the
  *  password was just set or changed, when the constant still holds the old value: that always makes a new token. */
-function set_admin_reveal_cookie($password = null) {
+function set_admin_reveal_cookie($password = null, $byCode = false) {
     if (ADMIN_PASSWORD === '' && $password === null) return;
     $b = browser_lookup();
     if ($password === null && $b !== null && $b['kind'] === 'owner') return;   // (already the owner's; its end slides with use)
-    browser_issue('owner', $password, $password === null && (isset($_SERVER['PHP_AUTH_PW']) || isset($_SERVER['PHP_AUTH_USER'])) && !(session_status() === PHP_SESSION_ACTIVE && admin_session_authed()));
+    browser_issue('owner', $password, $password === null && (isset($_SERVER['PHP_AUTH_PW']) || isset($_SERVER['PHP_AUTH_USER'])) && !(session_status() === PHP_SESSION_ACTIVE && admin_session_authed()), $byCode);
 }
 
 /** Normalizes a stored restriction value to exactly "inherit", "public",
@@ -145,8 +145,7 @@ function folder_own_gallery_cached($dir, $folderRel, $reset = false) {
 
 /** Is any folder (or collection) a "Gallery of its own", by its own mark or because it is Unlisted? Worked out from the folders themselves, once a request, from settings
  *  files the page has read already to decide what a visitor may see (they are shared: folder_items_memo), so a folder copied in from another gallery, restored from a
- *  backup or edited by hand counts at once, with no note to keep in step. A gallery that uses none, or none that this visitor can be shown, sets no cookie and changes no header. (Versions up to 2.6.7 read a note
- *  in the gallery's own settings file instead, `ownGalleries`; it is still written, for them, and no longer read.) */
+ *  backup or edited by hand counts at once, with no note to keep in step. A gallery that uses none, or none that this visitor can be shown, sets no cookie and changes no header. */
 function own_galleries_in_use($dir) {
     static $in = null;
     if ($in !== null) return $in;

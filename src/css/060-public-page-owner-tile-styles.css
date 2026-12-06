@@ -94,12 +94,6 @@
   }
   .lb-sharepop { position: fixed; z-index: 150; top: 66px; right: 12px; box-sizing: border-box; width: min(460px, calc(100vw - 24px)); padding: 14px 16px; background: #1b1b1e; border: 1px solid #38383f; border-radius: 12px; color: #eaeaea; box-shadow: 0 14px 44px rgba(0,0,0,0.6); font-size: 0.92rem; line-height: 1.45; }
   .lb-sharepop p { margin: 6px 0 12px; color: #c2c2c9; }
-  .lb-sharepop .lsp-h { display: flex; align-items: center; gap: 8px; font-size: 1.02rem; font-weight: 700; color: #fff; }
-  .lb-sharepop .lsp-h .ico { color: #ed4245; }
-  .lb-sharepop .lsp-btns { display: flex; gap: 8px; }
-  .lb-sharepop .lsp-btns button { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 8px 12px; background: #26262b; border: 1px solid #3a3a42; border-radius: 9px; color: #eaeaea; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
-  .lb-sharepop .lsp-btns .lsp-share { flex: 1.6 1 0; background: #5865f2; border-color: #5865f2; color: #fff; }
-  .lb-sharepop .lsp-btns .lsp-share:hover { background: #6b77f0; }
   /* The owner's menu of links to a photo: a list of rows, each a short name with one grey line under it. */
   .lb-sharepop.lm-menu { width: min(300px, calc(100vw - 24px)); padding: 6px; right: auto; --lm-x: 50%; }
   /* The pointer: a small square turned on its corner, on the edge nearest the button, over the middle of it (below the button: it points up; above it: it points down). */
@@ -113,9 +107,6 @@
   .lm-menu .lm-tx strong { font-size: 0.95rem; color: #fff; }
   .lm-menu .lm-note { margin: 4px 10px 6px; padding-top: 8px; border-top: 1px solid #34343a; font-size: 0.78rem; line-height: 1.35; color: #d6b36a; }
   .lm-menu .lm-tx small { margin-top: 1px; font-size: 0.78rem; line-height: 1.3; color: #a8a8b0; }
-  .lb-sharepop .lsp-btns .lsp-copy:hover { background: #303036; }
-  .lb-sharepop .lsp-btns .ico { width: 16px; height: 16px; vertical-align: 0; }
-  .lb-sharepop .lsp-fine { margin: 10px 0 0; font-size: 0.82rem; color: #8e8e96; }
   .select-bar .sb-share { display: inline-flex; align-items: center; gap: 5px; }
   /* A copy both ways refused: the address in a box that is already selected, to copy by hand (shown over everything, the viewer included) */
   .copy-addrbox { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(24px + env(safe-area-inset-bottom, 0px)); width: min(520px, 92vw); display: flex; gap: 8px; align-items: center; background: #1b1b20; border: 1px solid #3a3a42; border-radius: 12px; padding: 10px; z-index: 100002; box-shadow: 0 10px 40px rgba(0,0,0,.5); }

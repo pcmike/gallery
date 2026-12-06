@@ -36,7 +36,7 @@ function run_admin_setup() {
         else {
             $result = admin_setup_claim($pw);
             if (!empty($result['ok'])) {
-                // Signed in as part of setting it up, and the code file (and the marker file older versions used) has done its job.
+                // Signed in as part of setting it up, and the code file has done its job.
                 login_throttle_record_success(__DIR__, 'setup', client_ip());
                 admin_start_session();
                 session_regenerate_id(true);
@@ -45,7 +45,6 @@ function run_admin_setup() {
                 admin_session_bind(true);
                 $_SESSION['admin_flash'] = ['type' => 'ok', 'text' => 'Your admin password is set and you\'re signed in. Settings (left) is where the gallery-wide settings live; the password is kept in .gallery-config.php, which survives updating index.php.'];
                 @unlink(admin_setup_code_path());
-                @unlink(__DIR__ . '/.gallery-setup');
                 header('Location: ?admin#site', true, 303);
                 return;
             }
@@ -127,6 +126,15 @@ function run_admin_route($dir, $files, $groups, $folderGroupKeys, $explicitGroup
                 admin_reject_saved_credentials();
                 return;
             }
+        } elseif ($formPass !== null && signin_code_shape($formPass)) {   // (six digits: a code from Sign in another device, never a password, which has a letter)
+            if (!signin_code_take($formPass)) {
+                login_throttle_record_failure($dir, 'admin', $ip);
+                render_login_page('Enter your access code', '', 'Out of focus.');
+                return;
+            }
+            owner_signin_complete($dir, false, true);
+            header('Location: ?' . (($_SERVER['QUERY_STRING'] ?? '') !== '' ? $_SERVER['QUERY_STRING'] : 'admin'), true, 303);
+            return;
         } elseif ($formPass !== null) {
             if (!password_matches(ADMIN_PASSWORD, $formPass) | passkeys_only_active()) {   // (checked either way: the time taken says nothing about the switch)
                 login_throttle_record_failure($dir, 'admin', $ip);
@@ -191,12 +199,6 @@ function run_admin_route($dir, $files, $groups, $folderGroupKeys, $explicitGroup
     if (isset($_GET['backupdownload'])) { backup_download_route(); return; }
     if (isset($_GET['visits']) || isset($_GET['visitsexport']) || isset($_GET['linkphotos']) || isset($_GET['linkcover']) || isset($_GET['linkspanel']) || isset($_GET['browserspanel'])) {   // the Shares tab's fragments and CSV downloads
         run_links_view_route($dir, $files);
-        return;
-    }
-
-    if (isset($_GET['hidden'])) {
-        // Older link: the hidden-items summary is the "Hidden" tab now.
-        header('Location: ?admin#hidden', true, 302);
         return;
     }
 

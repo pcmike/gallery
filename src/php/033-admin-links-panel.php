@@ -18,7 +18,7 @@ function render_admin_links_panel($csrfToken, $dir, $files) {
     $current = []; $ended = []; $problemLinks = 0;
     foreach ($data['links'] as $l) {
         if (!is_array($l) || !isset($l['id'], $l['token'])) continue;
-        if (link_is_public_log($l)) continue;   // (an older version's stand-in record for the public address: Tidy up removes it)
+        if (link_is_public_log($l)) continue;   // (the public address is never a link)
         $s = link_state($l, $now);
         $report = link_scope_report($l, $map, $index, $dir, $rootFid);
         if ($report['problems'] > 0 && $s !== 'revoked') $problemLinks++;

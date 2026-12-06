@@ -36,7 +36,7 @@ The shared fixture is [`fuzz/build_fixture.php`](fuzz/build_fixture.php): every 
 
 ```
 php tests/tools/fuzz/build_fixture.php /tmp/kitchen-sink && php -S localhost:8000 -t /tmp/kitchen-sink
-# ?admin password: adm-pw    ?reveal password: viewer-pw
+# admin password: adm-pw
 ```
 (The fuzzer *mutates* its fixture with random admin writes, so it always builds a fresh one — don't point it at yours.)
 

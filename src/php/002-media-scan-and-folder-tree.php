@@ -52,19 +52,7 @@ define('COUNTRY_DB_URL', (string) gallery_setting('COUNTRY_DB_URL', ''));
 // Looking for a new version once a day (see "New versions"); UPDATE_FEED_URL is only for a mirror of your own or a test.
 define('CHECK_FOR_UPDATES', (bool) gallery_setting('CHECK_FOR_UPDATES', true));
 define('UPDATE_FEED_URL', (string) gallery_setting('UPDATE_FEED_URL', ''));
-// (the cookie 2.3.2 kept the owner's token in; only read now to move a browser over to the one above, see LEGACY-REMOVAL)
-define('ADMIN_STAY_COOKIE_NAME', 'gallery_stay_' . substr(hash('sha256', __DIR__), 0, 10));
 
-// Plots every visible, located photo on one overview map — Leaflet plus
-// OpenStreetMap tiles, the only realistic option with no API key. Off by
-// default: this is the *first* feature in this script to break the
-// "one file, nothing else happens" promise, since it loads an external
-// script and image tiles from a third party at page-load time. Has no
-// effect at all unless ENABLE_PHOTO_LOCATION is also on and at least one
-// photo actually has a visible location — see ENABLE_PHOTO_LOCATION's
-// own doc comment for that gating. Shared as ?map
-// URL, with a smaller preview embedded on the gallery root.
-gallery_setting('ENABLE_MAP', false);   // (older settings files have this line: it is still understood, with no "isn't a setting" notice, and ignored; a map is available wherever locations are, and each folder's own Map switch and the visitors' map buttons are the control. The next save in Settings drops it.)
 
 // How close together (in miles) two photos' locations have to be before
 // the map merges them into a single cluster pin instead of showing each
@@ -280,17 +268,9 @@ function scan_folder_tree($realDir, $mediaExtensions, $self, $isRoot = true) {
         $node['subdirs'][$entry] = scan_folder_tree($path, $mediaExtensions, $self, false);
     }
     scan_not_picture_save($realDir);
-    if (PHOTO_SORT_ORDER === 'mtime') {
-        $times = [];   // (each file's date is read once, not at every comparison)
-        foreach ($node['files'] as $f) $times[$f] = @filemtime("$realDir/$f") ?: 0;
-        usort($node['files'], function ($a, $b) use ($times) {
-            return $times[$a] <=> $times[$b];
-        });
-    } else {
-        usort($node['files'], function ($a, $b) {
-            return strnatcasecmp($a, $b);
-        });
-    }
+    usort($node['files'], function ($a, $b) {
+        return strnatcasecmp($a, $b);
+    });
     return $node;
 }
 
@@ -652,7 +632,7 @@ function request_route($reset = false) {
 /** The words a bare query (?word, nothing else) means for the gallery itself. Any other single word is an address someone typed: a share link's or a
  *  Only me photo's (see bare_query_as_address). */
 function reserved_query_words() {
-    $words = ['cover', 'pk', 'full', 'orig', 'index.php', 'map', 'archive', 'all', 'csv', 'file', 'folder', 'hidden', 'name', 'photo', 'size', 'sort', 'tab', 'what', 'warm', 'shell', 'item', 'exact', 'prefix', 'inframe', 'csrf', 'k',
+    $words = ['cover', 'pk', 'full', 'orig', 'index.php', 'map', 'archive', 'all', 'csv', 'file', 'folder', 'name', 'photo', 'size', 'sort', 'tab', 'what', 'warm', 'shell', 'item', 'exact', 'prefix', 'inframe', 'csrf', 'k',
         'view', 'accelcheck', 'browserhist', 'filesdownload', 'backupdownload', 'linkcover', 'linkphotos', 'linkpreview', 'q', 'visits', 'visitsexport', 'tz', 'linkspanel', 'browserspanel', 'changed', 'changes_list', 'changes_entry', 'changes_find', 'since', 'after', 'pbcounts', 'privcounts', 'scope_type',
         'shellcounts', 'shellmeta', 'shelltree'];
     foreach (request_routes() as $r) foreach ($r['params'] as $p) $words[] = $p;
@@ -782,19 +762,11 @@ if (AUTO_GROUP_BY_FOLDER) {
 
     // Base ordering, before any .md-driven repositioning — see
     // PHOTO_SORT_ORDER above.
-    if (PHOTO_SORT_ORDER === 'mtime') {
-        $times = [];
-        foreach ($files as $f) $times[$f] = @filemtime("$dir/$f") ?: 0;
-        usort($files, function ($a, $b) use ($times) {
-            return $times[$a] <=> $times[$b];
-        });
-    } else {
-        // Natural sort by filename, so groups like dp104_01, dp104_02,
-        // dp104_03 stay together and in order, followed by neo98_01, etc.
-        usort($files, function ($a, $b) {
-            return strnatcasecmp($a, $b);
-        });
-    }
+    // Natural sort by filename, so groups like dp104_01, dp104_02,
+    // dp104_03 stay together and in order, followed by neo98_01, etc.
+    usort($files, function ($a, $b) {
+        return strnatcasecmp($a, $b);
+    });
     $files = array_values($files);
 }
 

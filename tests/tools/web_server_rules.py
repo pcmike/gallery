@@ -78,7 +78,7 @@ chdir(dirname($f)); require $f; return true;
         jar = http.cookiejar.CookieJar()
         op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
         base = f"http://127.0.0.1:{php_port}/photos/"
-        op.open(urllib.request.Request(base + "?admin", data=urllib.parse.urlencode({"access_code": "rules-pw-1234"}).encode())).read()
+        op.open(urllib.request.Request(base + "?admin", data=urllib.parse.urlencode({"lens": "rules-pw-1234"}).encode())).read()
         page = op.open(base + "?admin").read().decode("utf-8", "replace")
         block = {}
         for kind in ("nginx", "apache"):
@@ -99,7 +99,7 @@ chdir(dirname($f)); require $f; return true;
             ("a photo's address opens it in the gallery's viewer (nginx) or is refused (Apache), never the file itself", "/photos/Rome/a.jpg", lambda c, h, b, srv: (c == "200" and "X-Gallery-Tidy" in h and 'name="gallery-folder"' in b) if srv == "nginx" else c == "403"),
             ("a photo at the gallery's top likewise", "/photos/top.jpg", lambda c, h, b, srv: (c == "200" and "X-Gallery-Tidy" in h and "<html" in b.lower()) if srv == "nginx" else c == "403"),
             ("?full gives the picture as the viewer shows it (nginx; Apache refuses)", "/photos/Rome/a.jpg?full", lambda c, h, b, srv: (c == "200" and "image/jpeg" in h.lower()) if srv == "nginx" else c == "403"),
-            ("?orig is refused while visitors may not download originals", "/photos/Rome/a.jpg?orig", lambda c, h, b, srv: c in ("403", "404")),
+            ("?orig, while visitors may not download originals, sends them on to ?full (nginx; Apache refuses)", "/photos/Rome/a.jpg?orig", lambda c, h, b, srv: (c == "302" and "/photos/Rome/a.jpg?full" in h and "no-store" in h.lower()) if srv == "nginx" else c in ("403", "404")),
             # (nginx opens it; Apache first adds the closing slash to a real directory itself, one redirect, and the slash form opens it)
             ("a folder without its closing slash opens it (Apache: one redirect to the slash form)", "/photos/Rome", lambda c, h, b: (c == "200" and 'name="gallery-folder"' in b) or (c == "301" and re.search(r"(?im)^Location: \S*/photos/Rome/\s*$", h) is not None)),
             ("a folder with a dot in its name opens it (likewise)", "/photos/Trip.2019", lambda c, h, b: (c == "200" and 'name="gallery-folder"' in b) or (c == "301" and re.search(r"(?im)^Location: \S*/photos/Trip\.2019/\s*$", h) is not None)),

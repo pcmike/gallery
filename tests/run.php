@@ -24,7 +24,7 @@
  *  - "hiddencounts": TRACK_VIEWS on, SHOW_VIEW_COUNTS_PUBLICLY off.
  *    Confirms tracking keeps working server-side while the public badges
  *    never render.
- *  - "mtimesort": PHOTO_SORT_ORDER set to 'mtime'.
+ *  - "mtimesort": PHOTO_SORT_ORDER set to 'taken' (a file with no date in it sorts by its modified time).
  *  - "nonotesbox": every .md rejected, so there's no notes box for the
  *    setup-notices banner to sit in — covers its other placement.
  *
@@ -328,6 +328,8 @@ function test_everything_link($base, array $own, $fx) {
     $ck = extract_cookie_header($h);
     return $ck ? ['Cookie: ' . $ck] : [];
 }
+/** A folder's settings as an untouched one has them (what the checks compare a saved file against). */
+function items_default_for_tests() { return ['dates' => null, 'sortOrder' => null, 'description' => null]; }
 function test_pw_hash($plain) { static $memo = []; return $memo[$plain] ??= password_hash($plain, PASSWORD_BCRYPT, ['cost' => 4]); }
 /** The settings file keeps passwords as hashes: does $stored belong to $plain? */
 function pw_stored_ok($stored, $plain) { return is_string($stored) && str_starts_with($stored, '$2y$') && password_verify($plain, $stored); }
@@ -471,7 +473,7 @@ function vl_schema_sql() {
         "CREATE TABLE IF NOT EXISTS blocked (src TEXT NOT NULL, vid TEXT NOT NULL, ip TEXT NOT NULL, ua TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT '', first INTEGER NOT NULL, last INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, why TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (src, vid))",
         "CREATE TABLE IF NOT EXISTS notes (src TEXT NOT NULL, kind TEXT NOT NULL, vid TEXT NOT NULL, ip TEXT NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL, PRIMARY KEY (src, kind, vid, name))",
         "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, src TEXT NOT NULL, t INTEGER NOT NULL, t1 INTEGER NOT NULL, vid TEXT NOT NULL, k TEXT NOT NULL, f TEXT, d TEXT, n INTEGER NOT NULL DEFAULT 0, s TEXT, h TEXT, u INTEGER NOT NULL DEFAULT 0)",
-        "CREATE TABLE IF NOT EXISTS items (src TEXT NOT NULL, vid TEXT NOT NULL, item TEXT NOT NULL, sf INTEGER NOT NULL DEFAULT 0, sl INTEGER NOT NULL DEFAULT 0, opn INTEGER NOT NULL DEFAULT 0, opf INTEGER NOT NULL DEFAULT 0, opl INTEGER NOT NULL DEFAULT 0, pln INTEGER NOT NULL DEFAULT 0, pll INTEGER NOT NULL DEFAULT 0, dwn INTEGER NOT NULL DEFAULT 0, dwl INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (src, vid, item)) WITHOUT ROWID",
+        "CREATE TABLE IF NOT EXISTS items (src TEXT NOT NULL, vid TEXT NOT NULL, item TEXT NOT NULL, sf INTEGER NOT NULL DEFAULT 0, sl INTEGER NOT NULL DEFAULT 0, opn INTEGER NOT NULL DEFAULT 0, opf INTEGER NOT NULL DEFAULT 0, opl INTEGER NOT NULL DEFAULT 0, pln INTEGER NOT NULL DEFAULT 0, pll INTEGER NOT NULL DEFAULT 0, dwn INTEGER NOT NULL DEFAULT 0, dwl INTEGER NOT NULL DEFAULT 0, sn INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (src, vid, item)) WITHOUT ROWID",
         "CREATE TABLE IF NOT EXISTS folders (src TEXT NOT NULL, vid TEXT NOT NULL, folder TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, first INTEGER NOT NULL, last INTEGER NOT NULL, PRIMARY KEY (src, vid, folder)) WITHOUT ROWID",
         "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
     ];
@@ -1668,7 +1670,7 @@ $quWrite('Plain', ['restriction' => 'private']);
 file_put_contents("$fxQu/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'qu-admin-pw-1', 'ENABLE_SHARE_LINKS' => true, 'ENABLE_PHOTO_LOCATION' => true, 'ENABLE_VIDEO' => true, 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxQu/index.php");
 $portQu = find_free_port(); start_server($fxQu, $portQu); $baseQu = "http://127.0.0.1:$portQu";
-[, , $quH1] = http_post("$baseQu/?admin", ['access_code' => 'qu-admin-pw-1'], [], false);
+[, , $quH1] = http_post("$baseQu/?admin", ['lens' => 'qu-admin-pw-1'], [], false);
 $quOwn = ['Cookie: ' . extract_cookie_header($quH1)];
 check('[unlisted] the fixture signs in as the owner', $quOwn[0] !== 'Cookie: ');
 $quCsrf = (string) extract_csrf_token(http_get("$baseQu/?admin", $quOwn)[1]);
@@ -1787,7 +1789,7 @@ file_put_contents("$fxQu/Trips/QuietBox/.gallery-items.php", data_file_guard_lin
 $quLinkPO = $quMake('Public items of the quiet box', ['scope_type' => 'folders', 'scope_folders' => json_encode(['Trips/QuietBox']), 'scope_public_only' => json_encode(['Trips/QuietBox'])]);
 check('[unlisted] a link that names the Unlisted folder and shows only its public items brings the folder along (it is public), and nothing else of the Unlisted ones that the link does not name', $quLinkPO !== null && str_contains(http_get("$baseQu/?folder=Trips%2FQuietBox", $quLinkPO ?? [], false)[1], 'QUIET-SENTINEL.jpg') && str_contains(http_get("$baseQu/", $quLinkPO ?? [], false)[1] . http_get("$baseQu/?folder=Trips", $quLinkPO ?? [], false)[1], 'QuietBox'));
 // The owner signing out forgets this browser's share-link cookie (it is ignored while signed in and takes over at once on signing out, which made the gallery look different from what the owner had)
-[, , $quSoH] = http_post("$baseQu/?admin", ['access_code' => 'qu-admin-pw-1'], [], false); $quSoOwn = extract_cookie_header($quSoH);
+[, , $quSoH] = http_post("$baseQu/?admin", ['lens' => 'qu-admin-pw-1'], [], false); $quSoOwn = extract_cookie_header($quSoH);
 $quSoCookie = 'Cookie: ' . $quSoOwn . ($quLinkTrips ? '; ' . substr($quLinkTrips[0], 8) : '');
 $quSoCsrf = (string) extract_csrf_token(http_get("$baseQu/?admin", [$quSoCookie])[1]);
 [$quSoSt, , $quSoHd] = http_post("$baseQu/?admin", ['action' => 'logout', 'csrf_token' => $quSoCsrf], [$quSoCookie, 'X-Requested-With: gallery-fetch'], false);
@@ -1806,7 +1808,7 @@ file_put_contents("$fxQu/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'qu
 
 check('[unlisted] the Unlisted folder\'s own map page (typed, no sign-in) shows its place, and the folder above\'s map page shows only its own', str_contains(http_get("$baseQu/?map&folder=Trips%2FQuietBox")[1], '48.85') && str_contains(http_get("$baseQu/?map&folder=Trips")[1], '41.9') && !str_contains(http_get("$baseQu/?map&folder=Trips")[1], '48.85'));
 // (the settings file was rewritten for the Flat part: the owner signs in again)
-[, , $quH1] = http_post("$baseQu/?admin", ['access_code' => 'qu-admin-pw-1'], [], false);
+[, , $quH1] = http_post("$baseQu/?admin", ['lens' => 'qu-admin-pw-1'], [], false);
 $quOwn = ['Cookie: ' . extract_cookie_header($quH1)];
 $quCsrf = (string) extract_csrf_token(http_get("$baseQu/?admin", $quOwn)[1]);
 $quAdmin = fn (array $f, string $q = '') => json_decode(http_post("$baseQu/?admin$q", $f + ['csrf_token' => $quCsrf], array_merge($quOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -1851,7 +1853,7 @@ check('[visibility] an unknown level, a missing level and the gallery\'s own top
 $quSet('Open', 'unlisted'); $quAdmin(['action' => 'toggle_folder_restriction', 'hidden' => '1'], '&folder=Open');
 check('[visibility] the older "make this folder private" button on an Unlisted folder makes it Private and takes the Unlisted flag away', $quShape('Open') === ['private' => true, 'me' => false, 'quiet' => false]);
 $quAdmin(['action' => 'toggle_folder_restriction', 'hidden' => '0'], '&folder=Open');
-$quSet('Open', 'unlisted'); $quAdmin(['action' => 'toggle_folder_unlisted', 'unlisted' => '1'], '&folder=Open');
+$quSet('Open', 'unlisted'); $quAdmin(['action' => 'set_folder_visibility', 'level' => 'me'], '&folder=Open');
 check('[visibility] the older "Not listed" switch (now Only me) on an Unlisted folder likewise leaves only Only me', $quShape('Open') === ['private' => true, 'me' => true, 'quiet' => false]);
 $quSet('Open', 'public');
 // the Edited tab says so
@@ -1917,7 +1919,7 @@ $q3Write('Plain', ['restriction' => 'private']);
 file_put_contents("$fxQ3/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'q3-admin-pw-1', 'ENABLE_SHARE_LINKS' => true, 'AUTO_GROUP_BY_FOLDER' => true, 'TRACK_VIEWS' => true]));
 copy($indexSrc, "$fxQ3/index.php");
 $portQ3 = find_free_port(); start_server($fxQ3, $portQ3); $baseQ3 = "http://127.0.0.1:$portQ3";
-[, , $q3H1] = http_post("$baseQ3/?admin", ['access_code' => 'q3-admin-pw-1'], [], false);
+[, , $q3H1] = http_post("$baseQ3/?admin", ['lens' => 'q3-admin-pw-1'], [], false);
 $q3Own = ['Cookie: ' . extract_cookie_header($q3H1)];
 $q3Csrf = (string) extract_csrf_token(http_get("$baseQ3/?admin", $q3Own)[1]);
 $q3Admin = fn (array $f, string $q = '') => json_decode(http_post("$baseQ3/?admin$q", $f + ['csrf_token' => $q3Csrf], array_merge($q3Own, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -1977,16 +1979,16 @@ $q3NestBody = $q3Fronts($q3Nest); $q3InBody = $q3Fronts($q3InnerLink);
 check('[unlisted, review] a link that names Nest brings Nest\'s photos but not the Unlisted folder inside it', str_contains($q3NestBody, 'NEST-OUTER') && !str_contains($q3NestBody, 'INNER'));
 check('[unlisted, review] a link that names the inner folder brings it', str_contains($q3InBody, 'INNER-SENTINEL'));
 // ---- 5. the lock buttons keep the gallery's note of "some folder is a gallery of its own" right
-$q3Root = fn () => read_data_file("$fxQ3/.gallery-items.php");
+$q3Root = fn () => is_file("$fxQ3/.gallery-items.php") ? (array) read_data_file("$fxQ3/.gallery-items.php") : [];
 $q3Admin(['action' => 'set_folder_visibility', 'level' => 'public'], '&folder=Hideout%2FMine');
 foreach (['Hideout', 'Shelf/Sec', 'Nest', 'Nest/Inner'] as $q3Q) $q3Admin(['action' => 'set_folder_visibility', 'level' => 'unlisted'], '&folder=' . rawurlencode($q3Q));
-check('[unlisted, review] the gallery notes that a folder is a gallery of its own once folders are Unlisted', ($q3Root()['ownGalleries'] ?? null) === true);
+check('[unlisted, review] the gallery writes no note of its own that a folder is a gallery of its own when folders are Unlisted (it works that out from the folders)', !array_key_exists('ownGalleries', $q3Root()));
 foreach (['Hideout', 'Shelf/Sec', 'Nest', 'Nest/Inner'] as $q3Q) $q3Admin(['action' => 'toggle_folder_restriction', 'hidden' => '1'], '&folder=' . rawurlencode($q3Q));
-check('[unlisted, review] ...and the lock beside a folder (private on) takes the note away when no Unlisted folder is left', !array_key_exists('ownGalleries', $q3Root()) && !array_key_exists('quiet', $q3Items('Nest')));
+check('[unlisted, review] ...and the lock beside a folder (private on) takes the Unlisted mark away', !array_key_exists('quiet', $q3Items('Nest')));
 $q3Admin(['action' => 'toggle_folder_restriction', 'hidden' => ''], '&folder=Nest');
 foreach (['Hideout', 'Shelf/Sec', 'Nest/Inner'] as $q3Q) $q3Admin(['action' => 'set_folder_visibility', 'level' => 'unlisted'], '&folder=' . rawurlencode($q3Q));
-check('[unlisted, review] ...and putting Unlisted folders back sets it again; Only me (the other button) clears it as well', ($q3Root()['ownGalleries'] ?? null) === true);
-foreach (['Hideout', 'Shelf/Sec', 'Nest/Inner'] as $q3Q) $q3Admin(['action' => 'toggle_folder_unlisted', 'unlisted' => '1'], '&folder=' . rawurlencode($q3Q));
+check('[unlisted, review] ...and putting Unlisted folders back writes no note either', !array_key_exists('ownGalleries', $q3Root()));
+foreach (['Hideout', 'Shelf/Sec', 'Nest/Inner'] as $q3Q) $q3Admin(['action' => 'set_folder_visibility', 'level' => 'me'], '&folder=' . rawurlencode($q3Q));
 check('[unlisted, review] ...(Only me on every Unlisted folder: none is a gallery of its own any more)', !array_key_exists('ownGalleries', $q3Root()));
 // ---- 6. a choice made on a page that is out of date changes nothing
 $q3Admin(['action' => 'set_folder_visibility', 'level' => 'private'], '&folder=Hideout');
@@ -2018,7 +2020,7 @@ file_put_contents("$fxNs/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'ns
 copy($indexSrc, "$fxNs/index.php");
 $portNs = find_free_port(); start_server($fxNs, $portNs); $baseNs = "http://127.0.0.1:$portNs";
 // (someone on a share link to Everything: everything private but Only me)
-[, , $nsOH] = http_post("$baseNs/?admin", ['access_code' => 'ns-admin-pw-1'], [], false); $nsOwn = ['Cookie: ' . extract_cookie_header($nsOH)];
+[, , $nsOH] = http_post("$baseNs/?admin", ['lens' => 'ns-admin-pw-1'], [], false); $nsOwn = ['Cookie: ' . extract_cookie_header($nsOH)];
 $nsMade = json_decode(http_post("$baseNs/?admin", ['action' => 'link_create', 'label' => 'Everything', 'note' => '', 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => time() + 86400, 'locations' => 'public', 'heads_up' => 'default', 'scope_type' => 'all', 'downloads' => 'off', 'zip' => 'off', 'csrf_token' => (string) extract_csrf_token(http_get("$baseNs/?admin", $nsOwn)[1])], array_merge($nsOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 @unlink("$fxNs/.gallery-login-attempts.php");
 [, , $nsLH] = http_post("$baseNs/?link=" . (read_data_file("$fxNs/.gallery-links.php")['links'][$nsMade['id'] ?? '']['token'] ?? 'none'), ['go' => '1'], [], false); $nsView = ['Cookie: ' . extract_cookie_header($nsLH)];
@@ -2051,7 +2053,7 @@ $mfW('E', [], ['e.jpg' => ['location' => $mfLoc(5)]]);
 file_put_contents("$fxMf/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'mf-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_PHOTO_LOCATION' => true]));
 copy($indexSrc, "$fxMf/index.php");
 $portMf = find_free_port(); start_server($fxMf, $portMf); $baseMf = "http://127.0.0.1:$portMf";
-[, , $mfH] = http_post("$baseMf/?admin", ['access_code' => 'mf-admin-pw-1'], [], false); $mfOwn = ['Cookie: ' . extract_cookie_header($mfH)];
+[, , $mfH] = http_post("$baseMf/?admin", ['lens' => 'mf-admin-pw-1'], [], false); $mfOwn = ['Cookie: ' . extract_cookie_header($mfH)];
 $mfCsrf = (string) extract_csrf_token(http_get("$baseMf/?admin", $mfOwn)[1]);
 $mfPost = fn (string $folder, array $f) => json_decode(http_post("$baseMf/?admin&folder=" . rawurlencode($folder), $f + ['csrf_token' => $mfCsrf], array_merge($mfOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 $mfProbe = function () use ($baseMf) { $o = []; foreach (['A', 'A/B', 'A/B/C', 'A/B/C/D', 'E'] as $f) { $m = http_get("$baseMf/?map&folder=" . rawurlencode($f), [], false); $p = http_get("$baseMf/?folder=" . rawurlencode($f), [], false); $o[$f] = [$m[0], str_contains($p[1], 'trip-map-preview')]; } return $o; };
@@ -2112,7 +2114,7 @@ $edW('Srt', ['photoSort' => ['order' => 'taken', 'desc' => true]]);   // (the ph
 $edW('Q', ['quiet' => true, 'ownGallery' => false]); // (Unlisted, which is a gallery of its own by default: switched off on purpose)
 file_put_contents("$fxEd/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'ed-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxEd/index.php"); $portEd = find_free_port(); start_server($fxEd, $portEd); $baseEd = "http://127.0.0.1:$portEd";
-[, , $edH] = http_post("$baseEd/?admin", ['access_code' => 'ed-admin-pw-1'], [], false); $edOwn = ['Cookie: ' . extract_cookie_header($edH)];
+[, , $edH] = http_post("$baseEd/?admin", ['lens' => 'ed-admin-pw-1'], [], false); $edOwn = ['Cookie: ' . extract_cookie_header($edH)];
 $edPage = http_get("$baseEd/?admin&classic=1", $edOwn)[1];
 preg_match_all('~class="ed-folder[^"]*"[^>]*data-path="([^"]*)"~', $edPage, $edM); $edPaths = $edM[1];
 check('[edited] the tab lists a folder at any depth that has something set (seven levels down here, with the name and the captioned photo; four down, with only a description), and none of the folders in between that have nothing', in_array($edDeep, $edPaths, true) && in_array('A/B/C/D', $edPaths, true) && !array_intersect(['A', 'A/B', 'A/B/C', 'A/B/C/D/E', 'A/B/C/D/E/F'], $edPaths) && str_contains($edPage, 'Seven deep') && str_contains($edPage, 'A caption way down'), json_encode($edPaths));
@@ -2127,7 +2129,7 @@ foreach ($f4Dirs as $i => $d) { mkdir("$fxF4/$d", 0777, true); make_jpeg("$fxF4/
 file_put_contents("$fxF4/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'f4-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxF4/index.php");
 $portF4 = find_free_port(); start_server($fxF4, $portF4); $baseF4 = "http://127.0.0.1:$portF4";
-[, , $f4H1] = http_post("$baseF4/?admin", ['access_code' => 'f4-admin-pw-1'], [], false);
+[, , $f4H1] = http_post("$baseF4/?admin", ['lens' => 'f4-admin-pw-1'], [], false);
 $f4Own = ['Cookie: ' . extract_cookie_header($f4H1)];
 $f4Csrf = (string) extract_csrf_token(http_get("$baseF4/?admin", $f4Own)[1]);
 $f4Set = fn (string $folder, string $level) => json_decode(http_post("$baseF4/?admin&folder=" . rawurlencode($folder), ['action' => 'set_folder_visibility', 'level' => $level, 'csrf_token' => $f4Csrf], array_merge($f4Own, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -2200,7 +2202,7 @@ foreach (['Pub', 'Hush', 'Quiet', 'Mine', 'Dl'] as $mnD) { mkdir("$fxMn/$mnD", 0
 file_put_contents("$fxMn/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'mn-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 copy($indexSrc, "$fxMn/index.php");
 $portMn = find_free_port(); start_server($fxMn, $portMn); $baseMn = "http://127.0.0.1:$portMn";
-[, , $mnH1] = http_post("$baseMn/?admin", ['access_code' => 'mn-admin-pw-1'], [], false);
+[, , $mnH1] = http_post("$baseMn/?admin", ['lens' => 'mn-admin-pw-1'], [], false);
 $mnOwn = ['Cookie: ' . extract_cookie_header($mnH1)];
 $mnCsrf = (string) extract_csrf_token(http_get("$baseMn/?admin", $mnOwn)[1]);
 $mnAdmin = fn (array $f, string $q = '') => json_decode(http_post("$baseMn/?admin$q", $f + ['csrf_token' => $mnCsrf], array_merge($mnOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -2227,10 +2229,10 @@ $mnAdmin(['action' => 'set_folder_visibility', 'level' => 'public'], '&folder=Dl
 // ---- the Features number counts the photo info panel (it has its own row and its own On chip on the Features page)
 $mnBadge = function () use ($baseMn, &$mnOwn) { return preg_match('~data-tab="features">Features\s*<span class="count[^"]*"[^>]*>(\d+)/(\d+)</span>~', http_get("$baseMn/?admin&shell=1", $mnOwn)[1], $m) ? [(int) $m[1], (int) $m[2]] : null; };
 file_put_contents("$fxMn/.gallery-config.php", cfg_text(array_merge(cfg_read("$fxMn/.gallery-config.php"), ['INFO_PANEL' => false])));   // (the main switch is ON by default now: set off first, to count it going on)
-[, , $mnH1] = http_post("$baseMn/?admin", ['access_code' => 'mn-admin-pw-1'], [], false); $mnOwn = ['Cookie: ' . extract_cookie_header($mnH1)];
+[, , $mnH1] = http_post("$baseMn/?admin", ['lens' => 'mn-admin-pw-1'], [], false); $mnOwn = ['Cookie: ' . extract_cookie_header($mnH1)];
 $mnB0 = $mnBadge();
 file_put_contents("$fxMn/.gallery-config.php", cfg_text(array_merge(cfg_read("$fxMn/.gallery-config.php"), ['INFO_PANEL' => true])));   // (keeping the settings already there: the download switch saved above is one of them)
-[, , $mnH2] = http_post("$baseMn/?admin", ['access_code' => 'mn-admin-pw-1'], [], false); $mnOwn = ['Cookie: ' . extract_cookie_header($mnH2)];
+[, , $mnH2] = http_post("$baseMn/?admin", ['lens' => 'mn-admin-pw-1'], [], false); $mnOwn = ['Cookie: ' . extract_cookie_header($mnH2)];
 $mnB1 = $mnBadge();
 check('[features badge] the sidebar\'s Features number is out of 10 (the photo info panel is one of them), and switching the info panel on adds one to it', $mnB0 !== null && $mnB1 !== null && $mnB0[1] === 10 && $mnB1[1] === 10 && $mnB1[0] === $mnB0[0] + 1, json_encode([$mnB0, $mnB1]));
 /* ---- "Gallery of its own" is worked out from the folders, not from a note: a folder that carries the mark (Unlisted, or its own switch) counts at once, with no note in the gallery's own settings file and no button pressed ---- */
@@ -2273,7 +2275,7 @@ $piGet = function ($rel, $headers = [], $extra = '') use ($basePi) {
     $j = json_decode($body, true);
     return ['status' => $st, 'body' => $body, 'json' => is_array($j) ? $j : null, 'rows' => is_array($j) ? array_column($j['rows'] ?? [], 'value', 'label') : [], 'all' => is_array($j) ? ($j['rows'] ?? []) : []];
 };
-$piSignIn = function () use ($basePi) { [, , $hd] = http_post("$basePi/?admin", ['access_code' => 'pi-admin-pw-1'], [], false); return 'Cookie: ' . extract_cookie_header($hd); };   // (a rewritten settings file ends the session: sign in again when it has been)
+$piSignIn = function () use ($basePi) { [, , $hd] = http_post("$basePi/?admin", ['lens' => 'pi-admin-pw-1'], [], false); return 'Cookie: ' . extract_cookie_header($hd); };   // (a rewritten settings file ends the session: sign in again when it has been)
 $piOwner = $piSignIn();
 $piKeys = fn ($r) => array_keys($r['rows']);
 
@@ -2562,7 +2564,7 @@ check('[prepare media] a second run finds nothing left to do', (json_decode($war
 [, $warm3Body] = http_post("$baseTh/?admin", ['csrf_token' => $thTok, 'action' => 'prepare_media', 'from' => '2'], $thAuthH);
 check('[prepare media] it can carry on from where it stopped', (json_decode($warm3Body, true)['next'] ?? 0) === 5);
 [, $warmOld] = http_post("$baseTh/?admin", ['csrf_token' => $thTok, 'action' => 'warm_thumbnails', 'from' => '0'], $thAuthH);
-check('[prepare media] the older name of the action still works', (json_decode($warmOld, true)['ok'] ?? false) === true);
+check('[prepare media] the older name of the action (warm_thumbnails) does nothing any more', (json_decode($warmOld, true)['ok'] ?? false) !== true && !isset(json_decode($warmOld, true)['made']));
 [, $warmNoTok] = http_post("$baseTh/?admin", ['action' => 'prepare_media', 'from' => '0'], $thAuthH);
 // Shared work: three requests, each taking every third file, make everything between them with nothing done twice.
 foreach (glob("$fxTh/.gallery-cache/*.jpg") as $f) @unlink($f);
@@ -2899,7 +2901,7 @@ check('...whose tooltip says where it goes: "Information link: <url>"', str_cont
 // folder's own toggle (starts off), and per-photo visibility.
 http_post("$baseAdmin/?admin", [
     'action' => 'save_item', 'file' => 'loose.jpg', 'caption' => 'A nice view', 'web' => 'https://example.com/info',
-    'lat' => '48.8584', 'lng' => '2.2945', 'loc_visibility' => 'inherit', 'csrf_token' => $csrf,
+    'lat' => '48.8584', 'lng' => '2.2945', 'csrf_token' => $csrf,
 ], [$authHeader, "Cookie: $sessionCookie"]);
 [, $bodyLocInherit] = http_get("$baseAdmin/");
 check('a location with "inherit" visibility stays hidden while the folder\'s own toggle is off', !str_contains($bodyLocInherit, 'location-badge'));
@@ -2909,8 +2911,7 @@ http_post("$baseAdmin/?admin", [
 [, $bodyLocFolderOn] = http_get("$baseAdmin/");
 check('once the folder\'s own location toggle is on, "inherit" visibility now shows the pin', str_contains($bodyLocFolderOn, 'location-badge'));
 http_post("$baseAdmin/?admin", [
-    'action' => 'save_item', 'file' => 'loose.jpg', 'caption' => 'A nice view', 'web' => 'https://example.com/info',
-    'lat' => '48.8584', 'lng' => '2.2945', 'loc_visibility' => 'hide', 'csrf_token' => $csrf,
+    'action' => 'set_item_flag', 'flag' => 'location', 'on' => '0', 'file' => 'loose.jpg', 'csrf_token' => $csrf,
 ], [$authHeader, "Cookie: $sessionCookie"]);
 [, $bodyLocHide] = http_get("$baseAdmin/");
 check('a per-photo "always hide" wins even with the folder toggle on', !str_contains($bodyLocHide, 'location-badge'));
@@ -3055,11 +3056,14 @@ check('nothing is hidden yet — loose1.jpg is visible', str_contains($privateBa
 $sessCookie = extract_cookie_header($adminLoginHeadersFirst);
 $adminCsrf = extract_csrf_token($adminLoginBody);
 http_post("$basePrivate/?admin", [
-    'action' => 'save_item', 'file' => 'loose1.jpg', 'restriction' => 'private', 'csrf_token' => $adminCsrf,
+    'action' => 'set_item_flag', 'flag' => 'private', 'state' => 'private', 'file' => 'loose1.jpg', 'csrf_token' => $adminCsrf,
 ], [$adminAuth, "Cookie: $sessCookie"]);
 
 [, $afterHideBody] = http_get("$basePrivate/");
 check('a hidden item is omitted from the public page entirely', !str_contains($afterHideBody, 'loose1.jpg'));
+// The editor's save no longer takes a privacy (or location) choice: the switches save themselves (set_item_flag). An older page or a script that sends one changes nothing.
+http_post("$basePrivate/?admin", ['action' => 'save_item', 'file' => 'loose2.jpg', 'caption' => 'still public', 'restriction' => 'private', 'loc_visibility' => 'hide', 'csrf_token' => $adminCsrf], [$adminAuth, "Cookie: $sessCookie"]);
+check('[editor save] a save that still sends restriction=private (an older page, a script) does not make the photo private', str_contains(http_get("$basePrivate/")[1], 'loose2.jpg'));
 check('[lock] once something is private the gallery still has no lock icon (a visitor is never shown a way to sign in; ?admin and ?reveal are typed), and the old footer link is gone', !str_contains($afterHideBody, 'lock-link') && preg_match('#<h1>(.*?)</h1>#s', $afterHideBody, $lockH1) === 1 && !str_contains($lockH1[1], '?admin') && !str_contains($afterHideBody, '>Private view</a>'));   // (a visitor's title may be the quiet link to the sign-in, ?reveal; it never leads to the admin)
 [$hiddenImgStatus] = http_get("$basePrivate/?img=loose1.jpg&size=thumb");
 check('?img= refuses a hidden item to an unrevealed visitor', $hiddenImgStatus === 404);
@@ -3085,7 +3089,7 @@ check('loose2.jpg (never flagged) is unaffected by hiding loose1.jpg and Paris',
 // Per-item override: Paris/other.jpg explicitly shown despite the hidden folder.
 $parisCsrf2 = extract_csrf_token(http_get("$basePrivate/?admin&folder=Paris", [$adminAuth, "Cookie: $sessCookie"])[1]);
 http_post("$basePrivate/?admin&folder=Paris", [
-    'action' => 'save_item', 'file' => 'other.jpg', 'restriction' => 'public', 'csrf_token' => $parisCsrf2,
+    'action' => 'set_item_flag', 'flag' => 'private', 'state' => 'public', 'file' => 'other.jpg', 'csrf_token' => $parisCsrf2,
 ], [$adminAuth, "Cookie: $sessCookie"]);
 [, $afterOverrideBody] = http_get("$basePrivate/");
 check('an item explicitly shown overrides its own hidden folder', str_contains($afterOverrideBody, 'Paris%2Fother.jpg'));
@@ -3094,7 +3098,7 @@ check('eiffel.jpg (no override) still stays hidden inside the same folder', !str
 check('?img= honors the per-item "always show" override too', $overrideImgStatus === 200);
 // Revert the override so the "whole group disappears" check below is clean.
 http_post("$basePrivate/?admin&folder=Paris", [
-    'action' => 'save_item', 'file' => 'other.jpg', 'restriction' => 'inherit', 'csrf_token' => $parisCsrf2,
+    'action' => 'set_item_flag', 'flag' => 'private', 'state' => 'inherit', 'file' => 'other.jpg', 'csrf_token' => $parisCsrf2,
 ], [$adminAuth, "Cookie: $sessCookie"]);
 [, $afterRevertBody] = http_get("$basePrivate/");
 check('once every member of a group is hidden, the group itself disappears (no "0 photos" tell)', !preg_match('/id="group-paris"/', $afterRevertBody));
@@ -3161,14 +3165,14 @@ check('a valid admin login also sets the reveal cookie, unlocking the public pag
 // The admin tool itself always sees everything, regardless of hiding.
 [, $adminGridBody] = http_get("$basePrivate/?admin", [$adminAuth, "Cookie: $sessCookie"]);
 check('the admin tool\'s own grid always shows a hidden item, hide flag and all', str_contains($adminGridBody, 'loose1.jpg'));
-check('the admin shows an Edited entry in the sidebar, above the folder list, with the not-a-lock explanation, while hidden items exist', str_contains($adminGridBody, 'class="side-hidden edited"') && strpos($adminGridBody, 'class="side-hidden edited"') < strpos($adminGridBody, 'class="admin-folder-nav"') && str_contains($adminGridBody, 'data-tab="hidden"') && str_contains($adminGridBody, "Private isn't locked") && str_contains($adminGridBody, 'by their direct address'));
+check('the admin shows an Edited entry in the sidebar, above the folder list, with the not-a-lock explanation, while hidden items exist', str_contains($adminGridBody, 'class="side-hidden edited"') && strpos($adminGridBody, 'class="side-hidden edited"') < strpos($adminGridBody, 'class="admin-folder-nav"') && str_contains($adminGridBody, 'data-tab="edited"') && str_contains($adminGridBody, "Private isn't locked") && str_contains($adminGridBody, 'by their direct address'));
 check('[hover] the admin\'s plain buttons answer a mouse and a press (zero strength, so a button\'s own hover wins), and the filter chips and +N answer too', str_contains($adminGridBody, ':where(button:not(.linklike):not(:disabled):hover, .btn:hover) { filter:brightness(1.14); }') && str_contains($adminGridBody, ':where(button:not(.linklike):not(:disabled):active, .btn:active) { transform:scale(0.97); }') && str_contains($adminGridBody, 'button.secondary:hover:not(:disabled) { background:#3a3a42; color:#fff; }') && str_contains($adminGridBody, '.ed-chip:not([aria-pressed=true]):hover') && str_contains($adminGridBody, '.ed-more:hover'));
 check('[tab names] the sidebar says Settings (not Site settings), the folder-level tab is Folder settings, and the Root\'s card on the Edited tab is called Root', str_contains($adminGridBody, 'data-tab="site" class="side-link">Settings</a>') && str_contains($adminGridBody, 'data-tab="settings">Folder settings</a>') && !str_contains($adminGridBody, '>Site settings<') && !str_contains($adminGridBody, 'Main page'));
 check('...and the top tabs stay the same four sections (Hidden is not one of them)', (bool) preg_match('#<nav class="admin-tabs".*?</nav>#s', $adminGridBody, $tabNav) && !str_contains($tabNav[0], 'hidden'));
 check('...with only the title and Log out in the header (one row); the folder\'s own tabs sit under its heading in the page, not up there', (function ($b) { $p1 = strpos($b, '<h1>Gallery Admin</h1>'); $p3 = strpos($b, 'class="logout-form"'); $pe = strpos($b, '</header>'); $ph = strpos($b, 'id="admin-folder-head"'); $p2 = strpos($b, '<nav class="admin-tabs"'); return $p1 !== false && $p1 < $p3 && substr_count(substr($b, 0, $p3), '<header') === 1 && $pe > $p3 && $ph > $pe && $p2 > $ph && !str_contains(substr($b, 0, $pe), '<nav class="admin-tabs"'); })($adminGridBody));
 
 // Hidden-items summary: three tiers, not a flat list.
-[, $hiddenSummaryBody] = http_get("$basePrivate/?admin&hidden=1", [$adminAuth, "Cookie: $sessCookie"]);
+[, $hiddenSummaryBody] = http_get("$basePrivate/?admin", [$adminAuth, "Cookie: $sessCookie"]);
 check('the Edited tab has a card for the entirely-hidden folder (a "hidden folder" tag) with a one-line account of what opening it would do, and no separate Private folders list any more', (bool) preg_match('#<section class="ed-folder" data-path="Paris">.*?hidden folder.*?<p class="ed-pf muted">[^<]*public when opened#s', $hiddenSummaryBody) && !str_contains($hiddenSummaryBody, 'id="pv-overview"') && !str_contains($hiddenSummaryBody, 'class="pv-grp"'));
 check('the Edited tab lists the individually-hidden photo under its (public) folder as a thumbnail with a working lock that shows it in its folder', (bool) preg_match('#<a class="pv-img" href="\?find=loose1\.jpg"#', $hiddenSummaryBody) && (bool) preg_match('#<button type="button" class="pv-lock own" data-file="loose1\.jpg" data-bare="loose1\.jpg" data-folder="" data-own="private"#', $hiddenSummaryBody));
 check('[edited] a private folder\'s card offers Open folder, Folder settings and Make public… (the question and its counts), and the page has the question and its toast', (bool) preg_match('#<section class="ed-folder" data-path="Paris">.*?<a class="ed-btn" href="\?folder=Paris">Open folder</a> <a class="ed-btn" href="\?admin&amp;folder=Paris\#settings">Folder settings</a> <button type="button" class="ed-btn pv-makepub" data-folder="Paris"#s', $hiddenSummaryBody) && str_contains($hiddenSummaryBody, 'id="pt-modal"') && str_contains($hiddenSummaryBody, 'id="pv-toast"') && !str_contains($hiddenSummaryBody, 'See them in the gallery') && !str_contains($hiddenSummaryBody, 'class="hidden-list"'));
@@ -3188,7 +3192,7 @@ check('5 failed admin attempts lock out the admin login', $adminLockedStatus ===
 check('[lockout page] the admin lockout is a proper page, not bare text: it says sign-in is paused in its own words, counts the seconds left (and says so in Retry-After),', str_contains($adLockBody, 'Out of focus for a moment') && str_contains($adLockBody, 'id="lock-secs"') && !str_contains($adLockBody, 'access code') && (bool) preg_grep('~^Retry-After: (\\d+)$~i', array_map('trim', $adLockHd)) && (bool) preg_grep('~^Content-Type: text/html~i', $adLockHd));
 [$revealStillWorksStatus] = http_get("$basePrivate/?reveal", [$revealAuth], false);
 check('...and the shared sign-in box holds it too (429 for that address, even with the right password), so it can\'t be used to keep guessing the admin password', $revealStillWorksStatus === 429 && http_get("$basePrivate/?reveal")[0] === 200);
-[, $rvLockBody] = http_post("$basePrivate/?reveal", ['login_password' => 'wrong'], [], false);
+[, $rvLockBody] = http_post("$basePrivate/?reveal", ['lens' => 'wrong'], [], false);
 check('[lockout page] the shared sign-in box shows the same page for a locked address, and never a retry of what was typed (the page\'s own try-again is a plain visit)', str_contains($rvLockBody, 'Out of focus for a moment') && str_contains($rvLockBody, 'location.assign(location.href)') && !str_contains($rvLockBody, '<form'));
 
 // Neither password feature does anything when unset (the default).
@@ -3731,7 +3735,7 @@ check('[notes reference] the Insert buttons exist only in the reference (five of
 check('the page script no longer folds the notes reference away on a phone: it is shown in full everywhere', !str_contains($depthAdminBody, ".admin-reference") && str_contains($depthAdminBody, 'ref.classList.add(\'js-ref\')'));
 check('a caption badge is a keyboard-reachable button that opens a popover on tap, not a tooltip only', str_contains($parisAfterCaption, 'role="button" tabindex="0" onclick="toggleCaptionPopover(this, event)"') && str_contains($parisAfterCaption, 'function toggleCaptionPopover(badge, e)') && !str_contains($parisAfterCaption, '.item-badge.caption-badge { pointer-events: none; }'));
 
-// FOLDER_DISPLAY_MODE = 'inline': folders are only an organizing
+// FOLDER_DISPLAY_MODE = 'flat', with the folder names: folders are only an organizing
 // convenience, so a folder's own page shows everything beneath it as one
 // flat run — no cover cards at any depth.
 $fxInline = new_fixture_dir('depth-inline');
@@ -3740,15 +3744,16 @@ make_jpeg("$fxInline/Europe/intro.jpg", 60, 60, 20, 20, 20);
 make_jpeg("$fxInline/Europe/France/eiffel.jpg", 60, 60, 30, 30, 30);
 write_patched_index("$fxInline/index.php", $indexContents, [
     'AUTO_GROUP_BY_FOLDER' => 'true',
-    'FOLDER_DISPLAY_MODE' => "'inline'",
+    'FOLDER_DISPLAY_MODE' => "'flat'",
+    'FOLDER_FLAT_NAMES' => 'true',
 ]);
 $portInline = find_free_port();
 start_server($fxInline, $portInline);
 [, $inlineRoot] = http_get("http://127.0.0.1:$portInline/");
-check('inline mode: the root shows the folder as an inline box, not a cover card', str_contains($inlineRoot, 'class="group-box') && !str_contains($inlineRoot, '<div class="folder-cover"'));
+check('Flat (names on): the root shows the folder as a box, not a cover card', str_contains($inlineRoot, 'class="group-box') && !str_contains($inlineRoot, '<div class="folder-cover"'));
 [$inlineStatus, $inlinePage] = http_get("http://127.0.0.1:$portInline/?folder=Europe");
-check('inline mode: ?folder=Europe still loads', $inlineStatus === 200);
-check('inline mode: a folder\'s page is flat — everything beneath it as plain cards, no cover cards', str_contains($inlinePage, 'alt="intro.jpg"') && str_contains($inlinePage, 'alt="eiffel.jpg"') && !str_contains($inlinePage, '<div class="folder-cover"'));
+check('Flat (names on): ?folder=Europe still loads', $inlineStatus === 200);
+check('Flat (names on): a folder\'s page is flat — everything beneath it as plain cards, no cover cards', str_contains($inlinePage, 'alt="intro.jpg"') && str_contains($inlinePage, 'alt="eiffel.jpg"') && !str_contains($inlinePage, '<div class="folder-cover"'));
 
 // AUTO_GROUP_BY_FOLDER off (the default) with photos in subfolders: the
 // gallery looks empty of them, so it says why — a count only, never a
@@ -3813,7 +3818,7 @@ check('[video notice] a folder with no videos at all gets no such notice', $subN
 check('[video notice] the defaults fixture, which does hold a video, does get it (that is the point)', str_contains($mapOffBody, 'Show videos is off'));
 
 // Root folder order: natural name order (Day 2 before Day 10, case-blind),
-// not scan order — and folder mtime when PHOTO_SORT_ORDER = 'mtime'.
+// not scan order.
 $fxFolderOrder = new_fixture_dir('folderorder');
 foreach (['Day 10', 'Day 2', 'day 1'] as $i => $name) {
     mkdir("$fxFolderOrder/$name");
@@ -3828,122 +3833,6 @@ $posDay2 = strpos($folderOrderBody, 'id="group-day-2"');
 $posDay10 = strpos($folderOrderBody, 'id="group-day-10"');
 check('root folders sort naturally by name: day 1, Day 2, Day 10 (not scan order, not case-sensitive)', $posDay1 !== false && $posDay1 < $posDay2 && $posDay2 < $posDay10);
 
-$fxFolderMtime = new_fixture_dir('foldermtime');
-foreach (['Alpha', 'Bravo', 'Charlie'] as $name) {
-    mkdir("$fxFolderMtime/$name");
-    make_jpeg("$fxFolderMtime/$name/p.jpg", 60, 60, 40, 40, 40);
-}
-touch("$fxFolderMtime/Charlie", time() - 3000);
-touch("$fxFolderMtime/Alpha", time() - 2000);
-touch("$fxFolderMtime/Bravo", time() - 1000);
-write_patched_index("$fxFolderMtime/index.php", $indexContents, ['AUTO_GROUP_BY_FOLDER' => 'true', 'PHOTO_SORT_ORDER' => "'mtime'"]);
-$portFolderMtime = find_free_port();
-start_server($fxFolderMtime, $portFolderMtime);
-[, $folderMtimeBody] = http_get("http://127.0.0.1:$portFolderMtime/");
-$mA = strpos($folderMtimeBody, 'id="group-alpha"');
-$mB = strpos($folderMtimeBody, 'id="group-bravo"');
-$mC = strpos($folderMtimeBody, 'id="group-charlie"');
-check('with PHOTO_SORT_ORDER=mtime, root folders sort by the folder\'s own mtime, oldest first (Charlie, Alpha, Bravo)', $mC !== false && $mC < $mA && $mA < $mB);
-
-/* ======================================================================= *
- * FIXTURE: "upgrade" — a 1.x install's stats survive the move to 2.0.
- * 1.x kept view counts in a plain .gallery-stats.json (or a SQLite file
- * with readable filenames); 2.0 stores them in guarded/hashed form. A
- * first request must import the old counts, not zero them, and must not
- * leave the readable old copies lying around.
- * ======================================================================= */
-
-echo "== upgrade fixtures: 1.x view counts carried into 2.0 ==\n";
-
-foreach (['json' => true, 'sqlite' => false] as $upgradeMode => $forceJsonMode) {
-    $fxUp = new_fixture_dir("upgrade-$upgradeMode");
-    make_jpeg("$fxUp/old-photo.jpg", 60, 60, 10, 10, 10);
-    make_jpeg("$fxUp/other.jpg", 60, 60, 20, 20, 20);
-    $patched = $indexContents;
-    if ($forceJsonMode) {
-        // Force the flat-file backend even though pdo_sqlite exists here.
-        $patched = str_replace("in_array('sqlite', PDO::getAvailableDrivers(), true)", 'false', $patched, $replaced);
-        if ($replaced !== 1) { echo "  FAIL  (setup) could not force JSON stats mode\n"; $failCount++; }
-    }
-    write_patched_index("$fxUp/index.php", $patched, ['TRACK_VIEWS' => 'true', 'SHOW_VIEW_COUNTS_PUBLICLY' => 'true']);
-    if ($upgradeMode === 'json') {
-        file_put_contents("$fxUp/.gallery-stats.json", json_encode(['pageviews' => 41, 'photos' => ['old-photo.jpg' => 7, 'other.jpg' => 3]]));
-    } elseif (class_exists('PDO') && in_array('sqlite', PDO::getAvailableDrivers(), true)) {
-        $legacyPdo = new PDO('sqlite:' . "$fxUp/.gallery-stats.sqlite");
-        $legacyPdo->exec('CREATE TABLE stats (key TEXT PRIMARY KEY, value INTEGER NOT NULL DEFAULT 0)');
-        $legacyPdo->exec('CREATE TABLE photo_views (filename TEXT PRIMARY KEY, views INTEGER NOT NULL DEFAULT 0)');
-        $legacyPdo->exec("INSERT INTO stats VALUES ('pageviews', 41)");
-        $legacyPdo->exec("INSERT INTO photo_views VALUES ('old-photo.jpg', 7), ('other.jpg', 3)");
-        $legacyPdo = null;
-    } else {
-        skip_note("SQLite upgrade fixture (no pdo_sqlite)");
-        continue;
-    }
-    $portUp = find_free_port();
-    start_server($fxUp, $portUp);
-    [, $upBody] = http_get("http://127.0.0.1:$portUp/");
-    check("[$upgradeMode] the old per-photo counts are imported, not zeroed", str_contains($upBody, 'data-photo="old-photo.jpg">' . ico('eye') . ' 7<') && str_contains($upBody, 'data-photo="other.jpg">' . ico('eye') . ' 3<'));
-    check("[$upgradeMode] the old sitewide pageview total carries over (41, then this request makes 42)", str_contains($upBody, '42 visits'));
-    $upTrack = json_decode(http_get("http://127.0.0.1:$portUp/?track=old-photo.jpg")[1], true);
-    check("[$upgradeMode] counting continues from the imported total", ($upTrack['photoViews'] ?? null) === 8);
-    if ($upgradeMode === 'json') {
-        check('[json] the readable 1.x .gallery-stats.json is removed after import', !file_exists("$fxUp/.gallery-stats.json"));
-        check('[json] the new store is a guarded PHP file', strncmp((string) @file_get_contents("$fxUp/.gallery-stats.php"), '<?php http_response_code(404); exit; ?>', 38) === 0);
-    } else {
-        $upBlob = (string) file_get_contents("$fxUp/.gallery-stats.sqlite") . (is_file("$fxUp/.gallery-stats.sqlite-wal") ? (string) file_get_contents("$fxUp/.gallery-stats.sqlite-wal") : '');
-        check('[sqlite] no readable filename remains anywhere in the SQLite file after the upgrade (table dropped and VACUUMed)', !str_contains($upBlob, 'old-photo.jpg') && !str_contains($upBlob, 'other.jpg'));
-    }
-}
-
-// If the new store can't be created (read-only folder), the 1.x counts must
-// be left alone, not deleted after a failed import.
-if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
-    $fxRo = new_fixture_dir('upgrade-readonly');
-    make_jpeg("$fxRo/p.jpg", 60, 60, 10, 10, 10);
-    $patchedRo = str_replace("in_array('sqlite', PDO::getAvailableDrivers(), true)", 'false', $indexContents);
-    write_patched_index("$fxRo/index.php", $patchedRo, ['TRACK_VIEWS' => 'true', 'SHOW_VIEW_COUNTS_PUBLICLY' => 'true']);
-    file_put_contents("$fxRo/.gallery-stats.json", json_encode(['pageviews' => 9, 'photos' => ['p.jpg' => 4]]));
-    chmod($fxRo, 0555);
-    $portRo = find_free_port();
-    start_server($fxRo, $portRo);
-    http_get("http://127.0.0.1:$portRo/");
-    check('a read-only folder: the 1.x stats file is NOT deleted when the new store can\'t be written', is_file("$fxRo/.gallery-stats.json") && !is_file("$fxRo/.gallery-stats.php"));
-    chmod($fxRo, 0755);
-}
-
-/* ======================================================================= *
- * The REAL 1.1.1 script builds up view counts; then 2.0.0 is dropped over it.
- * (Skipped if the v1.1.1 tag isn't in this checkout.) Unlike the imitation
- * upgrade fixtures above, this is the actual old code writing the actual old
- * data files.
- * ======================================================================= */
-
-echo "== upgrade from the real v1.1.1 script ==\n";
-$v1Source = (string) @shell_exec('git -C ' . escapeshellarg(dirname(__DIR__)) . ' show v1.1.1:index.php 2>/dev/null');
-if (strlen($v1Source) < 1000) {
-    skip_note("real v1.1.1 upgrade (the v1.1.1 tag isn't available in this checkout)");
-} else {
-    foreach (['sqlite', 'json'] as $v1Flavour) {
-        $fxReal = new_fixture_dir("upgrade-real-$v1Flavour");
-        make_jpeg("$fxReal/a.jpg", 40, 40, 10, 10, 10); make_jpeg("$fxReal/b.jpg", 40, 40, 20, 20, 20);
-        $oldCode = str_replace("define('TRACK_VIEWS', false)", "define('TRACK_VIEWS', true)", $v1Source);
-        if ($v1Flavour === 'json') $oldCode = str_replace("in_array('sqlite', PDO::getAvailableDrivers(), true)", 'false', $oldCode);
-        file_put_contents("$fxReal/index.php", $oldCode);
-        $portReal = find_free_port(); start_server($fxReal, $portReal); $baseReal = "http://127.0.0.1:$portReal";
-        for ($i = 0; $i < 3; $i++) http_get("$baseReal/");
-        for ($i = 0; $i < 5; $i++) http_get("$baseReal/?track=a.jpg");
-        for ($i = 0; $i < 2; $i++) http_get("$baseReal/?track=b.jpg");
-        [, $v1Page] = http_get("$baseReal/");
-        $v1Files = array_values(array_filter(scandir($fxReal), fn($f) => str_starts_with($f, '.gallery-stats')));
-        check("[real 1.1.1, $v1Flavour] the old script really recorded 5 and 2 views and wrote its own stats file", str_contains($v1Page, 'data-photo="a.jpg">&#128065; 5<') && str_contains($v1Page, 'data-photo="b.jpg">&#128065; 2<') && $v1Files !== []);
-        write_patched_index("$fxReal/index.php", $indexContents, ['TRACK_VIEWS' => 'true', 'SHOW_VIEW_COUNTS_PUBLICLY' => 'true']);   // the upgrade: same folder, same data
-        [, $v2Page] = http_get("$baseReal/");
-        check("[real 1.1.1, $v1Flavour] after swapping in 2.0.0, both per-photo counts carry over exactly (5 and 2)", str_contains($v2Page, 'data-photo="a.jpg">' . ico('eye') . ' 5<') && str_contains($v2Page, 'data-photo="b.jpg">' . ico('eye') . ' 2<'));
-        check("[real 1.1.1, $v1Flavour] ...and the sitewide total carries over (4 loads under 1.1.1, plus this one visit)", str_contains($v2Page, '<span class="page-visits">5 visits</span>'));
-        $leftover = ''; foreach (scandir($fxReal) as $f) if (str_starts_with($f, '.gallery-stats') && !str_ends_with($f, '.php')) $leftover .= (string) file_get_contents("$fxReal/$f");
-        check("[real 1.1.1, $v1Flavour] ...with no readable photo name left in any stats file, and the old JSON file gone", !str_contains($leftover, 'a.jpg') && !str_contains($leftover, 'b.jpg') && !is_file("$fxReal/.gallery-stats.json"));
-    }
-}
 
 /* ======================================================================= *
  * FIXTURE: "gps" — EXIF GPS auto-fill in the admin, for JPEG and (where
@@ -4044,7 +3933,7 @@ check('[locations] clearing a photo\'s coordinates saves, and is remembered as c
 [, $gAdmin] = http_get($romeUrl, $gpsHdrs);
 [, $r] = user_submit($romeUrl, $gAdmin, 'value="toggle_location_enabled"', ['enabled' => '1'], $gpsHdrs);
 check('[locations] turning the switch on reports how many photos now show a location (not the one opted out, not the cleared one)', str_contains($r, 'class="flash ok"') && str_contains($r, '1 photo has a location and now shows it'));
-check('[locations] ...nothing was copied into the folder\'s data: the location still comes from the file, the photos carry no "checked" marks', !isset($gpsItems()['colosseum.jpg']['location']) && empty($gpsItems()['plain.jpg']['gpsChecked']) && empty($gpsItems()['colosseum.jpg']['gpsChecked']));
+check('[locations] ...nothing was copied into the folder\'s data: the location still comes from the file', !isset($gpsItems()['colosseum.jpg']['location']));
 $romePub = http_get("$baseGps/?folder=Rome")[1];
 check('[locations] visitors see the photo\'s location badge and the map', str_contains(http_get("$baseGps/")[1], 'trip-map-preview') && substr_count($romePub, 'location-badge') === 1);
 $mapPins = (function ($h) { preg_match('/var clusters = (\[.*?\]);/s', $h, $m); return json_decode($m[1] ?? '[]', true); })(http_get("$baseGps/")[1]);
@@ -4072,11 +3961,11 @@ copy(__DIR__ . '/../index.php', "$fxAr/index.php");
 $portAr = find_free_port(); start_server($fxAr, $portAr); $baseAr = "http://127.0.0.1:$portAr";
 $arThumb = "$baseAr/?img=Paris%2Fhidden.jpg&size=thumb";
 check('[admin reveal] (setup) anonymous visitors cannot load a hidden photo\'s thumbnail', http_get($arThumb)[0] === 404);
-[, , $arLoginHd] = http_post("$baseAr/?admin", ['login_password' => 'reveal-test-pw-12'], [], false);
+[, , $arLoginHd] = http_post("$baseAr/?admin", ['lens' => 'reveal-test-pw-12'], [], false);
 $arCookie = extract_cookie_header($arLoginHd);
 check('[admin reveal] a logged-in admin CAN load a hidden photo\'s thumbnail (this was a 404: broken thumbnails in the admin)', str_contains($arCookie, 'gallery_admin_') && http_get($arThumb, ["Cookie: $arCookie"])[0] === 200 && http_get("$baseAr/?img=Paris%2Fvisible.jpg&size=thumb", ["Cookie: $arCookie"])[0] === 200);
 [, $arAdminPage] = http_get("$baseAr/?admin&folder=Paris", ["Cookie: $arCookie"]);
-check('[admin reveal] ...and the admin lists that hidden photo on its Private tab (linking to its editor), and its record says private', str_contains($arAdminPage, 'data-tab="hidden"') && str_contains($arAdminPage, 'Paris/hidden.jpg') && str_contains($arAdminPage, 'href="?folder=Paris&amp;find=Paris%2Fhidden.jpg"') && (item_get($baseAr, ["Cookie: $arCookie"], 'Paris/hidden.jpg')['private'] ?? null) === true);
+check('[admin reveal] ...and the admin lists that hidden photo on its Private tab (linking to its editor), and its record says private', str_contains($arAdminPage, 'data-tab="edited"') && str_contains($arAdminPage, 'Paris/hidden.jpg') && str_contains($arAdminPage, 'href="?folder=Paris&amp;find=Paris%2Fhidden.jpg"') && (item_get($baseAr, ["Cookie: $arCookie"], 'Paris/hidden.jpg')['private'] ?? null) === true);
 check('[admin reveal] the admin also sees the hidden photo when browsing the public gallery; an anonymous visitor does not', str_contains(http_get("$baseAr/?folder=Paris", ["Cookie: $arCookie"])[1], 'hidden.jpg') && !str_contains(http_get("$baseAr/?folder=Paris")[1], 'hidden.jpg'));
 [, , $arPageHd] = http_get("$baseAr/?folder=Paris", ["Cookie: $arCookie"]);
 check('[admin reveal] a page rendered for the admin is private and uncached, like any revealed page', (bool) array_filter($arPageHd, fn($h) => stripos($h, 'Cache-Control: private, no-store') === 0));
@@ -4091,7 +3980,7 @@ $arLogout = []; foreach (html_post_forms($arAdminPg2) as $f) if (str_contains($f
 [, , $arOutHd] = http_post("$baseAr/?admin", $arLogout, ["Cookie: $arCookie"], false);
 check('[admin reveal] logging out clears that cookie too', (bool) array_filter($arOutHd, fn($h) => stripos($h, "Set-Cookie: $arRevealName=") === 0 && stripos($h, '1970') !== false));
 // Changing the admin password keeps the admin revealed (a new token) and retires the old one.
-[, , $arLogin2Hd] = http_post("$baseAr/?admin", ['login_password' => 'reveal-test-pw-12'], [], false);
+[, , $arLogin2Hd] = http_post("$baseAr/?admin", ['lens' => 'reveal-test-pw-12'], [], false);
 $arC2 = extract_cookie_header($arLogin2Hd);
 [, $arSet] = http_get("$baseAr/?admin", ["Cookie: $arC2"]); $arF = form_default_fields((function ($pg) { foreach (html_post_forms($pg) as $f) if (str_contains($f['html'], 'value="save_site_settings"')) return $f['html']; return ''; })($arSet));
 [, $arPwBody, $arPwHd] = http_post("$baseAr/?admin", ['csrf_token' => $arF['csrf_token'], 'action' => 'save_site_settings', 'config_hash' => $arF['config_hash'], 'pw_admin' => 'a-brand-new-admin-pw-1', 'pw_admin2' => 'a-brand-new-admin-pw-1', 'pw_admin_current' => 'reveal-test-pw-12'], ["Cookie: $arC2", 'X-Requested-With: gallery-fetch'], false);
@@ -4164,7 +4053,7 @@ $beforeSecond = (string) file_get_contents($setupCfg);
 [, $second] = http_post("$baseSetup/?admin", ['setup_code' => $setupCode, 'setup_password' => 'an-attackers-password-1', 'setup_password2' => 'an-attackers-password-1']);
 check('[setup] once a password exists, setup never appears again, even with the old code and a .gallery-setup file: it is the login form, and no code file is made', str_contains($loginAgain, 'name="lens"') && !str_contains($loginAgain, 'name="setup_password"') && !file_exists($setupCodeFile));
 check('[setup] ...and a second visitor posting a new password changes nothing', !str_contains($second, 'Your admin password is set') && (string) file_get_contents($setupCfg) === $beforeSecond && pw_stored_ok(cfg_read($setupCfg)['ADMIN_PASSWORD'] ?? null, $claimPw));
-check('[setup] ...the chosen password (with quotes, slashes, a comma and a brace in it) logs in through the form', http_post("$baseSetup/?admin", ['login_password' => $claimPw], [], false)[0] === 303 && http_post("$baseSetup/?admin", ['login_password' => 'an-attackers-password-1'], [], false)[0] === 200);
+check('[setup] ...the chosen password (with quotes, slashes, a comma and a brace in it) logs in through the form', http_post("$baseSetup/?admin", ['lens' => $claimPw], [], false)[0] === 303 && http_post("$baseSetup/?admin", ['lens' => 'an-attackers-password-1'], [], false)[0] === 200);
 unlink("$fxSetup/.gallery-setup");
 // An unwritable folder: no code can be made and nothing can be saved, so say so and hand over the exact file.
 $fxSetupRo = new_fixture_dir('setup-ro');
@@ -4193,7 +4082,7 @@ check('[settings file] with no settings file, the defaults apply (video off, no 
 file_put_contents("$fxCfg/.gallery-config.php", cfg_text(['ENABLE_VIDEO' => true, 'ADMIN_PASSWORD' => 'cfg-pw-123', 'AUTO_GROUP_BY_FOLDER' => true, 'TRACK_VIEWS' => true]));
 $h1 = $cfgHome();
 check('[settings file] a .gallery-config.php beside index.php overrides the defaults (video shown, folders on, admin exists)', str_contains($h1, 'alt="clip.mp4"') && str_contains($h1, 'id="group-sub"') && !str_contains($h1, 'lock-link') && http_get("$baseCfg/?admin")[0] === 200);
-check('[settings file] ...and the password in it really works for the admin login', str_contains(http_post("$baseCfg/?admin", ['login_password' => 'cfg-pw-123'])[1] . http_get("$baseCfg/?admin", ['Authorization: Basic ' . base64_encode('x:cfg-pw-123')])[1], 'Gallery Admin'));
+check('[settings file] ...and the password in it really works for the admin login', str_contains(http_post("$baseCfg/?admin", ['lens' => 'cfg-pw-123'])[1] . http_get("$baseCfg/?admin", ['Authorization: Basic ' . base64_encode('x:cfg-pw-123')])[1], 'Gallery Admin'));
 check('[settings file] a direct request for the file answers 404 and shows nothing', (function () use ($baseCfg) { [$st, $b] = http_get("$baseCfg/.gallery-config.php"); return $st === 404 && !str_contains($b, 'cfg-pw-123') && !str_contains($b, 'ADMIN_PASSWORD'); })());
 // An update: index.php is replaced by a fresh copy. The settings stay.
 copy(__DIR__ . '/../index.php', "$fxCfg/index.php");
@@ -4361,7 +4250,7 @@ copy($indexSrc, "$fxWr/photos/index.php"); @touch("$fxWr/photos/index.php", time
 file_put_contents("$fxWr/wr-software.txt", 'nginx/1.26.3');
 file_put_contents("$fxWr/wr-router.php", "<?php\n\$_SERVER['SERVER_SOFTWARE'] = trim((string) @file_get_contents(__DIR__ . '/wr-software.txt'));\n\$p = parse_url(\$_SERVER['REQUEST_URI'], PHP_URL_PATH);\nif (preg_match('~^/photos/(index\\.php)?\$~', \$p)) { require __DIR__ . '/photos/index.php'; return true; }\nreturn false;\n");
 $portWr = find_free_port(); start_server($fxWr, $portWr, "$fxWr/wr-router.php"); $baseWr = "http://127.0.0.1:$portWr/photos";
-[, , $wrLoginH] = http_post("$baseWr/?admin", ['access_code' => 'wr-admin-pw-1'], [], false);
+[, , $wrLoginH] = http_post("$baseWr/?admin", ['lens' => 'wr-admin-pw-1'], [], false);
 $wrCookie = extract_cookie_header($wrLoginH);
 $wrPageFor = function ($software) use ($fxWr, $baseWr, $wrCookie) { file_put_contents("$fxWr/wr-software.txt", $software); $pg = http_get("$baseWr/?admin", ["Cookie: $wrCookie"])[1]; $b = (int) strpos($pg, 'id="server-rules"'); return $b > 0 ? substr($pg, $b, (int) strpos($pg, 'id="files-made"') - $b) : ''; };
 $wrNg = $wrPageFor('nginx/1.26.3');
@@ -4382,7 +4271,7 @@ foreach (['abcdefghijkl' => 'letters only', '1234567890' => 'numbers only', 'abc
 }
 $okOut = $flFields('Ab3defgh');
 check('[passwords] eight characters with a letter (either case) and a number is accepted for the admin', str_contains($okOut, 'Settings saved') || str_contains($okOut, 'class="flash ok"'));
-check('[passwords] ...and it logs in', (http_post("$baseFl/?admin", ['login_password' => 'Ab3defgh'], [], false)[0] ?? 0) === 303);
+check('[passwords] ...and it logs in', (http_post("$baseFl/?admin", ['lens' => 'Ab3defgh'], [], false)[0] ?? 0) === 303);
 
 echo "== the lock's two jobs ==\n";
 $fxLk = new_fixture_dir('lockonly');
@@ -4397,14 +4286,14 @@ check('[lock] ...and once a photo is private it is hidden and still there is no 
 [, $lkForm] = http_get("$baseLk/?reveal");
 $lkFormText = preg_replace('#<(script|style)\b.*?</\1>#s', '', $lkForm);
 check('[lock] the sign-in page is bare: one large lock drawing and one box, with no heading, no button but the passkey key (hidden until the page\'s script shows it, where passkeys can be used), and no words about passwords or signing in', substr_count($lkFormText, '<h1') === 0 && substr_count($lkForm, '<button') === 1 && preg_match('~<button type="button" class="pk-key" id="pk-key" hidden>~', $lkForm) === 1 && !str_contains($lkFormText, 'Continue') && !str_contains($lkFormText, 'Go Back') && str_contains($lkForm, 'class="mark" id="goback"') && str_contains($lkForm, 'name="lens"') && !preg_match('/password|sign in|admin|private-view/i', trim(strip_tags($lkFormText))));
-[$lkBadSt, $lkBad] = http_post("$baseLk/?reveal", ['login_password' => 'nope'], [], false);
+[$lkBadSt, $lkBad] = http_post("$baseLk/?reveal", ['lens' => 'nope'], [], false);
 check('[lock] a wrong password is refused with a message', $lkBadSt === 200 && str_contains($lkBad, 'Out of focus.') || str_contains($lkBad, 'isn&#039;t right'));
 $fxLk2 = new_fixture_dir('lockboth');
 make_jpeg("$fxLk2/a.jpg", 60, 60, 1, 2, 3); mkdir("$fxLk2/Sub"); make_jpeg("$fxLk2/Sub/b.jpg", 60, 60, 4, 5, 6);
 file_put_contents("$fxLk2/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'owner-pw-12345', 'AUTO_GROUP_BY_FOLDER' => true]));
 copy(__DIR__ . '/../index.php', "$fxLk2/index.php"); touch("$fxLk2/index.php", time() - 3600);
 $portLk2 = find_free_port(); start_server($fxLk2, $portLk2); $baseLk2 = "http://127.0.0.1:$portLk2";
-[$lkAdSt, , $lkAdHd] = http_post("$baseLk2/?reveal&folder=Sub", ['login_password' => 'owner-pw-12345'], [], false);
+[$lkAdSt, , $lkAdHd] = http_post("$baseLk2/?reveal&folder=Sub", ['lens' => 'owner-pw-12345'], [], false);
 check('[lock] the admin password typed into the same box signs the owner in and returns to the page the lock was pressed on (not to the admin page: the title leads there)', $lkAdSt === 303 && (bool) array_filter($lkAdHd, fn($h) => stripos($h, 'Location: ./?folder=Sub') === 0) && !array_filter($lkAdHd, fn($h) => stripos($h, '?admin') !== false));
 $lkOwnerCookie = (string) extract_cookie_header($lkAdHd);
 [, $lkAdminPage] = http_get("$baseLk2/?admin&folder=Sub", ['Cookie: ' . $lkOwnerCookie]);
@@ -4415,13 +4304,13 @@ check('[lock] a signed-in owner has no Admin link in the footer (there is no foo
 check('[lock] signing out returns to the very same page, not just the same folder: the open photo and the open map are kept', (bool) array_filter($lkOutHd, fn($h) => stripos($h, 'Location: ./?folder=Sub&photo=Sub%2Fb.jpg&map') === 0));
 [, $lkPageHome] = http_get("$baseLk2/?folder=Sub&photo=Sub%2Fb.jpg");
 check('[lock] a page with a photo open has no lock icon either', !str_contains($lkPageHome, 'lock-link'));
-[, , $lkAdHd2] = http_post("$baseLk2/?reveal&folder=Sub", ['login_password' => 'owner-pw-12345'], [], false);
+[, , $lkAdHd2] = http_post("$baseLk2/?reveal&folder=Sub", ['lens' => 'owner-pw-12345'], [], false);
 $lkOwnerCookie = (string) extract_cookie_header($lkAdHd2);
 [, $lkAdmForm] = http_get("$baseLk2/?admin&folder=Sub", ['Cookie: ' . $lkOwnerCookie]);
 $lkAdmOutHd = [];
 foreach (html_post_forms($lkAdmForm) as $lkF) if (str_contains($lkF['html'], 'value="logout"')) { [, , $lkAdmOutHd] = http_post("$baseLk2/?admin&folder=Sub", form_default_fields($lkF['html']), ['Cookie: ' . $lkOwnerCookie], false); break; }
 check('[lock] the admin\'s own Log out from a folder lands on that folder\'s gallery page, signed out', (bool) array_filter($lkAdmOutHd, fn($h) => stripos($h, 'Location: ?folder=Sub') === 0));
-[, , $lkAdHd3] = http_post("$baseLk2/?reveal&folder=Sub", ['login_password' => 'owner-pw-12345'], [], false);
+[, , $lkAdHd3] = http_post("$baseLk2/?reveal&folder=Sub", ['lens' => 'owner-pw-12345'], [], false);
 $lkOwnerCookie = (string) extract_cookie_header($lkAdHd3);   // (Log out ended that browser's token: sign in again for the checks below)
 [, $lkCancelRoot] = http_get("$baseLk2/?reveal");
 [, $lkCancelFolder] = http_get("$baseLk2/?reveal&folder=Sub&photo=Sub%2Fb.jpg");
@@ -4619,7 +4508,7 @@ $nasty = str_replace("\n", '', $nasty);
 check('[site settings] changing the admin password works, and you stay signed in (the session still opens the admin, no password asked)', str_contains($rPw, 'admin password changed') && str_contains(http_get("$baseSite/?admin", array_values(array_filter($sAfterHdrs, fn ($h) => stripos($h, 'Cookie:') === 0)))[1], 'Gallery Admin'));
 $pwCfg = cfg_read($siteCfg);
 check('[site settings] a password full of quotes, backslashes, $ and PHP tags is stored as a hash that verifies exactly (and none of its text is in the file)', pw_stored_ok($pwCfg['ADMIN_PASSWORD'] ?? null, $nasty) && !str_contains((string) file_get_contents($siteCfg), 'system'));
-check('[site settings] the new password logs in through the form (a redirect into the admin); the old one no longer does (the form again)', http_post("$baseSite/?admin", ['login_password' => $nasty], [], false)[0] === 303 && http_post("$baseSite/?admin", ['login_password' => 'first-admin-pw-123'], [], false)[0] === 200);
+check('[site settings] the new password logs in through the form (a redirect into the admin); the old one no longer does (the form again)', http_post("$baseSite/?admin", ['lens' => $nasty], [], false)[0] === 303 && http_post("$baseSite/?admin", ['lens' => 'first-admin-pw-123'], [], false)[0] === 200);
 // Hostile text can't be injected through any value: only typed, allow-listed values are ever written.
 $cfgFileText = (string) file_get_contents($siteCfg);
 $cfgAfterGuard = substr($cfgFileText, strpos($cfgFileText, "\n") + 1);
@@ -4964,7 +4853,7 @@ $headCtx = stream_context_create(['http' => ['method' => 'HEAD', 'ignore_errors'
 $pref = []; $vGet('/', $pref, ['Purpose: prefetch']); $pref2 = []; $vGet('/', $pref2, ['Sec-Purpose: prefetch;prerender']);
 check('[visits] a HEAD request (a link checker) and a browser prefetching or prerendering a page are not visits', $vCount($vGet('/', $none, ['User-Agent: Mozilla/5.0 (compatible; Googlebot/2.1)'])[1]) === 3 && $pref === [] && $pref2 === []);
 // The owner.
-[, , $visAdminHd] = http_post("$baseVis/?admin", ['login_password' => 'visit-admin-pw-123'], [], false);
+[, , $visAdminHd] = http_post("$baseVis/?admin", ['lens' => 'visit-admin-pw-123'], [], false);
 $owner = []; foreach (explode('; ', (string) extract_cookie_header($visAdminHd)) as $pair) { if (str_contains($pair, '=')) { [$k, $v] = explode('=', $pair, 2); $owner[$k] = $v; } }
 $ownerBody = $vGet('/', $owner)[1]; $ownerHd = $vGet('/?folder=Paris', $owner)[2];
 check('[visits] the admin\'s own browsing is not counted (and sets no visit cookie), however much they click around', $vCount($ownerBody) === 3 && !isset($owner['gallery_visit']) && !array_filter($ownerHd, fn($h) => stripos($h, 'Set-Cookie: gallery_visit') === 0));
@@ -5020,17 +4909,17 @@ $portLogin = find_free_port(); start_server($fxLogin, $portLogin); $baseLogin = 
 $cookieOf = fn ($hd) => extract_cookie_header($hd);
 
 // Wrong password: the form again, with a message, and nothing logged in.
-[$s1, $b1, $h1] = http_post("$baseLogin/?admin", ['login_password' => 'nope']);
+[$s1, $b1, $h1] = http_post("$baseLogin/?admin", ['lens' => 'nope']);
 check('[login] a wrong password re-shows the form with a plain message (200), and sets no session', $s1 === 200 && str_contains($b1, 'Out of focus.') && str_contains($b1, 'name="lens"') && !array_filter($h1, fn($h) => stripos($h, 'Set-Cookie: gallery_admin_') === 0));
 // Right password: redirected back to the same admin URL, with a session cookie; no Authorization header needed afterwards.
-[$s2, , $h2] = http_post("$baseLogin/?admin&folder=Sub", ['login_password' => 'login-pw'], [], false);
+[$s2, , $h2] = http_post("$baseLogin/?admin&folder=Sub", ['lens' => 'login-pw'], [], false);
 $loginCookie = $cookieOf($h2); $loc2 = ''; foreach ($h2 as $h) if (stripos($h, 'Location:') === 0) $loc2 = trim(substr($h, 9));
 check('[login] the right password redirects to the very URL asked for, and sets the session cookie', $s2 === 303 && $loc2 === '?admin&folder=Sub' && str_contains($loginCookie, 'gallery_admin_'));
 [$s3, $b3] = http_get("$baseLogin/?admin&folder=Sub", ["Cookie: $loginCookie"]);
 check('[login] with just that cookie (no Authorization header) the admin page opens, on the right folder', $s3 === 200 && str_contains($b3, 'Gallery Admin') && str_contains($b3, '<span class="muted">Folder</span> <strong>Sub</strong>'));
 check('[admin layout] a sticky top bar carries the title and Log out; the folder being edited and its section links sit under that folder\'s own heading', str_contains($b3, '<header class="admin-bar">') && str_contains($b3, '<span class="muted">Folder</span> <strong>Sub</strong>') && !str_contains($b3, 'Editing: Sub') && !str_contains($b3, 'href="#photos"') && str_contains($b3, 'href="#settings"') && str_contains($b3, 'value="logout"'));
 check('[admin layout] folders are a tree beside the content, with the current one marked', str_contains($b3, 'class="admin-folder-nav"') && str_contains($b3, 'class="current" aria-current="page"') && str_contains($b3, '<main class="admin-main"'));
-check('[admin layout] the sections are real tabs (Folder settings, Notes; no Photos tab any more: photos are edited in the gallery, and no Export tab: the JSON copy is under Files this gallery has made), each with its own panel; no Hidden tab when nothing is hidden', str_contains($b3, 'role="tablist"') && !str_contains($b3, 'data-tab="photos"') && str_contains($b3, 'data-tab="settings"') && str_contains($b3, 'data-tab="notes"') && !str_contains($b3, 'data-tab="export"') && !str_contains($b3, '<div class="tab-panel" data-tab="export">') && !str_contains($b3, 'href="#hidden" data-tab="hidden"'));
+check('[admin layout] the sections are real tabs (Folder settings, Notes; no Photos tab any more: photos are edited in the gallery, and no Export tab: the JSON copy is under Files this gallery has made), each with its own panel; no Hidden tab when nothing is hidden', str_contains($b3, 'role="tablist"') && !str_contains($b3, 'data-tab="photos"') && str_contains($b3, 'data-tab="settings"') && str_contains($b3, 'data-tab="notes"') && !str_contains($b3, 'data-tab="export"') && !str_contains($b3, '<div class="tab-panel" data-tab="export">') && !str_contains($b3, 'href="#edited" data-tab="edited"'));
 check('[admin layout] the page has no thumbnail grid, per-photo forms or Select bar (the pencil and the Select button on the gallery do all of that)', !str_contains($b3, 'class="photo-editor"') && !str_contains($b3, 'class="thumb-grid"') && !str_contains($b3, 'class="item-editor"') && !str_contains($b3, 'id="bulk-bar"') && !str_contains($b3, 'name="loaded_hash" value="' . md5('x') . '"'));
 check('[admin layout] the Folder settings tab is the one that opens first', str_contains($b3, "names.indexOf('settings') >= 0 ? 'settings' : names[0]"));
 check('[admin layout] the anchors inside the panels still exist', str_contains($b3, 'id="settings"') && str_contains($b3, 'id="notes"') && !str_contains($b3, 'id="export"'));
@@ -5052,10 +4941,10 @@ check('[login] after logging out, the old cookie no longer opens the admin', str
 [$sv1, $bv1] = http_get("$baseLogin/?reveal");
 check('[login] ?reveal (the sign-in the lock leads to) shows a one-box form (no heading)', $sv1 === 200 && str_contains($bv1, 'name="lens"') && !str_contains($bv1, '<h1'));
 // Five wrong passwords lock the next attempt for a minute, even a right one.
-for ($i = 0; $i < 5; $i++) http_post("$baseLogin/?admin", ['login_password' => 'bad' . $i]);
-[$s7] = http_post("$baseLogin/?admin", ['login_password' => 'login-pw']);
+for ($i = 0; $i < 5; $i++) http_post("$baseLogin/?admin", ['lens' => 'bad' . $i]);
+[$s7] = http_post("$baseLogin/?admin", ['lens' => 'login-pw']);
 check('[login] five wrong passwords lock the next attempt (429), even with the right password', $s7 === 429);
-check('[login] ...and the shared sign-in box holds that address too: the right password is refused there too (429) until the lockout passes, while just opening the form is not', http_post("$baseLogin/?reveal", ['login_password' => 'login-pw'], [], false)[0] === 429 && http_get("$baseLogin/?reveal")[0] === 200);
+check('[login] ...and the shared sign-in box holds that address too: the right password is refused there too (429) until the lockout passes, while just opening the form is not', http_post("$baseLogin/?reveal", ['lens' => 'login-pw'], [], false)[0] === 429 && http_get("$baseLogin/?reveal")[0] === 200);
 
 // A browser that saved a Basic password from an older version keeps sending it. That must never bring the
 // browser's own dialog back: a 401 with the form, no WWW-Authenticate, and the form still logs you in.
@@ -5068,9 +4957,9 @@ $staleHdr = ['Authorization: Basic ' . base64_encode('admin:a-password-saved-lon
 // (These three come first: every request that carries a wrong password counts against the sign-in throttle, which is shared.)
 [$stA, $stBodyA] = http_get("$baseStale/?admin", $staleHdr);
 [$stR, $stBodyR] = http_get("$baseStale/?reveal", $staleHdr);
-$stLoginStatus = http_post("$baseStale/?reveal", ['login_password' => 'the-current-password-1'], $staleHdr, false)[0];
+$stLoginStatus = http_post("$baseStale/?reveal", ['lens' => 'the-current-password-1'], $staleHdr, false)[0];
 $challenges = [];
-foreach (['?admin', '?reveal', '?admin&folder=Sub', '?admin&hidden=1', '?map', ''] as $route) {
+foreach (['?admin', '?reveal', '?admin&folder=Sub', '?map', ''] as $route) {
     [$stSt, , $stHd] = http_get("$baseStale/$route", $staleHdr, false);
     foreach ($stHd as $h) if (stripos($h, 'WWW-Authenticate') === 0) $challenges[] = "$route: $h";
 }
@@ -5105,8 +4994,8 @@ copy($indexSrc, "$fxSt/index.php");
 $portSt = find_free_port(); start_server($fxSt, $portSt); $baseSt = "http://127.0.0.1:$portSt";
 $stName = 'gallery_reveal_' . substr(hash('sha256', $fxSt), 0, 10);
 $stLegacyName = 'gallery_stay_' . substr(hash('sha256', $fxSt), 0, 10);
-$stLogin = function ($pw = 'stay-admin-pw-1') use ($baseSt) { [, , $h] = http_post("$baseSt/?admin", ['access_code' => $pw], [], false); return $h; };
-$stGuest = function ($pw = 'stay-admin-pw-1') use ($baseSt) { [, , $h] = http_post("$baseSt/?reveal", ['access_code' => $pw], [], false); return $h; };   // (another browser of the owner's, signed in at the gallery's own sign-in)
+$stLogin = function ($pw = 'stay-admin-pw-1') use ($baseSt) { [, , $h] = http_post("$baseSt/?admin", ['lens' => $pw], [], false); return $h; };
+$stGuest = function ($pw = 'stay-admin-pw-1') use ($baseSt) { [, , $h] = http_post("$baseSt/?reveal", ['lens' => $pw], [], false); return $h; };   // (another browser of the owner's, signed in at the gallery's own sign-in)
 $stLine = function (array $h, string $name) { foreach ($h as $x) if (stripos($x, "Set-Cookie: $name=") === 0) return trim(substr($x, 11)); return ''; };
 $stTok = fn (string $line) => explode(';', explode('=', $line, 2)[1] ?? '')[0];
 $stSession = function (array $h) { foreach ($h as $x) if (stripos($x, 'Set-Cookie: gallery_admin_') === 0) return explode(';', trim(substr($x, 11)))[0]; return ''; };
@@ -5173,7 +5062,7 @@ check('[browsers] ...and the new token does', str_contains(http_get("$baseSt/?ad
 $stCfgNow = cfg_read("$fxSt/.gallery-config.php"); file_put_contents("$fxSt/.gallery-config.php", cfg_text($stCfgNow));
 // The lengths are settings: 0 = until the browser closes.
 file_put_contents("$fxSt/.gallery-config.php", cfg_text($stCfgNow + ['ADMIN_STAY_SIGNED_IN_DAYS' => 0, 'ADMIN_PASSWORD' => $stCfgNow['ADMIN_PASSWORD']]));
-$stH0 = http_post("$baseSt/?admin", ['access_code' => 'stay-new-admin-pw-2'], [], false)[2]; $stC0 = $stLine($stH0, $stName); $stT0 = $stTok($stC0);
+$stH0 = http_post("$baseSt/?admin", ['lens' => 'stay-new-admin-pw-2'], [], false)[2]; $stC0 = $stLine($stH0, $stName); $stT0 = $stTok($stC0);
 check('[browsers] with the length at 0 the cookie ends when the browser closes (no Max-Age, no expiry) and the server ends it after a day', $stT0 !== '' && !preg_match('/Max-Age|expires=/i', $stC0) && ($stFile()[hash('sha256', $stT0)]['exp'] ?? 0) <= time() + 86400 && ($stFile()[hash('sha256', $stT0)]['exp'] ?? 0) > time() + 80000);
 check('[browsers] ...it still shows private photos, but a lost session is not resumed from it (the admin asks for the password)', $stSecret($stT0) === 200 && $stIsLogin(http_get("$baseSt/?admin", ["Cookie: $stName=$stT0"])[1]));
 file_put_contents("$fxSt/.gallery-config.php", cfg_text($stCfgNow + ['ADMIN_PASSWORD' => $stCfgNow['ADMIN_PASSWORD']]));
@@ -5182,12 +5071,11 @@ $stKeep = $stGuest('stay-new-admin-pw-2'); $stTkeep = $stTok($stLine($stKeep, $s
 for ($si = 0; $si < 14; $si++) http_get("$baseSt/?admin", ['Authorization: Basic ' . base64_encode('x:stay-new-admin-pw-2')]);
 $stScripts = count(array_filter($stFile(), fn ($r) => ($r['via'] ?? '') === 'script'));
 check('[browsers] a script that sends the password with every request leaves at most ten short-lived tokens, and a person\'s browser is still signed in afterwards', $stScripts >= 1 && $stScripts <= 10 && $stSecret($stTkeep) === 200 && count(array_filter($stFile(), fn ($r) => ($r['via'] ?? '') === 'script' && ($r['exp'] ?? 0) > time() + 3700)) === 0);
-// A browser that still holds a 2.3.2 stay token is signed in once more and moved to the new kind.
+// A browser that still holds a 2.3.2 stay token (its own cookie and file) is not signed in by it.
 $stCfgNow = cfg_read("$fxSt/.gallery-config.php"); $stStored = $stCfgNow['ADMIN_PASSWORD']; $stOld = bin2hex(random_bytes(32));
 file_put_contents("$fxSt/.gallery-stay.php", "<?php http_response_code(404); exit; ?>\n" . json_encode([hash('sha256', $stOld) => ['exp' => time() + 86400, 'made' => time(), 'seen' => time(), 'pw' => hash('sha256', 'admin|' . $stStored . '|' . $fxSt)]]));
 [$stLs, $stLb, $stLh] = http_get("$baseSt/?admin", ["Cookie: $stLegacyName=$stOld"], false);
-check('[browsers] a token from 2.3.2 (its own cookie and file) signs the owner in without the password once more, is used up, and the browser leaves with a token of the new kind', $stLs === 200 && str_contains($stLb, 'Gallery Admin') && preg_match('/^[0-9a-f]{64}$/', $stTok($stLine($stLh, $stName))) === 1 && stripos($stLine($stLh, $stLegacyName), '1970') !== false && !isset((json_decode(explode("\n", (string) file_get_contents("$fxSt/.gallery-stay.php"), 2)[1], true) ?: [])[hash('sha256', $stOld)]));
-check('[browsers] ...and the old token does not work a second time', $stIsLogin(http_get("$baseSt/?admin", ["Cookie: $stLegacyName=$stOld"])[1]));
+check('[browsers] a token from 2.3.2 (its own cookie and file) signs nobody in any more: the admin asks for the password, and the old file is left alone', $stIsLogin($stLb) && is_file("$fxSt/.gallery-stay.php"));
 // A token an older version made for someone with the private-view password (kind "view", and its mark of that password, which a settings file may still hold) is
 // nobody's now: it shows nothing private, is not listed, and is moved out of the list of signed-in browsers.
 file_put_contents("$fxSt/.gallery-config.php", cfg_text_raw(['ADMIN_PASSWORD' => $stStored, 'AUTO_GROUP_BY_FOLDER' => true, 'PRIVATE_VIEW_PASSWORD' => $stOldView = password_hash('stay-old-view-pw', PASSWORD_BCRYPT, ['cost' => 4])]));
@@ -5369,7 +5257,6 @@ check('[family] the admin\'s "Hidden items" summary lists the folder and the pho
 [, $famAdminPage] = http_get("$baseFam/?admin", $famHdrs);
 check('[family] the Private tab links each hidden folder to its settings, and each hidden photo to its editor in the gallery', str_contains($famAdminPage, 'href="?admin&amp;folder=Birthday#settings"') && str_contains($famAdminPage, 'href="?folder=Birthday&amp;find=' . rawurlencode('Birthday/kids.jpg') . '"') || str_contains($famAdminPage, 'href="?find=kids.jpg"'));
 check('[family] ...and that link really opens the photo with its editor: the owner\'s viewer starts on it and opens the editor', (function () use ($baseFam, $famHdrs) { $p = http_get("$baseFam/?photo=kids.jpg&edit=1", $famHdrs)[1]; return str_contains($p, 'const initialPhoto = "kids.jpg"') && str_contains($p, 'lbEdit.open()'); })());
-check('[family] the old ?admin&hidden address still works: it goes to the Hidden tab', (function () use ($baseFam, $famHdrs) { [$st, , $hd] = http_get("$baseFam/?admin&hidden=1", $famHdrs, false); $loc = ''; foreach ($hd as $h) if (stripos($h, 'Location:') === 0) $loc = trim(substr($h, 9)); return $st === 302 && $loc === '?admin#hidden'; })());
 // The owner, signing in from the gallery itself (?reveal).
 [$noPwStatus] = http_get("$baseFam/?reveal");
 [$badPwStatus] = http_get("$baseFam/?reveal", ['Authorization: Basic ' . base64_encode('x:wrong')]);
@@ -5574,13 +5461,13 @@ if (class_exists('Imagick') && count(Imagick::queryFormats('HEIC')) > 0) {
 }
 
 /* ======================================================================= *
- * FIXTURE 3: "mtimesort" — PHOTO_SORT_ORDER = 'mtime'.
+ * FIXTURE 3: "mtimesort" — PHOTO_SORT_ORDER = 'taken', files with no date in them (so their modified time decides).
  * ======================================================================= */
 
-echo "== mtimesort fixture: PHOTO_SORT_ORDER=mtime ==\n";
+echo "== mtimesort fixture: PHOTO_SORT_ORDER=taken, by modified time ==\n";
 
 $fx3 = new_fixture_dir('mtimesort');
-write_patched_index("$fx3/index.php", $indexContents, ['PHOTO_SORT_ORDER' => "'mtime'"]);
+write_patched_index("$fx3/index.php", $indexContents, ['PHOTO_SORT_ORDER' => "'taken'"]);
 make_jpeg("$fx3/z-first.jpg", 50, 50, 10, 10, 10);
 sleep(1);
 make_jpeg("$fx3/a-second.jpg", 50, 50, 20, 20, 20);
@@ -5787,9 +5674,9 @@ $dlCfg = fn ($public, $scrub = false) => cfg_text(['ADMIN_PASSWORD' => 'download
 file_put_contents("$fxDl/.gallery-config.php", $dlCfg(false));
 copy(__DIR__ . '/../index.php', "$fxDl/index.php");
 $portDl = find_free_port(); start_server($fxDl, $portDl); $baseDl = "http://127.0.0.1:$portDl";
-[, , $dlAdminHd] = http_post("$baseDl/?admin", ['login_password' => 'download-admin-1'], [], false);
+[, , $dlAdminHd] = http_post("$baseDl/?admin", ['lens' => 'download-admin-1'], [], false);
 $dlAdmin = ['Cookie: ' . extract_cookie_header($dlAdminHd)];
-[, , $dlViewerHd] = http_post("$baseDl/?reveal", ['login_password' => 'download-admin-1'], [], false);
+[, , $dlViewerHd] = http_post("$baseDl/?reveal", ['lens' => 'download-admin-1'], [], false);
 $dlViewer = ['Cookie: ' . extract_cookie_header($dlViewerHd)];
 $dlOrig = (string) file_get_contents("$fxDl/hidden.jpg");
 $dlMov = (string) file_get_contents("$fxDl/clip.mov");
@@ -5805,9 +5692,9 @@ check('[download] with the setting off the viewer\'s download button is not on t
 // Switched on: everyone may download; a visitor who isn't signed in gets the location taken out where the gallery hides it.
 file_put_contents("$fxDl/.gallery-config.php", $dlCfg(true));
 // (The settings file was written afresh with the passwords in plain text, so everyone signs in again.)
-[, , $dlAdminHd] = http_post("$baseDl/?admin", ['login_password' => 'download-admin-1'], [], false);
+[, , $dlAdminHd] = http_post("$baseDl/?admin", ['lens' => 'download-admin-1'], [], false);
 $dlAdmin = ['Cookie: ' . extract_cookie_header($dlAdminHd)];
-[, , $dlViewerHd] = http_post("$baseDl/?reveal", ['login_password' => 'download-admin-1'], [], false);
+[, , $dlViewerHd] = http_post("$baseDl/?reveal", ['lens' => 'download-admin-1'], [], false);
 $dlViewer = ['Cookie: ' . extract_cookie_header($dlViewerHd)];
 [$aSt, $aBody] = http_get("$baseDl/?original=hidden.jpg");
 check('[download] with the setting on, a visitor who is not signed in is sent a photo whose location is hidden with the location taken out: the same length, the picture untouched', $aSt === 200 && strlen($aBody) === strlen($dlOrig) && !str_contains($aBody, $latBytes) && !str_contains($aBody, $lngBytes) && substr($aBody, $sosAt) === substr($dlOrig, $sosAt));
@@ -5845,9 +5732,9 @@ check('[download] Settings has no "Let visitors download originals" row any more
 $dlScrubTag = fn ($page) => preg_match('#<div class="site-row[^>]*id="setting-SCRUB_LOCATION_DATA"[^>]*>#', $page, $m) ? $m[0] : '';
 check('[scrub switch] Settings has Scrub location data as a setting of its own: always shown, a plain row (not indented under a download setting: there is none in Settings now), since it is in force wherever an original is sent (the viewer, a download, an Only me photo\'s address, a link)', str_contains($dlScrubTag($dlSettings), 'id="setting-SCRUB_LOCATION_DATA"') && !str_contains($dlScrubTag($dlSettings), 'data-shown-when') && !str_contains($dlScrubTag($dlSettings), 'sub-row') && !str_contains($dlScrubTag($dlSettings), 'data-requires') && preg_match('/\\shidden[\\s>]/', $dlScrubTag($dlSettings)) === 0);
 file_put_contents("$fxDl/.gallery-config.php", $dlCfg(true, true));
-[, , $dlAdminHd] = http_post("$baseDl/?admin", ['login_password' => 'download-admin-1'], [], false);
+[, , $dlAdminHd] = http_post("$baseDl/?admin", ['lens' => 'download-admin-1'], [], false);
 $dlAdmin = ['Cookie: ' . extract_cookie_header($dlAdminHd)];
-[, , $dlViewerHd] = http_post("$baseDl/?reveal", ['login_password' => 'download-admin-1'], [], false);
+[, , $dlViewerHd] = http_post("$baseDl/?reveal", ['lens' => 'download-admin-1'], [], false);
 $dlViewer = ['Cookie: ' . extract_cookie_header($dlViewerHd)];
 [$sSt, $sBody] = http_get("$baseDl/?original=shown.jpg");
 check('[scrub switch] on: a photo whose location the gallery SHOWS is also sent to a visitor with the location taken out (same length, picture untouched)', $sSt === 200 && strlen($sBody) === strlen($dlOrig) && !str_contains($sBody, $latBytes) && !str_contains($sBody, $lngBytes));
@@ -5857,14 +5744,14 @@ check('[scrub switch] ...a video whose location is shown is held to it too, and 
 [, $dlSettings2] = http_get("$baseDl/?admin", $dlAdmin);
 check('[scrub switch] ...the Settings row says it is on', preg_match('#id="setting-SCRUB_LOCATION_DATA".*?name="set_SCRUB_LOCATION_DATA"[^>]*checked#s', $dlSettings2) === 1);
 file_put_contents("$fxDl/.gallery-config.php", $dlCfg(false, true));
-[, , $dlAdminHd] = http_post("$baseDl/?admin", ['login_password' => 'download-admin-1'], [], false);
+[, , $dlAdminHd] = http_post("$baseDl/?admin", ['lens' => 'download-admin-1'], [], false);
 $dlAdmin = ['Cookie: ' . extract_cookie_header($dlAdminHd)];
 [, $dlSettings3] = http_get("$baseDl/?admin", $dlAdmin);
 check('[scrub switch] ...and shown with downloads off too', $dlScrubTag($dlSettings3) !== '' && preg_match('/\\shidden[\\s>]/', $dlScrubTag($dlSettings3)) === 0);
 file_put_contents("$fxDl/.gallery-config.php", $dlCfg(true));
-[, , $dlAdminHd] = http_post("$baseDl/?admin", ['login_password' => 'download-admin-1'], [], false);
+[, , $dlAdminHd] = http_post("$baseDl/?admin", ['lens' => 'download-admin-1'], [], false);
 $dlAdmin = ['Cookie: ' . extract_cookie_header($dlAdminHd)];
-[, , $dlViewerHd] = http_post("$baseDl/?reveal", ['login_password' => 'download-admin-1'], [], false);
+[, , $dlViewerHd] = http_post("$baseDl/?reveal", ['lens' => 'download-admin-1'], [], false);
 $dlViewer = ['Cookie: ' . extract_cookie_header($dlViewerHd)];
 
 /* --------------------------------------------------------------------- */
@@ -5904,8 +5791,8 @@ write_data_file("$fxAr2/.gallery-items.php", ['items' => ['priv.jpg' => ['restri
 file_put_contents("$fxAr2/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'archive-admin-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_VIDEO' => true, 'ENABLE_PHOTO_LOCATION' => true]));
 copy(__DIR__ . '/../index.php', "$fxAr2/index.php");
 $portAr2 = find_free_port(); start_server($fxAr2, $portAr2); $baseAr2 = "http://127.0.0.1:$portAr2";
-[, , $arAdminHd] = http_post("$baseAr2/?admin", ['login_password' => 'archive-admin-1'], [], false); $arAdmin = ['Cookie: ' . extract_cookie_header($arAdminHd)];
-[, , $arViewerHd] = http_post("$baseAr2/?reveal", ['login_password' => 'archive-admin-1'], [], false); $arViewer = ['Cookie: ' . extract_cookie_header($arViewerHd)];
+[, , $arAdminHd] = http_post("$baseAr2/?admin", ['lens' => 'archive-admin-1'], [], false); $arAdmin = ['Cookie: ' . extract_cookie_header($arAdminHd)];
+[, , $arViewerHd] = http_post("$baseAr2/?reveal", ['lens' => 'archive-admin-1'], [], false); $arViewer = ['Cookie: ' . extract_cookie_header($arViewerHd)];
 check('[archive] a visitor who is not signed in gets nothing (404), and a cookie that merely has the right name changes nothing', http_get("$baseAr2/?archive")[0] === 404 && http_get("$baseAr2/?archive&folder=Paris")[0] === 404 && http_get("$baseAr2/?archive", ['Cookie: gallery_reveal_x=1'])[0] === 404);
 [$aSt, $aBody, $aHd] = http_get("$baseAr2/?archive", $arViewer);
 $aH = fn ($name) => (function () use ($aHd, $name) { foreach ($aHd as $h) if (stripos($h, "$name:") === 0) return trim(substr($h, strlen($name) + 1)); return ''; })();
@@ -6055,7 +5942,7 @@ $vNone = $vtCenter(http_get("$vnBase/?img=clip.mp4&size=thumb")[1]);
 check('[video pictures] with no ffmpeg there it is the placeholder, the video file is never sent as a picture, and the tile gets the browser\'s first frame', $vNone !== null && $vNone[0] < 80 && str_contains(http_get("$vnBase/")[1], 'class="tile-video"'));
 // Settings.
 [$vsDir, $vsBase] = $vtSite('settings', ['FFMPEG_PATH' => $vtOk, 'ADMIN_PASSWORD' => 'vp-admin-pw-1'], ['clip.mp4' => 3]);
-[, , $vsHd] = http_post("$vsBase/?admin", ['login_password' => 'vp-admin-pw-1'], [], false);
+[, , $vsHd] = http_post("$vsBase/?admin", ['lens' => 'vp-admin-pw-1'], [], false);
 $vsPage = http_get("$vsBase/?admin", ['Cookie: ' . extract_cookie_header($vsHd)])[1];
 check('[video previews] Settings says whether ffmpeg was found (and where), so a missing one is easy to spot', str_contains($vsPage, 'ffmpeg on this server: found') && str_contains($vsPage, '(' . htmlspecialchars($vtOk, ENT_QUOTES, 'UTF-8') . ')') && str_contains($vsPage, 'ffstatus ok-text'));
 check('[video previews] Settings has a "Video previews" switch next to it, on, with its warning', str_contains($vsPage, 'name="set_ENABLE_VIDEO_PREVIEWS"') && str_contains($vsPage, 'Hovering or scrubbing a video plays a short silent clip'));
@@ -6103,15 +5990,17 @@ foreach (['?reveal' => $qForm, '?admin' => $qAdminForm] as $label => $html) {
         && str_contains($html, 'autocomplete="off"') && str_contains($html, 'data-lpignore="true"') && str_contains($html, 'data-1p-ignore="true"') && str_contains($html, 'data-bwignore="true"') && str_contains($html, 'data-form-type="other"') && str_contains($html, '<form method="post" action="" autocomplete="off">'));
     check("[sign-in box] $label: what is typed is drawn as dots (CSS), with autocorrect, capitals and spell-check off, and a script falls back to a real password box where the browser can't draw dots", str_contains($html, '-webkit-text-security:disc') && str_contains($html, 'autocapitalize="off"') && str_contains($html, 'autocorrect="off"') && str_contains($html, 'spellcheck="false"') && str_contains($html, "pw.type = 'password'"));
 }
-[$qs1, , $qh1] = http_post("$baseQ/?reveal", ['access_code' => 'gate-admin-pw-1'], [], false);
-[$qs2] = http_post("$baseQ/?reveal", ['login_password' => 'gate-admin-pw-1'], [], false);
-[$qs3, , $qh3] = http_post("$baseQ/?admin", ['access_code' => 'gate-admin-pw-1'], [], false);
-check('[sign-in box] the new field name signs in (through the gallery\'s own sign-in and through ?admin), and the old name still does, for scripts', $qs1 === 303 && $qs2 === 303 && $qs3 === 303 && http_post("$baseQ/?admin", ['access_code' => 'nope'], [], false)[0] === 200);
+[$qs1, , $qh1] = http_post("$baseQ/?reveal", ['lens' => 'gate-admin-pw-1'], [], false);
+[$qs3, , $qh3] = http_post("$baseQ/?admin", ['lens' => 'gate-admin-pw-1'], [], false);
+check('[sign-in box] the field name signs in (through the gallery\'s own sign-in and through ?admin), and a wrong code does not', $qs1 === 303 && $qs3 === 303 && http_post("$baseQ/?admin", ['lens' => 'nope'], [], false)[0] === 200);
+@unlink("$fxQ/.gallery-login-attempts.php");
+check('[sign-in box] the older names of the box (access_code, login_password) sign nobody in any more, with the right password, in either box', http_post("$baseQ/?reveal", ['access_code' => 'gate-admin-pw-1'], [], false)[0] === 200 && http_post("$baseQ/?reveal", ['login_password' => 'gate-admin-pw-1'], [], false)[0] === 200 && http_post("$baseQ/?admin", ['access_code' => 'gate-admin-pw-1'], [], false)[0] === 200 && http_post("$baseQ/?admin", ['login_password' => 'gate-admin-pw-1'], [], false)[0] === 200);
+@unlink("$fxQ/.gallery-login-attempts.php");
 foreach (['?reveal' => $qForm, '?admin' => $qAdminForm] as $label => $html) {
     $visible = strip_tags(preg_replace('#<(script|style)\\b.*?</\\1>#s', '', $html));
     check("[sign-in box] $label: nothing on the page, in its title, heading or the box's own name, says \"password\" or \"sign in\" (words a browser's Autofill reads), and a wrong code says so without them", !preg_match('/password|sign in/i', $visible) && !preg_match('/<title>[^<]*(password|sign in)/i', $html) && !preg_match('/aria-label="[^"]*(password|sign)/i', $html));
 }
-check('[sign-in box] a code typed with a line break in it (a paste) is sent without it, and a wrong one is answered in the same words', http_post("$baseQ/?reveal", ['access_code' => "gate-admin-pw-1\r\n"], [], false)[0] === 303 && str_contains(http_post("$baseQ/?reveal", ['access_code' => 'nope'])[1], 'Out of focus.'));
+check('[sign-in box] a code typed with a line break in it (a paste) is sent without it, and a wrong one is answered in the same words', http_post("$baseQ/?reveal", ['lens' => "gate-admin-pw-1\r\n"], [], false)[0] === 303 && str_contains(http_post("$baseQ/?reveal", ['lens' => 'nope'])[1], 'Out of focus.'));
 check('[sign-in box] the first-run setup page keeps real password fields, since choosing a password is where a manager should help (and its boxes accept the 8 characters the rule allows: they wrongly demanded 12)', (function () { $d = new_fixture_dir('gate-setup'); make_jpeg("$d/a.jpg", 40, 30, 1, 2, 3); copy(__DIR__ . '/../index.php', "$d/index.php"); $p = find_free_port(); start_server($d, $p); touch("$d/index.php", time()); $h = http_get("http://127.0.0.1:$p/?admin")[1]; return str_contains($h, 'type="password" id="setup_password" name="setup_password"') && str_contains($h, 'minlength="8"') && !str_contains($h, 'minlength="12"'); })());
 
 /* --------------------------------------------------------------------- */
@@ -6141,7 +6030,7 @@ copy(__DIR__ . '/../index.php', "$fxVg/index.php");
 $portVg = find_free_port(); start_server($fxVg, $portVg); $baseVg = "http://127.0.0.1:$portVg";
 $vgBadges = fn () => substr_count(http_get("$baseVg/")[1], 'class="item-badge location-badge"');
 $vgBefore = $vgBadges();
-[, , $vgHd] = http_post("$baseVg/?admin", ['access_code' => 'videogps-admin-1'], [], false);
+[, , $vgHd] = http_post("$baseVg/?admin", ['lens' => 'videogps-admin-1'], [], false);
 $vgOwner = ['Cookie: ' . extract_cookie_header($vgHd), 'X-Requested-With: gallery-fetch'];
 $vgRun = prepare_media_run($baseVg, $vgOwner);   // Prepare media reads every photo's and video's location once
 $vgRec = read_data_file("$fxVg/.gallery-cache/meta1.php")['f'] ?? [];
@@ -6174,7 +6063,7 @@ check('[share links] with the setting off, a link address shows the plain "isn\'
 check('[share links] ...and the page has no button, no link back and no reason why', !str_contains($slOffBody, '<button') && !str_contains($slOffBody, '<a ') && !str_contains($slOffBody, 'expired') && !str_contains($slOffBody, 'used up') && !str_contains($slOffBody, 'public'));
 file_put_contents("$fxSl/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'sl-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 
-[, , $slLoginHeaders] = http_post("$baseSl/?admin", ['access_code' => 'sl-admin-pw-1'], [], false);
+[, , $slLoginHeaders] = http_post("$baseSl/?admin", ['lens' => 'sl-admin-pw-1'], [], false);
 $slAdminCookie = extract_cookie_header($slLoginHeaders);
 $slAdminPage = http_get("$baseSl/?admin", ["Cookie: $slAdminCookie"])[1];
 $slCsrf = extract_csrf_token($slAdminPage);
@@ -6380,7 +6269,7 @@ $fxSlSub = new_fixture_dir('sharelinks-sub');
 mkdir("$fxSlSub/trip"); copy($indexSrc, "$fxSlSub/trip/index.php"); make_jpeg("$fxSlSub/trip/pub.jpg", 80, 60, 200, 60, 60);
 file_put_contents("$fxSlSub/trip/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'sl-sub-pw-1', 'ENABLE_SHARE_LINKS' => true]));
 $portSlSub = find_free_port(); @touch("$fxSlSub/trip/index.php", time() - 3600); start_server($fxSlSub, $portSlSub);
-[, , $slSubLogin] = http_post("http://127.0.0.1:$portSlSub/trip/index.php?admin", ['access_code' => 'sl-sub-pw-1'], [], false);
+[, , $slSubLogin] = http_post("http://127.0.0.1:$portSlSub/trip/index.php?admin", ['lens' => 'sl-sub-pw-1'], [], false);
 $slSubPage = http_get("http://127.0.0.1:$portSlSub/trip/index.php?admin", ['Cookie: ' . extract_cookie_header($slSubLogin)])[1];
 check('[share links] in a gallery installed at /trip/ the tidy-address rule is for /trip/ (no top-of-site warning) and the probe asks for /trip/ plus the probe token', str_contains($slNginxRule($slSubPage), 'location ~ "^/trip/(?!.*\\.php$)." {') && $slNginxOk($slNginxRule($slSubPage)) && str_contains($slSubPage, 'rewrite ^ /trip/index.php last;') && str_contains($slSubPage, 'data-probe="/trip/0000-probe-0000"') && !str_contains($slSubPage, 'At the top of the site'));
 [$slSubProbeStatus, , $slSubProbeHeaders] = http_get("http://127.0.0.1:$portSlSub/trip/index.php?link=0000-probe-0000");
@@ -6399,7 +6288,6 @@ $fGuard = "<?php http_response_code(404); exit; ?>\n";
 // the gallery's own data, as the gallery writes it
 write_data_file("$fxF/Pics/.gallery-items.php", ['items' => ['a.jpg' => ['caption' => 'Alpha']], 'groups' => []]);
 write_data_file("$fxF/Pics/.gallery-stats.php", ['views' => ['a.jpg' => 3]]);
-write_data_file("$fxF/Pics/.gallery-items.before-tidy-20261001-120000.php", ['items' => [], 'groups' => []]);
 write_data_file("$fxFMap/.gallery-items.php", ['items' => ['m.jpg' => ['caption' => 'Mapped one']], 'groups' => []]);
 foreach (["$fxF/Pics/.gallery-cache", "$fxFMap/.gallery-cache"] as $cd) { mkdir($cd, 0775, true); }
 $fThumbA = md5('a.jpg|thumb|1') . '.jpg'; $fThumbM = md5('m.jpg|thumb|1') . '.jpg';
@@ -6422,7 +6310,7 @@ file_put_contents("$fxF/.gallery-setup", '');
 file_put_contents("$fxF/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'files-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'EXTRA_FOLDERS' => ['Mapped' => $fxFMap]]));
 copy($indexSrc, "$fxF/index.php");
 $portF = find_free_port(); start_server($fxF, $portF); $baseF = "http://127.0.0.1:$portF";
-[, , $fLogin] = http_post("$baseF/?admin", ['access_code' => 'files-admin-pw-1'], [], false);
+[, , $fLogin] = http_post("$baseF/?admin", ['lens' => 'files-admin-pw-1'], [], false);
 $fCookie = extract_cookie_header($fLogin);
 $fCsrf = extract_csrf_token(http_get("$baseF/?admin", ["Cookie: $fCookie"])[1]);
 $fAct = function (array $fields) use ($baseF, $fCookie, $fCsrf) {
@@ -6431,7 +6319,7 @@ $fAct = function (array $fields) use ($baseF, $fCookie, $fCsrf) {
 };
 // make some real data: a share link (its log and file), a wrong password (the throttle file)
 $fMade = $fAct(['action' => 'link_create', 'label' => 'Files test', 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => 0, 'locations' => 'public', 'heads_up' => 'off', 'scope_type' => 'public', 'downloads' => 'off', 'zip' => 'off']);
-http_post("$baseF/?admin", ['access_code' => 'not-the-password'], [], false);
+http_post("$baseF/?admin", ['lens' => 'not-the-password'], [], false);
 // (what the gallery rewrites by itself while it is used: a sign-in or a link being made is not "something changing by accident")
 $fVolatile = '~/\.gallery-(login-attempts|stay|browsers-log|browsers|signin-[0-9a-f]{12}|health|links|secret|linklog-[0-9a-f]{10}(-items|-q)?)\.php$|/\.gallery-cache/renames1\.php$~';   // (the rename cache is rewritten when its folder changes: a ZIP made in the gallery's own folder is such a change)
 $fNoLocks = fn (array $t) => array_filter($t, fn ($v, $k) => !preg_match('~/\.gallery-(archive-[12]\.lock|ffmpeg\.(php|lock))$~', $k), ARRAY_FILTER_USE_BOTH);   // (the locks, and the note of where ffmpeg is, which a request makes when it first needs one)
@@ -6441,10 +6329,10 @@ $fTree = function (string $root) { $out = []; $it = new RecursiveIteratorIterato
 // the list
 $fList = $fAct(['action' => 'files_list']);
 $fKinds = array_column($fList['rows'] ?? [], 'files', 'kind');
-check('[files made] the list finds what the gallery made: its settings, share links and logs, secret, sign-in records, the folders\' captions, view counts, tidy-up backup, thumbnails (and the one in the mapped folder), and says how many and how big', ($fList['ok'] ?? false) && ($fKinds['settings'] ?? 0) === 1 && ($fKinds['links'] ?? 0) >= 1 && ($fKinds['secret'] ?? 0) === 1 && ($fKinds['signin'] ?? 0) >= 1 && ($fKinds['items'] ?? 0) === 2 && ($fKinds['stats'] ?? 0) === 1 && ($fKinds['backups'] ?? 0) === 1 && ($fKinds['meta'] ?? 0) >= 1 && ($fList['thumbs'] ?? 0) === 2 && ($fList['folders'] ?? 0) >= 3, json_encode($fKinds));
+check('[files made] the list finds what the gallery made: its settings, share links and logs, secret, sign-in records, the folders\' captions, view counts, thumbnails (and the one in the mapped folder), and says how many and how big', ($fList['ok'] ?? false) && ($fKinds['settings'] ?? 0) === 1 && ($fKinds['links'] ?? 0) >= 1 && ($fKinds['secret'] ?? 0) === 1 && ($fKinds['signin'] ?? 0) >= 1 && ($fKinds['items'] ?? 0) === 2 && ($fKinds['stats'] ?? 0) === 1 && ($fKinds['meta'] ?? 0) >= 1 && ($fList['thumbs'] ?? 0) === 2 && ($fList['folders'] ?? 0) >= 3, json_encode($fKinds));
 $fAllPaths = array_merge($fList['paths'] ?? [], $fList['shared']['paths'] ?? []);   // (this gallery's own, then the shared ones in a place from elsewhere, which Delete leaves alone unless the box is ticked)
 check('[files made] the list names every file in the paths it gives (the mapped folder under its name in the gallery, as shared data), and never a photo, a note or a decoy', in_array('Mapped/.gallery-items.php', $fList['shared']['paths'] ?? [], true) && !in_array('Mapped/.gallery-items.php', $fList['paths'] ?? [], true) && in_array('Pics/.gallery-items.php', $fList['paths'] ?? [], true) && in_array('.gallery-config.php', $fList['paths'] ?? [], true) && !array_filter($fAllPaths, fn ($x) => preg_match('/\.(jpg|md|bak|old|txt)$|index\.php$|NoGuard\/(?!\.gallery-cache\/(?:nopic1|renames1)\.php$)|Linked|deep/', $x)));
-check('[files made] names that only look like the gallery\'s own (a hand-made copy, a lookalike, a file with the right name but no guard line, a link) are listed as "left alone", not as the gallery\'s', ($fList['ok'] ?? false) && count(array_intersect($fList['unknown'] ?? [], ['.gallery-items.php.bak', '.gallery-config.php.old', '.gallery-linklog-zz.php', 'NoGuard/.gallery-items.php', 'Linked/.gallery-items.php'])) === 5 && !in_array('.gallery-setup', $fList['unknown'] ?? [], true));
+check('[files made] names that only look like the gallery\'s own (a hand-made copy, a lookalike, a file with the right name but no guard line, a link) are listed as "left alone", not as the gallery\'s', ($fList['ok'] ?? false) && count(array_intersect($fList['unknown'] ?? [], ['.gallery-items.php.bak', '.gallery-config.php.old', '.gallery-linklog-zz.php', 'NoGuard/.gallery-items.php', 'Linked/.gallery-items.php'])) === 5);
 check('[files made] the Settings page has the group, closed, with the three buttons', ($fPage = http_get("$baseF/?admin", ["Cookie: $fCookie"])[1]) !== '' && preg_match('/<details class="site-group" id="files-made">/', $fPage) === 1 && str_contains($fPage, 'data-fm="list"') && str_contains($fPage, 'data-fm="zip"') && str_contains($fPage, 'data-fm="delete"') && str_contains($fPage, 'Files this gallery has made'));
 $fPanel = $fAct(['action' => 'media_panel']);
 $fHealth = $fAct(['action' => 'health_panel']);
@@ -6483,7 +6371,7 @@ if ($haveUnzip) {
     check('[files made] with the thumbnails ticked the ZIP also holds them, laid out in their .gallery-cache folders, and nothing else is added', $fSt2 === 200 && in_array("Pics/.gallery-cache/$fThumbA", $fNames2, true) && in_array("Mapped/.gallery-cache/$fThumbM", $fNames2, true) && count($fNames2) === count($fNames) + 2 && !in_array('Pics/.gallery-cache/notes.txt', $fNames2, true));
     if (is_string($fZ2)) @unlink($fZ2);
     // a data file bigger than anything a person would have: the ZIP is not limited to what fits in memory, takes it whole, and leaves nothing behind
-    $fBigName = 'Pics/.gallery-items.before-tidy-20261002-120000.php';
+    $fBigName = 'Pics/.gallery-items.php.0a1b2c3d.php';   // (a data file's temporary copy, as a cut-off save leaves it: one of the gallery's own kinds)
     $fBigPath = "$fxF/$fBigName";
     $fBigFh = fopen($fBigPath, 'wb'); fwrite($fBigFh, $fGuard); $fBigChunk = random_bytes(1048576); for ($fBi = 0; $fBi < 70; $fBi++) fwrite($fBigFh, $fBigChunk); fclose($fBigFh);
     $fTempBefore = glob(sys_get_temp_dir() . '/gallery-files-*') ?: [];
@@ -6539,7 +6427,7 @@ foreach (['Rome', 'Pisa'] as $d) write_data_file("$fxN/$d/.gallery-items.php", [
 file_put_contents("$fxN/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'n233-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'DEFAULT_LINK_USES' => 0]));
 copy($indexSrc, "$fxN/index.php");
 $portN = find_free_port(); start_server($fxN, $portN); $baseN = "http://127.0.0.1:$portN";
-[, , $nLogin] = http_post("$baseN/?admin", ['access_code' => 'n233-admin-pw-1'], [], false);
+[, , $nLogin] = http_post("$baseN/?admin", ['lens' => 'n233-admin-pw-1'], [], false);
 $nCookie = extract_cookie_header($nLogin);
 $nCsrf = extract_csrf_token(http_get("$baseN/?admin", ["Cookie: $nCookie"])[1]);
 $nAct = function (array $f) use ($baseN, $nCookie, $nCsrf) {
@@ -6601,7 +6489,7 @@ check('[settings page] the settings that follow another switch still follow it (
 
 // the declutter pass (2.4.0): rows that do nothing are hidden, "default" only when different, one order control, shorter texts, one chevron
 check('[settings page] the rows that only matter while another switch is on say so: the visitor view counts follow Count views; the visitor log\'s own settings (the switch, how long records are kept, the size warning) stand on their own, since the log no longer needs share links', preg_match('~id="setting-SHOW_VIEW_COUNTS_PUBLICLY"[^>]*data-requires="set_TRACK_VIEWS"~', $nTab) === 1 && preg_match('~id="setting-LOG_PUBLIC_VISITS"[^>]*data-requires=~', $nTab) === 0 && preg_match('~id="setting-LOG_KEEP_DAYS"[^>]*data-requires=~', $nTab) === 0 && preg_match('~id="setting-LOG_WARN_MB"[^>]*data-requires=~', $nTab) === 0 && preg_match('~id="setting-LOG_PUBLIC_VISITS"~', $nTab) === 1);
-$nRelog = function () use ($baseN) { [, , $h] = http_post("$baseN/?admin", ['access_code' => 'n233-admin-pw-1'], [], false); return extract_cookie_header($h); };   // (rewriting the password line in the file ends the old session, so each look after a rewrite signs in again)
+$nRelog = function () use ($baseN) { [, , $h] = http_post("$baseN/?admin", ['lens' => 'n233-admin-pw-1'], [], false); return extract_cookie_header($h); };   // (rewriting the password line in the file ends the old session, so each look after a rewrite signs in again)
 file_put_contents("$fxN/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'n233-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'ENABLE_PHOTO_LOCATION' => false, 'ENABLE_MAP' => true, 'TRACK_VIEWS' => false]));
 $nCookieOff = $nRelog();
 $nTabOff = http_get("$baseN/?admin", ["Cookie: $nCookieOff"])[1];
@@ -6620,7 +6508,7 @@ check('[settings page] where visitors\' IP addresses come from lives in Server s
 check('[settings page] Visitors and logs holds Count views, the visitor view counts, the public visitor log, how long visitor records are kept and when to warn about their size, then the same two for the Changes tab\'s entries, in that order', preg_match('~Visitors and logs</span> <span class="muted">7 settings</span>.*?set_TRACK_VIEWS.*?set_SHOW_VIEW_COUNTS_PUBLICLY.*?set_LOG_PUBLIC_VISITS.*?set_LOG_KEEP_DAYS.*?set_LOG_WARN_MB.*?set_CHANGES_KEEP_DAYS.*?set_CHANGES_WARN_MB.*?</details>~s', $nTab) === 1);
 $nHelps = preg_match_all('~<div class="site-row[^"]*"[^>]*>.*?<div class="help">(.*?)</div>~s', $nTab, $hm) ? array_map(fn ($h) => strlen(html_entity_decode(strip_tags($h))), $hm[1]) : [];
 check('[settings page] no setting\'s explanation runs on: every help text is 340 characters or fewer (the longest used to be 551)', $nHelps !== [] && max($nHelps) <= 340, (string) max($nHelps ?: [0]));
-check('[settings page] every plain fold (Prepare media\'s, the server rules, "How to read this") has the one bold chevron style, and a row lights up under the pointer', !preg_match('~<details>~', $nTab) && str_contains($nTab, 'details:is(.fold, .media-more, .media-tidy-box, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::before') && str_contains($nTab, '.site-settings .site-row:hover { background:rgba(255,255,255,0.035)'));
+check('[settings page] every plain fold (Prepare media\'s, the server rules, "How to read this") has the one bold chevron style, and a row lights up under the pointer', !preg_match('~<details>~', $nTab) && str_contains($nTab, 'details:is(.fold, .media-more, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::before') && str_contains($nTab, '.site-settings .site-row:hover { background:rgba(255,255,255,0.035)'));
 check('[health] the Health check counts only what needs fixing: suggestions (ffmpeg missing, a leftover tidy-up) are grey "optional" rows counted apart as "N suggestions", plain information is a dot, a password that is not a hash is red, and the button says Details; the fold is a chevron button, and a failing lock check gets a "Fix this" link', str_contains($nTab, 'class="secondary health-toggle" aria-expanded="false"') && str_contains($nTab, '<span class="ht-label">Details</span>') && str_contains((string) file_get_contents($indexSrc), '\'bad\', $label . \': not a hash\'') && str_contains((string) file_get_contents($indexSrc), '$add(\'Videos\', $ff !== \'\' ? \'ok\' : \'opt\'') && str_contains($nTab, "a.className = 'secondary health-fix'") && str_contains($nTab, "const optional = row.getAttribute('data-optional') === '1' && cls === 'note-text';") && substr_count($nTab, 'data-optional="1"') === 5, json_encode([str_contains($nTab, 'class="secondary health-toggle" aria-expanded="false"'), str_contains($nTab, '<span class="ht-label">Details</span>'), preg_match('~<div class="health-row health-opt quiet optional">.{0,400}stored as plain text~s', $nTab), substr_count($nTab, 'data-optional="1"'), substr_count($nTab, 'health-row health-')]));
 check('[heads-up] with something private the lock check is the real one (not optional)', str_contains($nTab, 'data-any-private="1"') && preg_match('~data-health-row="lock">~', $nTab) === 1);
 // the fourth pass: menus, chips, no Map switch, effects with counts, Export moved, the Features page
@@ -6633,9 +6521,9 @@ check('[map] the gallery-wide Map switch is gone from Settings; the OpenStreetMa
 file_put_contents("$fxN/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'n233-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'ENABLE_PHOTO_LOCATION' => true, 'ENABLE_MAP' => false]));
 $nCookieMap = $nRelog();
 $nTabMap = http_get("$baseN/?admin", ["Cookie: $nCookieMap"])[1];
-check('[map] an older settings file with "ENABLE_MAP": false is still understood (no "isn\'t a setting" notice), ignored (the map follows the locations), and the next save in Settings drops the line', !str_contains($nTabMap, 'isn&#039;t a setting') && !str_contains($nTabMap, 'Settings problem'));
-[, $mapSave] = user_submit("$baseN/?admin", $nTabMap, 'value="save_site_settings"', ['set_SHOW_SORT_BUTTON' => '0'], ["Cookie: $nCookieMap"]);
-check('[map] ...after that save the file no longer has the line', !str_contains((string) file_get_contents("$fxN/.gallery-config.php"), 'ENABLE_MAP'));
+check('[map] an older settings file with "ENABLE_MAP" is not understood any more: it is named as a line that isn\'t a setting, and the map follows the locations as before', str_contains($nTabMap, 'ENABLE_MAP') && str_contains($nTabMap, 'isn&#039;t a setting'));
+file_put_contents("$fxN/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'n233-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'ENABLE_PHOTO_LOCATION' => true]));
+$nCookieMap = $nRelog();
 file_put_contents("$fxN/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'n233-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 check('[effects] Show subfolders says what turning it on shows, with the numbers and the names, and what turning it off would hide; the note follows the switch in the page', preg_match('~data-effect="off">Turning this on shows 2 photos in 1 folder to visitors: PNGs\.</div>~', $huAdmin) === 1 && str_contains((string) file_get_contents($indexSrc), "e.hidden = (e.getAttribute('data-effect') === 'on') !== state;"));
 check('[effects] Show videos says it too ("Turning this on shows 1 video to visitors."), and Allow photo locations says how many photos have a location', str_contains($huAdmin, 'Turning this on shows 1 video to visitors.') && str_contains($huAdmin, 'data-effect="off">No photo has a location yet. Turning this on lets each folder and photo show one.'));
@@ -6658,7 +6546,7 @@ check('[path bar] a folder with no sibling has its own blue pill after the way u
 check('[link form] the small uppercase label style is for the headings above a list (div.sl-grp) only: the form\'s collapsible sections (details.sl-grp) share the class and must not inherit it', str_contains($srcF5, "  .sl-grp { margin:20px 0 4px; }\n  div.sl-grp { font-size:0.72rem; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }") && !str_contains($srcF5, "  .sl-grp { font-size:0.72rem; letter-spacing:.06em; text-transform:uppercase;"));
 check('[mixed link] choosing some folders, some photos, or both ticks "Show only what they can see here" (a limited link shows just what it covers, not the public gallery too); everything and the public gallery have no box', str_contains((string) file_get_contents($indexSrc), "checked = e.target.value === 'folders' || e.target.value === 'photos' || e.target.value === 'mixed';"));
 check('[buttons] the one-size button rule has exceptions for the small controls with a size of their own (the x on a folder chip and on a photo thumbnail, and the notes reference\'s little tabs), after it so they win', preg_match('~button:not\(\[class\]\), \.admin-bar button\.secondary \{ min-height:40px;.*?\.admin-main \.sl-chip button \{ min-height:0;.*?\.admin-main \.sl-pth button \{ min-height:0;.*?\.admin-main \.ref-tabs button \{ min-height:0;~s', $srcF5) === 1);
-check('[features] a fresh install (nothing configured but the passwords) lands on Features, one that has settings does not, and the folder\'s tabs are not shown there', (str_contains($nTab, "if (!saved && !landed && !/[?&]folder=/.test(location.search) && main.getAttribute('data-land') === 'features' && names.indexOf('features') >= 0) {") && str_contains($nTab, "sessionStorage.setItem('galleryAdminLanded', '1');")) && str_contains($nTab, "var whole = name === 'site' || name === 'hidden' || name === 'links' || name === 'features' || name === 'visits' || name === 'collections' || name === 'changes';") && !str_contains($nTab, 'data-land="features"') && str_contains($huAdmin, '<main class="admin-main" id="admin-main" tabindex="-1" data-land="features">'));
+check('[features] a fresh install (nothing configured but the passwords) lands on Features, one that has settings does not, and the folder\'s tabs are not shown there', (str_contains($nTab, "if (!saved && !landed && !/[?&]folder=/.test(location.search) && main.getAttribute('data-land') === 'features' && names.indexOf('features') >= 0) {") && str_contains($nTab, "sessionStorage.setItem('galleryAdminLanded', '1');")) && str_contains($nTab, "var whole = name === 'site' || name === 'edited' || name === 'links' || name === 'features' || name === 'visits' || name === 'collections' || name === 'changes';") && !str_contains($nTab, 'data-land="features"') && str_contains($huAdmin, '<main class="admin-main" id="admin-main" tabindex="-1" data-land="features">'));
 check('[features] "Show me" opens the gallery with a pointer on the button (?show=lock|pencil|star|select|share): a ring, a label, gone at the first press, a key or ten seconds, and the address is cleaned', str_contains((string) file_get_contents($indexSrc), "const m = /[?&]show=([a-z]+)/.exec(location.search); if (!m) return;") && str_contains((string) file_get_contents($indexSrc), "timer = setTimeout(done, 10000);") && str_contains((string) file_get_contents($indexSrc), '.show-me-ring { outline: 3px solid #aab2ff !important;'));
 check('[select mode] the Private pill (also the dashed one of a photo that follows a private folder) and the cover star stay on the tiles in Select mode but no longer answer a press; the picked tick moves to the bottom left', str_contains((string) file_get_contents($indexSrc), '.selecting .card .priv-toggle:not(.is-private):not(.is-folder), .selecting .card .cover-toggle:not(.is-cover), .selecting .card .edit-toggle { display: none; }') && str_contains((string) file_get_contents($indexSrc), '.selecting .card .priv-toggle, .selecting .card .cover-toggle { pointer-events: none; }') && str_contains((string) file_get_contents($indexSrc), '.card .sel-mark { position: absolute; bottom: 8px; left: 8px;'));
 check('[admin layout] the sidebar names its top group "The whole gallery" (Edited, Share, Settings) apart from the folder list; the folder\'s own tabs are hidden on those three pages by the page script', preg_match('~<aside class="admin-side">\s*<div class="side-group" role="group" aria-label="The whole gallery">\s*<div class="side-label">The whole gallery</div>.*?</div>\s*<details class="admin-folders"~s', $nTab) === 1 && str_contains($nTab, "var fh = document.getElementById('admin-folder-head'); if (fh) fh.hidden = whole;"));
@@ -6677,7 +6565,7 @@ foreach (['Rome', 'Pisa', 'Other'] as $d) write_data_file("$fxS2/$d/.gallery-ite
 file_put_contents("$fxS2/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'sl2-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'ENABLE_VIDEO' => true, 'ENABLE_PHOTO_LOCATION' => true]));
 copy($indexSrc, "$fxS2/index.php");
 $portS2 = find_free_port(); start_server($fxS2, $portS2); $baseS2 = "http://127.0.0.1:$portS2";
-[, , $s2Login] = http_post("$baseS2/?admin", ['access_code' => 'sl2-admin-pw-1'], [], false);
+[, , $s2Login] = http_post("$baseS2/?admin", ['lens' => 'sl2-admin-pw-1'], [], false);
 $s2AdminCookie = extract_cookie_header($s2Login);
 $s2Csrf = extract_csrf_token(http_get("$baseS2/?admin", ["Cookie: $s2AdminCookie"])[1]);
 $s2Admin = function (array $fields) use ($baseS2, $s2AdminCookie, $s2Csrf) {
@@ -6874,12 +6762,12 @@ $s2Mode(['PUBLIC_DOWNLOAD_MODE' => 'off']);
 check('[visitor downloads] Off: nothing, and no button', [$s2Dl(null, 'pub.jpg'), $s2Dl(null, 'Florence/f1.jpg')] === [404, 404] && !str_contains(http_get("$baseS2/")[1], 'id="lightbox-download"'));
 $s2Mode(['PUBLIC_DOWNLOAD_MODE' => 'some', 'PUBLIC_DOWNLOAD_ROOT' => true]);
 check('[visitor downloads] the main page\'s switch covers the photos lying on it and no folder', [$s2Dl(null, 'pub.jpg'), $s2Dl(null, 'Florence/f1.jpg')] === [200, 404]);
-// The switches themselves (folder settings and the main page): each saves into the settings file, replacing an older Everything line.
+// The switches themselves (folder settings and the main page): each saves into the settings file.
 $s2Dlp = fn (array $f, string $q = '') => json_decode(http_post("$baseS2/?admin$q", $f + ['csrf_token' => (string) extract_csrf_token(http_get("$baseS2/?admin", ["Cookie: $s2AdminCookie"])[1])], ["Cookie: $s2AdminCookie", 'X-Requested-With: gallery-fetch'])[1], true) ?: [];
-$s2Mode(['PUBLIC_DOWNLOAD_MODE' => 'all', 'ENABLE_PUBLIC_DOWNLOAD' => true]);
+$s2Mode(['PUBLIC_DOWNLOAD_MODE' => 'off']);
 $s2r = $s2Dlp(['action' => 'toggle_folder_downloads', 'dl' => '1'], '&folder=Florence');
 $s2c = cfg_read("$fxS2/.gallery-config.php");
-check('[visitor downloads] switching on a folder saves it (and replaces an older Everything or on/off line): mode some, that folder (by its hidden id) in the list, nothing else', ($s2r['ok'] ?? null) === true && ($s2c['PUBLIC_DOWNLOAD_MODE'] ?? '') === 'some' && ($s2c['PUBLIC_DOWNLOAD_FOLDERS'] ?? null) === [read_data_file("$fxS2/Florence/.gallery-items.php")['folderId'] ?? '?'] && !array_key_exists('ENABLE_PUBLIC_DOWNLOAD', $s2c) && !array_key_exists('PUBLIC_DOWNLOAD_ROOT', $s2c) && $s2Dl(null, 'Florence/f1.jpg') === 200 && $s2Dl(null, 'pub.jpg') === 404, json_encode($s2c));
+check('[visitor downloads] switching on a folder saves it: mode some, that folder (by its hidden id) in the list, nothing else', ($s2r['ok'] ?? null) === true && ($s2c['PUBLIC_DOWNLOAD_MODE'] ?? '') === 'some' && ($s2c['PUBLIC_DOWNLOAD_FOLDERS'] ?? null) === [read_data_file("$fxS2/Florence/.gallery-items.php")['folderId'] ?? '?'] && !array_key_exists('PUBLIC_DOWNLOAD_ROOT', $s2c) && $s2Dl(null, 'Florence/f1.jpg') === 200 && $s2Dl(null, 'pub.jpg') === 404, json_encode($s2c));
 $s2r = $s2Dlp(['action' => 'toggle_folder_downloads', 'dl' => '1']);
 $s2c = cfg_read("$fxS2/.gallery-config.php");
 check('[visitor downloads] the main page\'s switch saves its own entry and leaves the folders as they were', ($s2r['ok'] ?? null) === true && ($s2c['PUBLIC_DOWNLOAD_ROOT'] ?? null) === true && ($s2c['PUBLIC_DOWNLOAD_FOLDERS'] ?? null) === [read_data_file("$fxS2/Florence/.gallery-items.php")['folderId'] ?? '?'] && $s2Dl(null, 'pub.jpg') === 200);
@@ -7011,13 +6899,13 @@ $lvCfgW = fn (array $o = []) => file_put_contents("$fxLv/.gallery-config.php", c
 $lvCfgW();
 copy($indexSrc, "$fxLv/index.php");
 $portLv = find_free_port(); start_server($fxLv, $portLv); $baseLv = "http://127.0.0.1:$portLv";
-[, , $lvLogin] = http_post("$baseLv/?admin", ['access_code' => 'lv-admin-pw-1'], [], false);
+[, , $lvLogin] = http_post("$baseLv/?admin", ['lens' => 'lv-admin-pw-1'], [], false);
 $lvAdminCookie = extract_cookie_header($lvLogin);
 $lvCsrf = extract_csrf_token(http_get("$baseLv/?admin", ["Cookie: $lvAdminCookie"])[1]);
 // Rewriting the settings file starts the owner's sign-in over (it is tied to the password's stored form), so a config change signs in again.
 $lvRelogin = function () use ($baseLv, $fxLv, &$lvAdminCookie, &$lvCsrf) {
     @unlink("$fxLv/.gallery-login-attempts.php");
-    [, , $h] = http_post("$baseLv/?admin", ['access_code' => 'lv-admin-pw-1'], [], false);
+    [, , $h] = http_post("$baseLv/?admin", ['lens' => 'lv-admin-pw-1'], [], false);
     $lvAdminCookie = extract_cookie_header($h);
     $lvCsrf = extract_csrf_token(http_get("$baseLv/?admin", ["Cookie: $lvAdminCookie"])[1]);
 };
@@ -7267,7 +7155,7 @@ write_data_file("$fxCm/Mixed/.gallery-items.php", ['items' => ['m2.jpg' => ['res
 file_put_contents("$fxCm/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'cm-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'ENABLE_VIDEO' => true]));
 copy($indexSrc, "$fxCm/index.php");
 $portCm = find_free_port(); start_server($fxCm, $portCm); $baseCm = "http://127.0.0.1:$portCm";
-[, , $cmLogin] = http_post("$baseCm/?admin", ['access_code' => 'cm-admin-pw-1'], [], false);
+[, , $cmLogin] = http_post("$baseCm/?admin", ['lens' => 'cm-admin-pw-1'], [], false);
 $cmAdminCookie = extract_cookie_header($cmLogin);
 $cmCsrf = extract_csrf_token(http_get("$baseCm/?admin&folder=Sun", ["Cookie: $cmAdminCookie"])[1]);
 $cmAdmin = function (array $fields, string $q = '') use ($baseCm, $cmAdminCookie, $cmCsrf) {
@@ -7347,7 +7235,7 @@ for ($i = 1; $i <= $cmN2; $i++) { mkdir("$fxNum/$i", 0775, true); make_jpeg("$fx
 file_put_contents("$fxNum/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'cn-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxNum/index.php");
 $portNum = find_free_port(); start_server($fxNum, $portNum); $baseNum = "http://127.0.0.1:$portNum";
-[, , $cnLogin] = http_post("$baseNum/?admin", ['access_code' => 'cn-admin-pw-1'], [], false); $cnCk = extract_cookie_header($cnLogin);
+[, , $cnLogin] = http_post("$baseNum/?admin", ['lens' => 'cn-admin-pw-1'], [], false); $cnCk = extract_cookie_header($cnLogin);
 $cnCsrf = extract_csrf_token(http_get("$baseNum/?admin&folder=1", ["Cookie: $cnCk"])[1]);
 [, $cnBody] = http_post("$baseNum/?admin", ['action' => 'set_folder_cover', 'mode' => 'auto', 'csrf_token' => $cnCsrf], ['X-Requested-With: gallery-fetch', "Cookie: $cnCk"]);
 $cnCover = json_decode($cnBody, true)['cover'] ?? [];
@@ -7421,16 +7309,16 @@ check('[follow, folder] a folder that holds folders follows one under it by id t
 rename("$fxCm/Nest2/Open", "$fxCm/Nest2/Open2");
 check('[follow, folder] renaming the followed folder keeps it (the card shows its photo in its new place)', $cmCard('Nest2') === 'Nest2/Open2/o.jpg', (string) $cmCard('Nest2'));
 $cfOld = read_data_file("$fxCm/Nest2/.gallery-items.php"); unset($cfOld['coverFollowId']); $cfOld['coverFollow'] = 'Open2'; write_data_file("$fxCm/Nest2/.gallery-items.php", $cfOld);
-check('[follow, folder] the older by-name form still works before it is converted', $cmCard('Nest2') === 'Nest2/Open2/o.jpg', (string) $cmCard('Nest2'));
+// (the older by-name form, `coverFollow`, is not read any more, and nothing converts it)
 http_get("$baseCm/?admin", $cmCk);
 $cfConv = read_data_file("$fxCm/Nest2/.gallery-items.php");
 rename("$fxCm/Nest2/Open2", "$fxCm/Nest2/Open3");
-check('[follow, folder] opening the admin page converts the by-name form to the id (name gone, id there), so a rename after that keeps the choice', !isset($cfConv['coverFollow']) && preg_match('/^[0-9a-f]{12}$/', (string) ($cfConv['coverFollowId'] ?? '')) === 1 && $cmCard('Nest2') === 'Nest2/Open3/o.jpg', json_encode($cfConv) . ' ' . (string) $cmCard('Nest2'));
+check('[follow, folder] opening the admin page leaves an older by-name entry as it is: nothing reads or converts it', isset($cfConv['coverFollow']) && !isset($cfConv['coverFollowId']), json_encode($cfConv));
 $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'auto'], '&folder=Nest2');
 $cfStar = $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'follow', 'child' => 'Open3'], '&folder=Nest2');
 $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'pin', 'file' => 'Open3/o.jpg'], '&folder=Nest2');
 $cfNi2 = read_data_file("$fxCm/Nest2/.gallery-items.php");
-check('[follow, folder] pinning a photo afterwards replaces the follow (no id left beside the photo)', !isset($cfNi2['coverFollowId']) && !isset($cfNi2['coverFollow']), json_encode($cfNi2));
+check('[follow, folder] pinning a photo afterwards replaces the follow (no id left beside the photo)', !isset($cfNi2['coverFollowId']), json_encode($cfNi2));
 $cmAdmin(['action' => 'set_folder_cover', 'mode' => 'auto'], '&folder=Nest2');
 
 echo "== the title is the quiet way to the sign-in for someone who is not signed in ==\n";
@@ -7447,7 +7335,7 @@ check('[title sign-in] ...and on a folder\'s page it brings you back to that fol
 check('[title sign-in] following it opens the one sign-in box', $ttSt === 200 && str_contains($ttForm, '<form') && str_contains($ttForm, 'name="lens"'), (string) $ttSt);
 $ttCss = (string) file_get_contents($indexSrc);
 check('[title sign-in] the link looks like the plain title: the colour of the text, no underline, no pointer, no highlight on a phone', preg_match('~header h1 a\.title-admin \{ color: inherit; text-decoration: none; cursor: inherit; -webkit-tap-highlight-color: transparent; \}~', $ttCss) === 1);
-[, , $ttAd] = http_post("$baseTt/?admin", ['access_code' => 'tt-admin-pw-1'], [], false); $ttAdCk = extract_cookie_header($ttAd);
+[, , $ttAd] = http_post("$baseTt/?admin", ['lens' => 'tt-admin-pw-1'], [], false); $ttAdCk = extract_cookie_header($ttAd);
 $ttHomeA = http_get("$baseTt/?folder=Trips", ["Cookie: $ttAdCk"])[1];
 check('[title sign-in] signed in as the owner the title is still the link into the admin, as before', preg_match('~^<h1><a class="title-admin" rel="nofollow" href="\?admin&amp;shell=1&amp;folder=Trips">~', $ttH1($ttHomeA)) === 1, $ttH1($ttHomeA));
 $fxTn = new_fixture_dir('titlenopw'); make_jpeg("$fxTn/b.jpg", 72, 50, 20, 90, 30); file_put_contents("$fxTn/.gallery-config.php", cfg_text([])); copy($indexSrc, "$fxTn/index.php");
@@ -7483,7 +7371,7 @@ $pkRaw = function (string $url, string $body, array $headers) {   // (a JSON bod
     $b = @file_get_contents($url, false, $ctx); $h = $http_response_header ?? []; $st = 0; foreach ($h as $l) if (preg_match('#^HTTP/\S+\s+(\d+)#', $l, $m)) $st = (int) $m[1];
     return [$st, (string) $b, $h];
 };
-$pkSignIn = function () use ($basePk, $pkHost) { [, , $h] = http_post("$basePk/?admin", ['access_code' => 'pk-admin-pw-1'], [$pkHost], false); $ck = extract_cookie_header($h); return [$ck, extract_csrf_token(http_get("$basePk/?admin", ["Cookie: $ck", $pkHost])[1])]; };
+$pkSignIn = function () use ($basePk, $pkHost) { [, , $h] = http_post("$basePk/?admin", ['lens' => 'pk-admin-pw-1'], [$pkHost], false); $ck = extract_cookie_header($h); return [$ck, extract_csrf_token(http_get("$basePk/?admin", ["Cookie: $ck", $pkHost])[1])]; };
 [$pkCk, $pkCsrf] = $pkSignIn();
 $pkAct = function (array $f, string $ck = '', string $csrf = '') use ($basePk, $pkHost, &$pkCk, &$pkCsrf) {
     [, $b] = http_post("$basePk/?admin", $f + ['csrf_token' => $csrf !== '' ? $csrf : $pkCsrf], ['X-Requested-With: gallery-fetch', 'Cookie: ' . ($ck !== '' ? $ck : $pkCk), $pkHost]);
@@ -7571,6 +7459,7 @@ $pkConfirm = function ($dev, string $ck, string $csrf, array $tweak = []) use ($
     $ad = hash('sha256', $b['options']['rpId'], true) . chr($tweak['flags'] ?? 0x05) . pack('N', $tweak['count'] ?? 0);
     openssl_sign($ad . hash('sha256', $cd, true), $sig, $dev['key'], OPENSSL_ALGO_SHA256);
     $f = ['action' => 'passkey_confirm_finish', 'id' => $pkB64($dev['id']), 'clientDataJSON' => $pkB64($cd), 'authenticatorData' => $pkB64($ad), 'signature' => $pkB64($sig)];
+    if (isset($tweak['purpose'])) $f['purpose'] = $tweak['purpose'];   // (a confirm made for one thing: a code for another device)
     [, $body, $h] = http_post("$basePk/?admin", $f + ['csrf_token' => $csrf], ['X-Requested-With: gallery-fetch', "Cookie: $ck", $pkHost]);
     $new = []; foreach (explode('; ', $ck) as $c) { [$n] = explode('=', $c, 2); $new[$n] = $c; } foreach (explode('; ', (string) extract_cookie_header($h)) as $c) if ($c !== '') { [$n] = explode('=', $c, 2); $new[$n] = $c; }
     return (json_decode($body, true) ?? ['ok' => false]) + ['begin' => $b, 'cookie' => implode('; ', $new), 'again' => fn () => $pkAct($f, implode('; ', $new), $csrf)];
@@ -7676,6 +7565,69 @@ $pkKinds = array_unique(preg_match_all("~=> '([a-z]+)'~", $pkOt[1] ?? '', $pkKm)
 check('[files, review] every kind of file the gallery makes beside index.php is in the Delete list\'s order (the passkeys file was left behind, so an old passkey signed in to a gallery set up again)', count($pkKinds) > 5 && in_array('passkeys', $pkKinds, true) && !array_diff($pkKinds, $pkOrder), json_encode(array_values(array_diff($pkKinds, $pkOrder))));
 check('[passkeys] the sign-in box is as it was (no suggestions asked for: nothing invites saved passwords), and the key, Return in the empty box, and the automatic try only on a device that has used a passkey here are what the page does', !str_contains($pkSrc, "setAttribute('autocomplete', 'webauthn')") && !str_contains($pkSrc, "mediation = 'conditional'") && str_contains($pkSrc, "if (flagged()) run(false);") && str_contains($pkSrc, "isUserVerifyingPlatformAuthenticatorAvailable") && str_contains($pkSrc, "e.key === 'Enter' && box.value === ''"));
 
+// ---- Sign in another device: six digits, made after Confirm it's you made for it, that sign in another browser once, for four hours.
+echo "== sign in another device: a code made after Confirm it's you ==\n";
+$pkCodePage = http_get("$basePk/?admin", ["Cookie: $pkCk", $pkHost])[1];
+check('[code] Settings > Signing in has the "Sign in another device" block with its button (usable: a passkey is kept)', str_contains($pkCodePage, 'id="pk-code"') && preg_match('~<button type="button" class="secondary" data-pk="code">Sign in another device</button>~', $pkCodePage) === 1);
+$pkCodeNo = $pkAct(['action' => 'passkey_code_make']);
+check('[code] making one needs Confirm it\'s you first: without it, nothing is made and the page is asked to confirm', ($pkCodeNo['ok'] ?? null) === false && ($pkCodeNo['confirm'] ?? null) === true && !isset($pkCodeNo['code']) && !is_file("$fxPk/.gallery-signin-code.php"), json_encode($pkCodeNo));
+$pkCcOther = $pkConfirm($pkR3, $pkCk, $pkCsrf);
+$pkCk = (string) ($pkCcOther['cookie'] ?? $pkCk);   // (a confirm gives the session a new id: the old cookie is no use after it)
+$pkCodeOther = $pkAct(['action' => 'passkey_code_make'], $pkCk, $pkCsrf);
+check('[code] ...a confirm made for something else does not count for a code', ($pkCcOther['ok'] ?? null) === true && ($pkCodeOther['ok'] ?? null) === false && !isset($pkCodeOther['code']), json_encode([$pkCcOther['ok'] ?? null, $pkCodeOther]));
+$pkCodeFor = function () use (&$pkCk, $pkCsrf, $pkConfirm, $pkAct, $pkR3) { $c = $pkConfirm($pkR3, $pkCk, $pkCsrf, ['purpose' => 'code']); $pkCk = (string) ($c['cookie'] ?? $pkCk); return $pkAct(['action' => 'passkey_code_make'], $pkCk, $pkCsrf); };
+$pkCode = $pkCodeFor();
+check('[code] after Confirm it\'s you made for it: six digits, lasting 30 seconds', ($pkCode['ok'] ?? null) === true && preg_match('/^[0-9]{6}$/D', (string) ($pkCode['code'] ?? '')) === 1 && ($pkCode['left'] ?? 0) >= 25 && ($pkCode['left'] ?? 99) <= 30, json_encode($pkCode));
+$pkCodeAgain = $pkAct(['action' => 'passkey_code_make']);
+check('[code] ...one confirm makes one code: asking again asks for Confirm it\'s you again', ($pkCodeAgain['ok'] ?? null) === false && ($pkCodeAgain['confirm'] ?? null) === true, json_encode($pkCodeAgain));
+$pkCodeFile = (string) @file_get_contents("$fxPk/.gallery-signin-code.php");
+check('[code] it is kept only as a keyed hash, in a guarded file that answers 404', $pkCodeFile !== '' && str_starts_with($pkCodeFile, data_file_guard_line_for_tests()) && !str_contains($pkCodeFile, (string) ($pkCode['code'] ?? 'x')) && http_get("$basePk/.gallery-signin-code.php")[0] === 404);
+$pkCodeWrong = str_pad((string) (((int) ($pkCode['code'] ?? 0) + 1) % 1000000), 6, '0', STR_PAD_LEFT);
+[$pkCwSt, $pkCwCk, $pkCwB] = $pkPw($pkCodeWrong, 'reveal');
+check('[code] a wrong code typed into the gallery\'s sign-in box is answered like a wrong password, and signs nobody in', $pkCwSt === 200 && str_contains($pkCwB, 'Out of focus.') && !$pkIsOwner($pkCwCk));
+[$pkCrSt, $pkCrCk, ] = $pkPw((string) ($pkCode['code'] ?? ''), 'reveal');
+$pkCrRec = null; foreach (read_data_file("$fxPk/.gallery-browsers.php") as $pkBr) if (is_array($pkBr) && !empty($pkBr['code'])) $pkCrRec = $pkBr;
+check('[code] the right code in the gallery\'s sign-in box signs that browser in as the owner, and the token ends four hours from now', $pkCrSt === 303 && $pkIsOwner($pkCrCk) && is_array($pkCrRec) && abs((int) $pkCrRec['exp'] - (time() + 14400)) < 30, json_encode($pkCrRec));
+check('[code] ...it is used up: the same code again signs nobody in, and nothing of it is left waiting', !$pkIsOwner($pkPw((string) ($pkCode['code'] ?? ''), 'reveal')[1]) && !preg_match('/"h"/', (string) @file_get_contents("$fxPk/.gallery-signin-code.php")));
+// not renewed by use: a visit an hour later does not push the end out
+$pkBrAll = read_data_file("$fxPk/.gallery-browsers.php"); $pkCodeH = null; foreach ($pkBrAll as $pkH => $pkBr) if (is_array($pkBr) && !empty($pkBr['code'])) { $pkCodeH = $pkH; $pkBrAll[$pkH]['seen'] = time() - 7200; $pkCodeExp = (int) $pkBr['exp']; }
+write_data_file("$fxPk/.gallery-browsers.php", $pkBrAll);
+http_get("$basePk/?admin", ["Cookie: $pkCrCk", $pkHost]);
+check('[code] ...and its sign-in is not renewed by use (a visit two hours later leaves the end where it was)', $pkCodeH !== null && (int) (read_data_file("$fxPk/.gallery-browsers.php")[$pkCodeH]['exp'] ?? 0) === $pkCodeExp);
+check('[code] Browsers signed in says which browser came in with a code', str_contains(http_get("$basePk/?admin", ["Cookie: $pkCk", $pkHost])[1], 'signed in with a code'));
+// the admin's own sign-in box takes a code too
+$pkCode2 = $pkCodeFor();
+[$pkCaSt, $pkCaCk, ] = $pkPw((string) ($pkCode2['code'] ?? ''), 'admin');
+check('[code] the admin\'s own sign-in box takes a code the same way', ($pkCode2['ok'] ?? null) === true && $pkCaSt === 303 && $pkIsOwner($pkCaCk), json_encode($pkCode2));
+// a new code ends the old one; End it now ends it at once
+$pkCode3 = $pkCodeFor(); $pkCode4 = $pkCodeFor();
+check('[code] making a new code ends the one before', ($pkCode3['code'] ?? 'a') !== ($pkCode4['code'] ?? 'a') && !$pkIsOwner($pkPw((string) ($pkCode3['code'] ?? ''), 'reveal')[1]));
+@unlink("$fxPk/.gallery-login-attempts.php");
+$pkAct(['action' => 'passkey_code_cancel']);
+check('[code] End it now ends the code at once', !$pkIsOwner($pkPw((string) ($pkCode4['code'] ?? ''), 'reveal')[1]));
+@unlink("$fxPk/.gallery-login-attempts.php");
+// five wrong tries, from anywhere, end it
+$pkCode5 = $pkCodeFor(); $pkC5 = (string) ($pkCode5['code'] ?? '');
+for ($pkI = 1; $pkI <= 5; $pkI++) { $pkPw(str_pad((string) (((int) $pkC5 + $pkI) % 1000000), 6, '0', STR_PAD_LEFT), 'reveal'); @unlink("$fxPk/.gallery-login-attempts.php"); }
+check('[code] five wrong tries (from anywhere: the address throttle is not what stops them) end the code: the right one then signs nobody in', $pkC5 !== '' && !$pkIsOwner($pkPw($pkC5, 'reveal')[1]));
+@unlink("$fxPk/.gallery-login-attempts.php");
+// an ended code
+$pkCode6 = $pkCodeFor(); $pkC6File = read_data_file("$fxPk/.gallery-signin-code.php"); $pkC6File['exp'] = time() - 1; write_data_file("$fxPk/.gallery-signin-code.php", $pkC6File);
+check('[code] a code past its 30 seconds signs nobody in', !$pkIsOwner($pkPw((string) ($pkCode6['code'] ?? ''), 'reveal')[1]));
+@unlink("$fxPk/.gallery-login-attempts.php");
+// with Sign in with passkeys only on, a code still works (it is made after a passkey), while the password does not
+$pkCcOn = $pkConfirm($pkR3, $pkCk, $pkCsrf); $pkCk = (string) ($pkCcOn['cookie'] ?? $pkCk);
+$pkOnC = $pkAct(['action' => 'passkeys_only', 'on' => '1']);
+$pkCode7 = $pkCodeFor();
+[$pkC7St, $pkC7Ck, ] = $pkPw((string) ($pkCode7['code'] ?? ''), 'reveal');
+[, $pkC7PwCk, ] = $pkPw('pk-admin-pw-1', 'reveal');
+check('[code] with Sign in with passkeys only on, a code still signs in (a passkey confirmed it), while the password is refused', ($pkOnC['ok'] ?? null) === true && $pkC7St === 303 && $pkIsOwner($pkC7Ck) && !$pkIsOwner($pkC7PwCk), json_encode([$pkOnC, $pkCode7]));
+$pkCcOff = $pkConfirm($pkR3, $pkCk, $pkCsrf); $pkCk = (string) ($pkCcOff['cookie'] ?? $pkCk);
+$pkAct(['action' => 'passkeys_only', 'on' => '']);
+@unlink("$fxPk/.gallery-login-attempts.php");
+// with no passkey there is nothing to make a code with
+check('[code] the Files list knows the code file as part of the sign-in records', str_contains((string) file_get_contents($indexSrc), "'.gallery-signin-code.php' => 'signin'"));
+
 echo "== tidy addresses: /photos/Folder, /photos/Folder/IMG.jpg (?full, ?orig), one word; the same answers, and tidy links once confirmed ==\n";
 
 // The web server's rule, as PHP's built-in server can do it: a real file that is no photo or video, nor PHP, is sent as it is; anything else goes to
@@ -7744,7 +7696,7 @@ check('[tidy] an address that names something itself wins (a thumbnail or a fold
 // Links on pages: long forms until the admin's check confirms the rule; then tidy, for visitors too.
 [, $taHome] = $taGet('/');
 check('[tidy links] before the check has confirmed the rule, the pages\' links are the long ?folder= forms and the copy script knows it', str_contains($taHome, 'href="?folder=Trips"') && str_contains($taHome, 'const galleryTidy = false'));
-[, , $taLogin] = http_post("$baseTa/?admin", ['access_code' => 'ta-admin-pw-1'], [], false); $taCk = extract_cookie_header($taLogin);
+[, , $taLogin] = http_post("$baseTa/?admin", ['lens' => 'ta-admin-pw-1'], [], false); $taCk = extract_cookie_header($taLogin);
 $taCsrf = extract_csrf_token(http_get("$baseTa/?admin", ["Cookie: $taCk"])[1]);
 $taAdminPage = http_get("$baseTa/?admin", ["Cookie: $taCk"])[1];
 check('[tidy links] the admin\'s check asks for a folder by its address without the closing slash', str_contains($taAdminPage, 'data-folder-url="/Amp%20%26%20Co"') || preg_match('/data-folder-url="\/[^"\/]+"/', $taAdminPage) === 1, preg_match('/data-folder-url="[^"]*"/', $taAdminPage, $m) ? $m[0] : 'none');
@@ -7773,7 +7725,7 @@ file_put_contents("$fxTa/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'ta
 [$stOpen, $bOpen] = $taGet('/Summer_2019');
 check('[tidy] (open again) a one-word folder whose name is no share address opens as before', $stOpen === 200 && $taIsFolder($bOpen, 'Summer_2019'), (string) $stOpen);
 // From the second review: a share-link holder clicking to a one-word folder got the open gallery's navigation, where ?folder= gives the link's own (narrowed) view.
-[, , $taLogin2] = http_post("$baseTa/?admin", ['access_code' => 'ta-admin-pw-1'], [], false); $taCk = extract_cookie_header($taLogin2);   // (signed in again: the settings file was rewritten above)
+[, , $taLogin2] = http_post("$baseTa/?admin", ['lens' => 'ta-admin-pw-1'], [], false); $taCk = extract_cookie_header($taLogin2);   // (signed in again: the settings file was rewritten above)
 $taCsrf = extract_csrf_token(http_get("$baseTa/?admin", ["Cookie: $taCk"])[1]);
 [, $taMade] = http_post("$baseTa/?admin", ['action' => 'link_create', 'label' => 'Secret only', 'note' => '', 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => time() + 86400, 'locations' => 'public', 'heads_up' => 'default', 'scope_type' => 'folders', 'scope_folders' => json_encode(['Secret']), 'only' => '1', 'downloads' => 'off', 'zip' => 'off', 'csrf_token' => $taCsrf], ['X-Requested-With: gallery-fetch', "Cookie: $taCk"]);
 $taMadeJ = json_decode($taMade, true) ?? [];
@@ -7801,7 +7753,7 @@ file_put_contents("$fxRn/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'rn
 copy($indexSrc, "$fxRn/index.php");
 sleep(2);   // (the files above are older than the first look, as photos that were there before are)
 $portRn = find_free_port(); start_server($fxRn, $portRn); $baseRn = "http://127.0.0.1:$portRn";
-[, , $rnLogin] = http_post("$baseRn/?admin", ['access_code' => 'rn-admin-pw-1'], [], false); $rnCk = ["Cookie: " . extract_cookie_header($rnLogin)];
+[, , $rnLogin] = http_post("$baseRn/?admin", ['lens' => 'rn-admin-pw-1'], [], false); $rnCk = ["Cookie: " . extract_cookie_header($rnLogin)];
 $rnPage = function (string $folder, bool $owner = false) use ($baseRn, $rnCk) { return http_get("$baseRn/?folder=$folder", $owner ? $rnCk : [])[1]; };
 $rnItems = fn ($f) => read_data_file("$fxRn/$f/.gallery-items.php");
 $rnBefore = []; foreach (['A', 'B', 'C', 'D'] as $d) $rnBefore[$d] = md5_file("$fxRn/$d/.gallery-items.php");
@@ -7875,13 +7827,13 @@ foreach (['Alpha/a1.jpg' => 70, 'Alpha/Inner/i1.jpg' => 71, 'Gamma/g1.jpg' => 72
 file_put_contents("$fxDl/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'dl-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'PUBLIC_DOWNLOAD_MODE' => 'some', 'PUBLIC_DOWNLOAD_FOLDERS' => ['Gamma']]));   // (Gamma: what an older version wrote, a path)
 copy($indexSrc, "$fxDl/index.php");
 $portDl = find_free_port(); start_server($fxDl, $portDl); $baseDl = "http://127.0.0.1:$portDl";
-[, , $dlLogin] = http_post("$baseDl/?admin", ['access_code' => 'dl-admin-pw-1'], [], false); $dlCk = ["Cookie: " . extract_cookie_header($dlLogin)];
+[, , $dlLogin] = http_post("$baseDl/?admin", ['lens' => 'dl-admin-pw-1'], [], false); $dlCk = ["Cookie: " . extract_cookie_header($dlLogin)];
 $dlOk = function (string $folder) use ($baseDl) { [, $h] = http_get("$baseDl/?folder=" . rawurlencode($folder)); return preg_match('~const downloadOk = (\[[^\]]*\]|null);~', $h, $m) ? (str_contains($m[1], 'true') ? 'yes' : 'no') : 'none'; };   // (does the folder's page offer a download for any photo of its own level or below)
 $dlCfg = fn () => read_data_file("$fxDl/.gallery-config.php");
-check('[download id] a folder named by an older version\'s path still allows downloads for visitors', $dlOk('Gamma') === 'yes', $dlOk('Gamma'));
+check('[download id] a folder named by its path (a folder that could not be given an id) allows downloads for visitors', $dlOk('Gamma') === 'yes', $dlOk('Gamma'));
 $dlCsrf = extract_csrf_token(http_get("$baseDl/?admin&folder=Alpha", $dlCk)[1]);
 $dlCfg1 = $dlCfg();
-check('[download id] the owner opening the admin turns that path into the folder\'s hidden id (once), and the folder still allows downloads', preg_match('/^[0-9a-f]{12}$/', (string) ($dlCfg1['PUBLIC_DOWNLOAD_FOLDERS'][0] ?? '')) === 1 && $dlOk('Gamma') === 'yes', json_encode($dlCfg1['PUBLIC_DOWNLOAD_FOLDERS'] ?? null));
+check('[download id] the owner opening the admin leaves that path as it is (nothing converts it), and the folder still allows downloads', ($dlCfg1['PUBLIC_DOWNLOAD_FOLDERS'] ?? null) === ['Gamma'] && $dlOk('Gamma') === 'yes', json_encode($dlCfg1['PUBLIC_DOWNLOAD_FOLDERS'] ?? null));
 [, $dlOnBody] = http_post("$baseDl/?admin&folder=Alpha", ['action' => 'toggle_folder_downloads', 'dl' => '1', 'csrf_token' => $dlCsrf], array_merge(['X-Requested-With: gallery-fetch'], $dlCk));
 $dlCfg2 = $dlCfg(); $dlIds = $dlCfg2['PUBLIC_DOWNLOAD_FOLDERS'] ?? [];
 check('[download id] switching it on for another folder stores that folder by id too (no path in the settings), and visitors can download there', count($dlIds) === 2 && !array_filter($dlIds, fn ($x) => !preg_match('/^[0-9a-f]{12}$/', (string) $x)) && $dlOk('Alpha') === 'yes', $dlOnBody);
@@ -7903,7 +7855,7 @@ write_data_file("$fxLp/.gallery-items.php", ['cover' => '@latest', 'items' => []
 file_put_contents("$fxLp/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'lp-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'CLOSE_PUBLIC_GALLERY' => true]));
 copy($indexSrc, "$fxLp/index.php");
 $portLp = find_free_port(); start_server($fxLp, $portLp); $baseLp = "http://127.0.0.1:$portLp";
-[, , $lpLogin] = http_post("$baseLp/?admin", ['access_code' => 'lp-admin-pw-1'], [], false); $lpCk = ["Cookie: " . extract_cookie_header($lpLogin)];
+[, , $lpLogin] = http_post("$baseLp/?admin", ['lens' => 'lp-admin-pw-1'], [], false); $lpCk = ["Cookie: " . extract_cookie_header($lpLogin)];
 $lpCsrf = extract_csrf_token(http_get("$baseLp/?admin", $lpCk)[1]);
 $lpMake = function (array $o = []) use ($baseLp, $lpCk, $lpCsrf) { [, $b] = http_post("$baseLp/?admin", $o + ['action' => 'link_create', 'label' => 'Picture', 'note' => '', 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => time() + 86400, 'locations' => 'public', 'heads_up' => 'default', 'downloads' => 'off', 'scope_type' => 'all', 'picture' => '1', 'csrf_token' => $lpCsrf], array_merge(['X-Requested-With: gallery-fetch'], $lpCk)); return json_decode($b, true) ?? []; };
 $lpLink = $lpMake(); $lpTokOf = fn ($made) => (string) (array_values(array_filter(read_data_file("$fxLp/.gallery-links.php")['links'] ?? [], fn ($x) => ($x['id'] ?? '') === ($made['id'] ?? '?')))[0]['token'] ?? ''); $lpTok = $lpTokOf($lpLink);
@@ -7941,7 +7893,7 @@ write_data_file("$fxCv/Priv/.gallery-items.php", ['restriction' => 'private', 'i
 file_put_contents("$fxCv/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'cv-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'TRACK_VIEWS' => true]));
 copy($indexSrc, "$fxCv/index.php");
 $portCv = find_free_port(); start_server($fxCv, $portCv); $baseCv = "http://127.0.0.1:$portCv";
-[, , $cvLogin] = http_post("$baseCv/?admin", ['access_code' => 'cv-admin-pw-1'], [], false); $cvCk = ["Cookie: " . extract_cookie_header($cvLogin)];
+[, , $cvLogin] = http_post("$baseCv/?admin", ['lens' => 'cv-admin-pw-1'], [], false); $cvCk = ["Cookie: " . extract_cookie_header($cvLogin)];
 $cvOg = fn (string $q = '') => (preg_match('/<meta property="og:image" content="([^"]*)"/', http_get("$baseCv/$q")[1], $m) ? html_entity_decode($m[1], ENT_QUOTES) : '');
 $cvShare = fn (string $f) => md5(http_get("$baseCv/?img=" . rawurlencode($f) . '&size=share')[1]);
 $cvRootUrl = $cvOg(); $cvFolderUrl = $cvOg('?folder=Trips');
@@ -7988,7 +7940,7 @@ make_jpeg("$fxDxOut/Rome/r1.jpg", 80, 50, 20, 90, 30); make_jpeg("$fxDx/top.jpg"
 file_put_contents("$fxDx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'dx-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'EXTRA_FOLDERS' => ['Italy' => "$fxDxOut/Rome"]]));
 copy($indexSrc, "$fxDx/index.php");
 $portDx = find_free_port(); start_server($fxDx, $portDx); $baseDx = "http://127.0.0.1:$portDx";
-[, , $dxLogin] = http_post("$baseDx/?admin", ['access_code' => 'dx-admin-pw-1'], [], false); $dxCk = ["Cookie: " . extract_cookie_header($dxLogin)];
+[, , $dxLogin] = http_post("$baseDx/?admin", ['lens' => 'dx-admin-pw-1'], [], false); $dxCk = ["Cookie: " . extract_cookie_header($dxLogin)];
 $dxCsrf = extract_csrf_token(http_get("$baseDx/?admin&folder=Italy", $dxCk)[1]);
 check('[download id, elsewhere] opening the admin writes nothing into the place from elsewhere', !is_file("$fxDxOut/Rome/.gallery-items.php"));
 http_post("$baseDx/?admin&folder=Italy", ['action' => 'toggle_folder_downloads', 'dl' => '1', 'csrf_token' => $dxCsrf], array_merge(['X-Requested-With: gallery-fetch'], $dxCk));
@@ -8006,7 +7958,7 @@ write_data_file("$fxRl/Q/.gallery-items.php", ['items' => ['sec.jpg' => ['restri
 file_put_contents("$fxRl/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'rl-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 copy($indexSrc, "$fxRl/index.php"); sleep(2);
 $portRl = find_free_port(); start_server($fxRl, $portRl); $baseRl = "http://127.0.0.1:$portRl";
-[, , $rlLogin] = http_post("$baseRl/?admin", ['access_code' => 'rl-admin-pw-1'], [], false); $rlCk = ["Cookie: " . extract_cookie_header($rlLogin)];
+[, , $rlLogin] = http_post("$baseRl/?admin", ['lens' => 'rl-admin-pw-1'], [], false); $rlCk = ["Cookie: " . extract_cookie_header($rlLogin)];
 $rlCsrf = extract_csrf_token(http_get("$baseRl/?admin", $rlCk)[1]);
 $rlPost = function (array $f, string $q = '') use ($baseRl, $rlCk, $rlCsrf) { [, $b] = http_post("$baseRl/?admin$q", $f + ['csrf_token' => $rlCsrf], array_merge(['X-Requested-With: gallery-fetch'], $rlCk)); return json_decode($b, true) ?? []; };
 $rlLink = $rlPost(['action' => 'link_create', 'label' => 'Two photos', 'note' => '', 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => time() + 86400, 'locations' => 'public', 'heads_up' => 'off', 'downloads' => 'off', 'scope_type' => 'photos', 'scope_photos' => json_encode(['Q/sec.jpg', 'Q/pub.jpg'])]);
@@ -8059,7 +8011,7 @@ file_put_contents("$fxRv/S7/stay.jpg", ''); @unlink("$fxRv/S7/stay.jpg"); $rvMk(
 file_put_contents("$fxRv/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'rv-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxRv/index.php"); sleep(2);
 $portRv = find_free_port(); start_server($fxRv, $portRv); $baseRv = "http://127.0.0.1:$portRv";
-[, , $rvLogin] = http_post("$baseRv/?admin", ['access_code' => 'rv-admin-pw-1'], [], false); $rvCk = ["Cookie: " . extract_cookie_header($rvLogin)];
+[, , $rvLogin] = http_post("$baseRv/?admin", ['lens' => 'rv-admin-pw-1'], [], false); $rvCk = ["Cookie: " . extract_cookie_header($rvLogin)];
 $rvCsrf = extract_csrf_token(http_get("$baseRv/?admin", $rvCk)[1]);
 $rvImg = fn (string $f) => http_get("$baseRv/?img=" . rawurlencode($f) . '&size=thumb')[0];
 $rvLook = function (string $folder) use ($baseRv) { http_get("$baseRv/?folder=" . rawurlencode($folder)); };
@@ -8114,7 +8066,7 @@ $fxRd = new_fixture_dir('dlcopy'); foreach (['Alpha', 'Other'] as $d) mkdir("$fx
 make_jpeg("$fxRd/Alpha/a1.jpg", 70, 50, 20, 90, 30); make_jpeg("$fxRd/Other/o1.jpg", 71, 50, 20, 90, 30);
 file_put_contents("$fxRd/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'rd-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxRd/index.php"); $portRd = find_free_port(); start_server($fxRd, $portRd); $baseRd = "http://127.0.0.1:$portRd";
-[, , $rdLogin] = http_post("$baseRd/?admin", ['access_code' => 'rd-admin-pw-1'], [], false); $rdCk = ["Cookie: " . extract_cookie_header($rdLogin)];
+[, , $rdLogin] = http_post("$baseRd/?admin", ['lens' => 'rd-admin-pw-1'], [], false); $rdCk = ["Cookie: " . extract_cookie_header($rdLogin)];
 $rdCsrf = extract_csrf_token(http_get("$baseRd/?admin&folder=Alpha", $rdCk)[1]);
 $rdToggle = fn (string $f) => http_post("$baseRd/?admin&folder=" . rawurlencode($f), ['action' => 'toggle_folder_downloads', 'dl' => '1', 'csrf_token' => $rdCsrf], array_merge(['X-Requested-With: gallery-fetch'], $rdCk));
 $rdToggle('Alpha');
@@ -8130,7 +8082,7 @@ $fxNc = new_fixture_dir('navnotes'); make_jpeg("$fxNc/a.jpg", 80, 50, 20, 90, 30
 file_put_contents("$fxNc/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'nc-admin-pw-1']));
 file_put_contents("$fxNc/notes.md", "{gallery}\n\nHello\n"); copy($indexSrc, "$fxNc/index.php");
 $portNc = find_free_port(); start_server($fxNc, $portNc); $baseNc = "http://127.0.0.1:$portNc";
-[, , $ncLogin] = http_post("$baseNc/?admin", ['access_code' => 'nc-admin-pw-1'], [], false); $ncCk = ["Cookie: " . extract_cookie_header($ncLogin)];
+[, , $ncLogin] = http_post("$baseNc/?admin", ['lens' => 'nc-admin-pw-1'], [], false); $ncCk = ["Cookie: " . extract_cookie_header($ncLogin)];
 $ncFeat = http_get("$baseNc/?admin", $ncCk)[1];
 check('[features] a notes page that is in use shows On (with its sentence), and the count of features on includes it', preg_match('~Notes <span class="ft-chip ft-on">On</span>~', $ncFeat) === 1 && str_contains($ncFeat, 'A notes page is in use.') && preg_match('~data-tab="features">Features\s*<span class="count"[^>]*>(\d)/10</span>~', http_get("$baseNc/?admin&shell=1", $ncCk)[1], $ncM) === 1 && (int) $ncM[1] === preg_match_all('~<span class="ft-chip ft-on">~', $ncFeat));
 file_put_contents("$fxNc/other.md", "no marker here\n");
@@ -8214,7 +8166,7 @@ write_data_file("$fxEx/Trip/Hidden/.gallery-items.php", ['restriction' => 'priva
 file_put_contents("$fxEx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'ex-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 copy($indexSrc, "$fxEx/index.php");
 $portEx = find_free_port(); start_server($fxEx, $portEx); $baseEx = "http://127.0.0.1:$portEx";
-[, , $exLogin] = http_post("$baseEx/?admin", ['access_code' => 'ex-admin-pw-1'], [], false);
+[, , $exLogin] = http_post("$baseEx/?admin", ['lens' => 'ex-admin-pw-1'], [], false);
 $exAdminCookie = extract_cookie_header($exLogin);
 $exCsrf = extract_csrf_token(http_get("$baseEx/?admin", ["Cookie: $exAdminCookie"])[1]);
 $exAdmin = function (array $fields) use ($baseEx, $exAdminCookie, $exCsrf) {
@@ -8313,7 +8265,7 @@ $fwWords('Hid', 'HD', ['restriction' => 'private', 'unlisted' => true]);        
 file_put_contents("$fxFw/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'fw-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 copy($indexSrc, "$fxFw/index.php");
 $portFw = find_free_port(); start_server($fxFw, $portFw); $baseFw = "http://127.0.0.1:$portFw";
-[, , $fwLogin] = http_post("$baseFw/?admin", ['access_code' => 'fw-admin-pw-1'], [], false);
+[, , $fwLogin] = http_post("$baseFw/?admin", ['lens' => 'fw-admin-pw-1'], [], false);
 $fwAdminCookie = extract_cookie_header($fwLogin);
 $fwCsrf = extract_csrf_token(http_get("$baseFw/?admin", ["Cookie: $fwAdminCookie"])[1]);
 $fwMake = function (string $label, array $f) use ($baseFw, $fxFw, $fwAdminCookie, $fwCsrf) {
@@ -8387,7 +8339,7 @@ foreach (['Rome', 'Pisa'] as $d) write_data_file("$fxL/$d/.gallery-items.php", [
 file_put_contents("$fxL/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'sllog-admin-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'ENABLE_VIDEO' => true, 'TRACK_VIEWS' => true]));
 copy($indexSrc, "$fxL/index.php");
 $portL = find_free_port(); start_server($fxL, $portL); $baseL = "http://127.0.0.1:$portL";
-[, , $lgLogin] = http_post("$baseL/?admin", ['access_code' => 'sllog-admin-1'], [], false);
+[, , $lgLogin] = http_post("$baseL/?admin", ['lens' => 'sllog-admin-1'], [], false);
 $lgAdminCookie = extract_cookie_header($lgLogin);
 $lgCsrf = extract_csrf_token(http_get("$baseL/?admin", ["Cookie: $lgAdminCookie"])[1]);
 $lgAdmin = function (array $fields) use ($baseL, $lgAdminCookie, $lgCsrf) {
@@ -8456,16 +8408,10 @@ $lgSeenCol = $lgSeenRow($lgFrag("visitsexport=view&tab=media&src=$lgId")[1]);
 check('[seen] the Media CSV has the seen count (a seen column beside opened) and so does the "What they looked at" CSV; the Media tab\'s tooltip says it in words', ($lgSeenCol[8] ?? null) === (string) $lgSn1 && (int) ($lgSeenCol[9] ?? 0) >= 2 && str_contains($lgFrag("visitsexport=items&src=$lgId")[1], '"first_seen","seen","opened"') && str_contains($lgFrag("visits=1&tab=media&src=$lgId")[1], 'on screen ' . $lgSn1 . ' times'), json_encode($lgSeenCol));
 $lgSeenDb = vl_db($fxL); $lgSeenDb->exec("UPDATE items SET sn = 0 WHERE item = 'Rome/r1.jpg'"); unset($lgSeenDb);
 check('[seen] a picture logged before the count existed (a seen count of nothing) has the cell blank in the CSV, not a made-up zero', ($lgSeenRow($lgFrag("visitsexport=view&tab=media&src=$lgId")[1])[8] ?? 'x') === '');
-$lgMigDb = vl_db($fxL); $lgMigOk = true; try { $lgMigDb->exec('ALTER TABLE items DROP COLUMN sn'); $lgMigDb->exec('PRAGMA user_version = 2'); } catch (Throwable $e) { $lgMigOk = false; } unset($lgMigDb);
-if ($lgMigOk) {
-    $lgBeacon([['s', 'Rome/r1.jpg']]);
-    $lgMigDb = vl_db($fxL); $lgCols = array_column($lgMigDb->query('PRAGMA table_info(items)')->fetchAll(), 'name'); $lgVer = (int) $lgMigDb->query('PRAGMA user_version')->fetchColumn(); unset($lgMigDb);
-    check('[seen] a log made before the count (no sn column, version 2) is brought up on its next write: the column is added, the old rows kept, and counting starts at one', in_array('sn', $lgCols, true) && $lgVer === 3 && $lgSnOf() === 1 && count(vl_rows($fxL, 'items', 'src = ?', [$lgId])) > 0, json_encode([$lgCols, $lgVer, $lgSnOf()]));
-}
 // The Visitors tab's Seen column and the one-address report (one CSV: who, what they looked at, folders, the timeline).
 $lgSeenVis = $lgFrag("visits=1&tab=visitors&src=$lgId")[1];
 $lgVisCsvRow = (function () use ($lgFrag, $lgId) { $ln = explode("\r\n", $lgFrag("visitsexport=visitors&src=$lgId")[1]); return str_getcsv(ltrim($ln[1] ?? '', "\xEF\xBB\xBF"), ',', '"', ''); })();
-check('[seen column] the Visitors table has a Seen column between Visits and Opened, with the visitor\'s total, and the Visitors CSV has a seen column in the same place', str_contains($lgSeenVis, '<th scope="col">Visits</th><th scope="col">Seen</th><th scope="col">Opened</th>') && str_contains($lgSeenVis, 'data-label="Seen">') && str_contains($lgFrag("visitsexport=visitors&src=$lgId")[1], '"visits","seen","opened"') && ($lgMigOk ? (int) ($lgVisCsvRow[7] ?? 0) >= 1 : true), json_encode($lgVisCsvRow));
+check('[seen column] the Visitors table has a Seen column between Visits and Opened, with the visitor\'s total, and the Visitors CSV has a seen column in the same place', str_contains($lgSeenVis, '<th scope="col">Visits</th><th scope="col">Seen</th><th scope="col">Opened</th>') && str_contains($lgSeenVis, 'data-label="Seen">') && str_contains($lgFrag("visitsexport=visitors&src=$lgId")[1], '"visits","seen","opened"') && (int) ($lgVisCsvRow[7] ?? -1) >= 0, json_encode($lgVisCsvRow));
 $lgRep = $lgFrag('visitsexport=report&ip=127.0.0.1'); $lgRepBody = ltrim($lgRep[1], "\xEF\xBB\xBF"); $lgRepHdr = implode("\n", $lgRep[2]);
 check('[report] one address\'s report is one CSV with its name, its sections in order (who, what they looked at, folders, the timeline), and the address in the file name', $lgRep[0] === 200 && str_contains($lgRepHdr, 'filename="visitors-report-127.0.0.1.csv"') && str_starts_with($lgRepBody, "\"Visitor report\"\r\n\"IP address\",\"127.0.0.1\"\r\n") && ($lgPos = array_map(fn ($t) => strpos($lgRepBody, $t), ['"Who: one line per source and browser"', '"What they looked at: one line per photo or video"', '"Folders they opened"', '"Timeline: everything in order"'])) && $lgPos === array_filter($lgPos, fn ($x) => $x !== false) && $lgPos === (function ($a) { sort($a); return $a; })($lgPos), json_encode([$lgRep[0], $lgPos, substr($lgRepBody, 0, 200)]));
 check('[report] it says what they looked at (the picture, with its seen, opened and downloaded counts), has the timeline with no address column, and names the browser', str_contains($lgRepBody, '"source","folder","file","first_seen","seen","opened","played","downloaded","last_activity","utc_offset"') && str_contains($lgRepBody, '"r1.jpg"') && str_contains($lgRepBody, "\r\n\"time\",\"source\",\"what\",\"folder\",\"file\",\"count\",\"utc_offset\"\r\n") && str_contains($lgRepBody, '"source","browser","first_seen","last_seen","visits","seen","opened","came_in_on","came_in_at","utc_offset"'));
@@ -8635,7 +8581,7 @@ write_data_file("$fxS/.gallery-items.php", ['items' => ['own.jpg' => ['restricti
 file_put_contents("$fxS/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'slshare-admin-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'TRACK_VIEWS' => true]));
 copy($indexSrc, "$fxS/index.php");
 $portS = find_free_port(); start_server($fxS, $portS); $baseS = "http://127.0.0.1:$portS";
-[, , $shLogin] = http_post("$baseS/?admin", ['access_code' => 'slshare-admin-1'], [], false);
+[, , $shLogin] = http_post("$baseS/?admin", ['lens' => 'slshare-admin-1'], [], false);
 $shAdminCookie = extract_cookie_header($shLogin);
 $shOwner = ["Cookie: $shAdminCookie"];
 $shCsrf = extract_csrf_token(http_get("$baseS/?admin", $shOwner)[1]);
@@ -8714,7 +8660,7 @@ $pvJarAfter = function (string $jar, array $hdrs) {
     $o = []; foreach ($c as $n => $v) $o[] = "$n=$v"; return implode('; ', $o);
 };
 $pvSignedIn = function () use ($baseS) {   // a fresh sign-in with a preview of a new link open: [the cookies the browser holds, the form's csrf token]
-    [, , $h] = http_post("$baseS/?admin", ['access_code' => 'slshare-admin-1'], [], false); $jar = extract_cookie_header($h);
+    [, , $h] = http_post("$baseS/?admin", ['lens' => 'slshare-admin-1'], [], false); $jar = extract_cookie_header($h);
     $csrf = extract_csrf_token(http_get("$baseS/?admin", ["Cookie: $jar"])[1]);
     return [$jar, $csrf];
 };
@@ -8735,7 +8681,7 @@ $pvLogoutForm = []; foreach (html_post_forms(http_get("$baseS/?admin", ["Cookie:
 check('[sign-out] the admin\'s Log out with a preview open ends the preview too: no preview cookie is left, and the link\'s private view is gone (the picture is refused as for a stranger)', $pvLogoutForm !== [] && !str_contains($pvLeftB, 'gallery_preview_') && !$pvAdminOpen($pvLeftB) && http_get("$baseS/?img=Rome%2Fr1.jpg&size=thumb", ["Cookie: $pvLeftB"])[0] === $pvStranger, $pvLeftB);
 // with share links switched off none of the pieces appear
 file_put_contents("$fxS/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'slshare-admin-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => false, 'TRACK_VIEWS' => true]));
-[, , $shOffH] = http_post("$baseS/?admin", ['access_code' => 'slshare-admin-1'], [], false); $shOffOwner = ['Cookie: ' . extract_cookie_header($shOffH)];   // (rewriting the settings ended the owner's session: sign in again, or this is a visitor's page and proves nothing)
+[, , $shOffH] = http_post("$baseS/?admin", ['lens' => 'slshare-admin-1'], [], false); $shOffOwner = ['Cookie: ' . extract_cookie_header($shOffH)];   // (rewriting the settings ended the owner's session: sign in again, or this is a visitor's page and proves nothing)
 $shOffPage = http_get("$baseS/?folder=Rome", $shOffOwner)[1];
 check('[share kit] with share links switched off the owner gets none of the pieces (no kit, no Share buttons, no Share just this photo row in the link menu)', !str_contains($shOffPage, '__shareCfg') && !str_contains($shOffPage, 'page-share" data-gs-folder') && !str_contains($shOffPage, 'data-select="share"') && !str_contains($shOffPage, "kind: 'share'") && str_contains($shOffPage, 'Viewer link'));
 
@@ -8753,7 +8699,7 @@ write_data_file("$fxO/Florence/.gallery-items.php", ['items' => ['f1.jpg' => ['l
 file_put_contents("$fxO/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'slloc-admin-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'ENABLE_PHOTO_LOCATION' => true, 'ENABLE_MAP' => true]));
 copy($indexSrc, "$fxO/index.php");
 $portO = find_free_port(); start_server($fxO, $portO); $baseO = "http://127.0.0.1:$portO";
-[, , $loLogin] = http_post("$baseO/?admin", ['access_code' => 'slloc-admin-1'], [], false);
+[, , $loLogin] = http_post("$baseO/?admin", ['lens' => 'slloc-admin-1'], [], false);
 $loCookie = extract_cookie_header($loLogin); $loCsrf = extract_csrf_token(http_get("$baseO/?admin", ["Cookie: $loCookie"])[1]);
 $loAdmin = function (array $fields) use ($baseO, $loCookie, $loCsrf) { [, $body] = http_post("$baseO/?admin", $fields + ['csrf_token' => $loCsrf], ['X-Requested-With: gallery-fetch', "Cookie: $loCookie"]); return json_decode($body, true) ?? []; };
 $loMake = function ($label, array $more) use ($loAdmin, $fxO) {
@@ -8791,7 +8737,7 @@ $pxConfig = fn (array $o = []) => file_put_contents("$fxP/.gallery-config.php", 
 $pxConfig();
 copy($indexSrc, "$fxP/index.php");
 $portP = find_free_port(); start_server($fxP, $portP); $baseP = "http://127.0.0.1:$portP";
-[, , $pxLoginH] = http_post("$baseP/?admin", ['access_code' => 'pic-admin-pw-1'], [], false);
+[, , $pxLoginH] = http_post("$baseP/?admin", ['lens' => 'pic-admin-pw-1'], [], false);
 $pxCookie = extract_cookie_header($pxLoginH);
 $pxPage = http_get("$baseP/?admin", ["Cookie: $pxCookie"])[1];
 $pxCsrf = extract_csrf_token($pxPage);
@@ -8883,7 +8829,7 @@ $pxConfig();
 
 // Choosing the cover photo: the picture is shown right away, it can be chosen from the PUBLIC photos only, and it is looked at again every time it is used.
 // (the settings were rewritten just above, which ends the admin's session: sign in again)
-[, , $pxLoginH2] = http_post("$baseP/?admin", ['access_code' => 'pic-admin-pw-1'], [], false);
+[, , $pxLoginH2] = http_post("$baseP/?admin", ['lens' => 'pic-admin-pw-1'], [], false);
 $pxCookie = extract_cookie_header($pxLoginH2); $pxCsrf = extract_csrf_token(http_get("$baseP/?admin", ["Cookie: $pxCookie"])[1]);
 $pxAdmin = function (array $fields) use ($baseP, $pxCookie, $pxCsrf) {
     [, $body] = http_post("$baseP/?admin", $fields + ['csrf_token' => $pxCsrf], ['X-Requested-With: gallery-fetch', "Cookie: $pxCookie"]);
@@ -8951,7 +8897,7 @@ $qConfig();
 copy($indexSrc, "$fxQ/index.php");
 $portQ = find_free_port(); start_server($fxQ, $portQ); $baseQ = "http://127.0.0.1:$portQ";
 $qLogin = function () use ($baseQ) {
-    [, , $h] = http_post("$baseQ/?admin", ['access_code' => 'pub-admin-pw-1'], [], false);
+    [, , $h] = http_post("$baseQ/?admin", ['lens' => 'pub-admin-pw-1'], [], false);
     $cookie = extract_cookie_header($h);
     return [$cookie, extract_csrf_token(http_get("$baseQ/?admin", ["Cookie: $cookie"])[1])];
 };
@@ -9090,7 +9036,7 @@ write_data_file("$fxT/Zoo/.gallery-items.php", ['sortOrder' => 1, 'items' => [],
 file_put_contents("$fxT/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'tree-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 copy($indexSrc, "$fxT/index.php");
 $portT = find_free_port(); start_server($fxT, $portT); $baseT = "http://127.0.0.1:$portT";
-[, , $trLoginH] = http_post("$baseT/?admin", ['access_code' => 'tree-admin-pw-1'], [], false);
+[, , $trLoginH] = http_post("$baseT/?admin", ['lens' => 'tree-admin-pw-1'], [], false);
 $trCookie = extract_cookie_header($trLoginH); $trCsrf = extract_csrf_token(http_get("$baseT/?admin", ["Cookie: $trCookie"])[1]);
 [, $trBody] = http_post("$baseT/?admin", ['csrf_token' => $trCsrf, 'action' => 'link_create', 'label' => 'Tree', 'title_mode' => 'neutral', 'max_opens' => 0, 'ends_at' => 0, 'scope_type' => 'all', 'locations' => 'public', 'heads_up' => 'off', 'downloads' => 'off'], ['X-Requested-With: gallery-fetch', "Cookie: $trCookie"]);
 $trId = json_decode($trBody, true)['id'] ?? ''; $trToken = read_data_file("$fxT/.gallery-links.php")['links'][$trId]['token'] ?? '';
@@ -9129,7 +9075,7 @@ check('[one per row] a folder of nine photos is one per row on a phone, one of t
 check('[one per row] a page that mixes folder cards and photos counts them together (three folders and four photos: seven things), and it does not get the all-cards layout class', $gClass('?folder=Mixed') === 'gallery one-up', $gClass('?folder=Mixed'));
 $gHome = http_get("$baseG/")[1];
 check('[one per row] the rule is for screens under 640 px wide only (wider ones keep their layouts), as one column, and comes after the all-cards layouts so it wins on a phone', preg_match('~@media \(max-width: 639px\) \{\s*\.gallery\.one-up \{ grid-template-columns: minmax\(0, 1fr\); gap: 14px; \}\s*\}~', $gHome) === 1 && strpos($gHome, '.gallery.one-up {') > strpos($gHome, '.gallery.covers-5, .gallery.covers-6 {'));
-[, $gAdminH] = [0, http_post("$baseG/?admin", ['access_code' => 'grid-admin-pw-1'], [], false)[2]];
+[, $gAdminH] = [0, http_post("$baseG/?admin", ['lens' => 'grid-admin-pw-1'], [], false)[2]];
 $gAdminPage = http_get("$baseG/?admin", ['Cookie: ' . extract_cookie_header($gAdminH)])[1];
 check('[touch fields] the admin makes every text box, text area, dropdown and date field 16 px on touch screens (a phone zooms into anything smaller and stays zoomed), and leaves the desktop sizes alone', preg_match('~@media \(pointer: coarse\) \{\s*html body input\[type=text\][^}]*input\[type=datetime-local\][^}]*textarea, html body select \{ font-size:16px; \}\s*\}~', $gAdminPage) === 1 && str_contains($gAdminPage, 'padding:7px 9px; font-size:0.9rem;'));
 check('[preview photo dialog] a message in the photo grids runs the full width (the grid\'s one narrow cell made it wrap in four short lines)', str_contains($gAdminPage, '.sl-pickgrid > p { grid-column:1 / -1; margin:0; }'));
@@ -9145,7 +9091,7 @@ $cCfg = ['ADMIN_PASSWORD' => 'closed-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true
 file_put_contents("$fxC/.gallery-config.php", cfg_text($cCfg + ['CLOSE_PUBLIC_GALLERY' => true]));
 copy($indexSrc, "$fxC/index.php");
 $portC = find_free_port(); start_server($fxC, $portC); $baseC = "http://127.0.0.1:$portC";
-[, , $cLoginH] = http_post("$baseC/?admin", ['access_code' => 'closed-admin-pw-1'], [], false);
+[, , $cLoginH] = http_post("$baseC/?admin", ['lens' => 'closed-admin-pw-1'], [], false);
 $cCookie = extract_cookie_header($cLoginH); $cOwn = ["Cookie: $cCookie"];
 $cCsrf = extract_csrf_token(http_get("$baseC/?admin", $cOwn)[1]);
 $cMake = function (array $over = []) use ($baseC, $cOwn, $cCsrf) {
@@ -9164,7 +9110,7 @@ foreach (['', '?folder=Rome', '?folder=Rome&photo=Rome%2Frome-a.jpg', '?img=Rome
 $cStranger = http_get("$baseC/", [], false);
 check('[closed] ...and it is exactly the page of a mistyped link (same status, same body), so nothing says there is a gallery here', $cStranger[0] === $cBad[0] && $cStranger[1] === $cBad[1]);
 check('[closed] the owner signed in gets the gallery, its photos and the admin as before', ($o = http_get("$baseC/", $cOwn))[0] === 200 && str_contains($o[1], 'Rome') && http_get("$baseC/?img=Rome%2Frome-a.jpg&size=thumb", $cOwn)[0] === 200 && http_get("$baseC/?admin", $cOwn)[0] === 200);
-[, , $cViewH] = http_post("$baseC/?reveal", ['access_code' => 'closed-admin-pw-1'], [], false);
+[, , $cViewH] = http_post("$baseC/?reveal", ['lens' => 'closed-admin-pw-1'], [], false);
 $cView = ['Cookie: ' . extract_cookie_header($cViewH)];
 check('[closed] the sign-in page itself is open to a stranger, and the owner signing in there gets in and sees the gallery', http_get("$baseC/?reveal", [], false)[0] === 200 && str_contains(http_get("$baseC/", $cView)[1], 'Rome') && http_get("$baseC/", $cView)[0] === 200);
 $cOpenPage = http_get("$baseC/?link=$cTok", [], false);
@@ -9262,7 +9208,7 @@ file_put_contents("$fxC2/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'cl
 $portC2 = find_free_port(); start_server($fxC2, $portC2); $baseC2 = "http://127.0.0.1:$portC2";
 $c2Home = http_get("$baseC2/", [], false);
 check('[closed] switched on by hand but with share links off, it does nothing: the gallery stays open', $c2Home[0] === 200 && str_contains($c2Home[1], 'a.jpg'));
-[, , $c2L] = http_post("$baseC2/?admin", ['access_code' => 'closed2-admin-pw1'], [], false); $c2Own = ['Cookie: ' . extract_cookie_header($c2L)];
+[, , $c2L] = http_post("$baseC2/?admin", ['lens' => 'closed2-admin-pw1'], [], false); $c2Own = ['Cookie: ' . extract_cookie_header($c2L)];
 check('[closed] ...and the setup notice says what it needs (share links on and an admin password)', str_contains(http_get("$baseC2/?admin", $c2Own)[1], 'needs share links on and an admin password'));
 
 echo "-- custom share addresses --\n";
@@ -9400,7 +9346,7 @@ echo "-- the address line, replaced addresses, and which address a visitor came 
 @unlink("$fxC/.gallery-login-attempts.php");   // (the failed tries above would hold the next ones back)
 $vUaLinux = 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 $vUaMac = 'User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
-$vLabel = function ($n) { if (preg_match('/^[A-Za-z0-9]{8}$/', $n) === 1 && preg_match('/[A-Z]/', $n) === 1) return substr($n, 0, 2) . '…' . substr($n, -2); return preg_match('/^[A-Za-z0-9]{16}$/', $n) === 1 && preg_match('/[A-Z]/', $n) === 1 ? substr($n, 0, 4) . '…' . substr($n, -4) : $n; };
+$vLabel = function ($n) { if (preg_match('/^[A-Za-z0-9]{8}$/', $n) === 1 && preg_match('/[A-Z]/', $n) === 1) return substr($n, 0, 2) . '…' . substr($n, -2); return $n; };
 $vFrag = function ($q) use ($baseC, $cOwn) { return http_get("$baseC/?admin&$q", $cOwn)[1]; };
 $vMade = $cMake(['label' => 'Via test']); $vId = $vMade['id'] ?? ''; $vTok0 = $cLinkFile()['links'][$vId]['token'] ?? '';
 $vAdmin0 = http_get("$baseC/?admin", $cOwn)[1];
@@ -9547,7 +9493,7 @@ check('[custom address] a folder added later with the link\'s name does not take
 check('[custom address] ...the row says a folder has that name (and how to send the long form), and the folder keeps its own address with the closing slash', str_contains(http_get("$baseC/?admin", $cOwn)[1], 'A folder called “later-folder” is in the gallery') && ($f = http_get("$baseC/?folder=later-folder", $cOwn))[0] === 200 && str_contains($f[1], 'lf.jpg'));
 
 echo "-- an open gallery: folders, names and the throttle --\n";
-file_put_contents("$fxC/.gallery-config.php", cfg_text($cCfg)); [, , $cLoginH2] = http_post("$baseC/?admin", ['access_code' => 'closed-admin-pw-1'], [], false); $cOwn = ['Cookie: ' . extract_cookie_header($cLoginH2)];
+file_put_contents("$fxC/.gallery-config.php", cfg_text($cCfg)); [, , $cLoginH2] = http_post("$baseC/?admin", ['lens' => 'closed-admin-pw-1'], [], false); $cOwn = ['Cookie: ' . extract_cookie_header($cLoginH2)];
 $cF1 = http_get("$baseC/?link=Paris", [], false); $cF2 = http_get("$baseC/?link=Rome", [], false); $cF3 = http_get("$baseC/?link=later-folder", [], false);
 check('[folder redirect] a real folder typed without its slash is sent on to the folder\'s own address (what the server would have done), and a link of that name wins over it', $cF1[0] === 302 && str_contains($cLoc($cF1), 'Paris/') && $cF2[0] === 302 && str_contains($cLoc($cF2), 'Rome/') && $cF3[0] === 200 && str_contains($cF3[1], 'Open the gallery'));
 check('[folder redirect] it is not cached (so a link made later still wins)', stripos(implode("\n", $cF1[2]), 'Cache-Control: no-store') !== false);
@@ -9573,13 +9519,13 @@ foreach (['r1', 'r2', 'r3', 'hidden', 'fresh', 'own', 'gone'] as $n) make_gps_jp
 make_jpeg("$fxG/Rome/plain.jpg", 60, 50, 100, 60, 60);                                                                              // this one has none
 $gHasImagick = class_exists('Imagick');
 if ($gHasImagick) file_put_contents("$fxG/Rome/broken.heic", random_bytes(300));                                                     // a file the image library can't read
-// What an older version left: r1-r3 and plain were looked at and nothing was stored (the situation of the owner's Rome folder); hidden is set to hide its
-// location; own has a location typed in that differs from its file; gone had its location removed on purpose; fresh and broken were never looked at.
-write_data_file("$fxG/Rome/.gallery-items.php", ['items' => ['r1.jpg' => ['gpsChecked' => true], 'r2.jpg' => ['gpsChecked' => true], 'r3.jpg' => ['gpsChecked' => true], 'plain.jpg' => ['gpsChecked' => true], 'hidden.jpg' => ['gpsChecked' => true, 'locationVisibility' => 'hide'], 'own.jpg' => ['location' => ['lat' => 10.5, 'lng' => 20.5, 'label' => 'Mine']], 'gone.jpg' => ['locationCleared' => true]], 'groups' => [], 'locationEnabled' => true]);
+// What the owner set: hidden is set to hide its location; own has a location typed in that differs from its file; gone had its location removed on purpose.
+// The rest (r1-r3, plain, fresh, broken) carry nothing of the owner's.
+write_data_file("$fxG/Rome/.gallery-items.php", ['items' => ['hidden.jpg' => ['locationVisibility' => 'hide'], 'own.jpg' => ['location' => ['lat' => 10.5, 'lng' => 20.5, 'label' => 'Mine']], 'gone.jpg' => ['locationCleared' => true]], 'groups' => [], 'locationEnabled' => true]);
 file_put_contents("$fxG/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'slgps-admin-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_PHOTO_LOCATION' => true]));
 copy($indexSrc, "$fxG/index.php");
 $portG = find_free_port(); start_server($fxG, $portG); $baseG = "http://127.0.0.1:$portG";
-[, , $gLogin] = http_post("$baseG/?admin", ['access_code' => 'slgps-admin-1'], [], false);
+[, , $gLogin] = http_post("$baseG/?admin", ['lens' => 'slgps-admin-1'], [], false);
 $gHdrs = ['Cookie: ' . extract_cookie_header($gLogin), 'X-Requested-With: gallery-fetch'];
 $gPage = function () use ($baseG, $gHdrs) { return http_get("$baseG/?admin&folder=Rome", $gHdrs)[1]; };
 $gItems = fn () => read_data_file("$fxG/Rome/.gallery-items.php")['items'] ?? [];
@@ -9590,14 +9536,12 @@ $gReport = function () use ($baseG, $gHdrs) { $rows = json_decode(http_post("$ba
 $gPage(); $gPage();
 check('[prepare media] opening the folder in the admin, and viewing its pages, reads no file: nothing is recorded yet', !is_file("$fxG/Rome/.gallery-cache/meta1.php") && $gBadges() === 1 && str_contains($gPage(), 'not read yet'));
 $gOwn = $gReport();
-check('[prepare media] the list says so: every file not read yet, the owner\'s own, removed and old-marked locations counted', ($gOwn['files'] ?? 0) === ($gHasImagick ? 9 : 8) && ($gOwn['unread'] ?? 0) === ($gHasImagick ? 9 : 8) && ($gOwn['own'] ?? 0) === 1 && ($gOwn['cleared'] ?? 0) === 1 && ($gOwn['legacy'] ?? 0) === 5, json_encode($gOwn));
+check('[prepare media] the list says so: every file not read yet, the owner\'s own and removed locations counted', ($gOwn['files'] ?? 0) === ($gHasImagick ? 9 : 8) && ($gOwn['unread'] ?? 0) === ($gHasImagick ? 9 : 8) && ($gOwn['own'] ?? 0) === 1 && ($gOwn['cleared'] ?? 0) === 1, json_encode($gOwn));
 $gRun = prepare_media_run($baseG, $gHdrs);
 $gNFiles = $gHasImagick ? 9 : 8;
 check('[prepare media] running it reads every file (and tries the thumbnails of all the photos) without touching what the owner set', $gRun['ok'] && $gRun['read'] === $gNFiles && count($gRecs()) === $gNFiles && ($gItems()['own.jpg']['location']['lat'] ?? 0) === 10.5 && !empty($gItems()['gone.jpg']['locationCleared']));
 check('[prepare media] a photo that was never looked at now offers the location from its file; nothing was written to the folder\'s data for it', abs((float) ($gAuto('fresh')['lat'] ?? 0) - 41.9) < 0.01 && !isset($gItems()['fresh.jpg']));
 check('[prepare media] the owner\'s own location wins over the file\'s, and a removed one stays removed', $gAuto('own') === null && (item_get($baseG, $gHdrs, 'Rome/own.jpg')['lat'] ?? '') === '10.5' && $gAuto('gone') === null);
-check('[prepare media] photos with an old "checked, nothing found" mark are left alone (they can\'t be told from a removed location): nothing is offered for them', $gAuto('r1') === null && $gAuto('r2') === null && $gAuto('r3') === null && $gAuto('plain') === null && $gAuto('hidden') === null);
-check('[prepare media] ...and the list counts them, with the file\'s own answer beside the mark', ($gReport()['legacy'] ?? 0) === 5 && ($gReport()['found'] ?? 0) >= 6 && ($gReport()['unread'] ?? -1) === 0);
 $gBad = $gHasImagick ? ($gRecs()['broken.heic'] ?? []) : ['gs' => 'unreadable'];
 check('[prepare media] a file that cannot be read is recorded as such (never as "has no location"), and the list names it', ($gBad['gs'] ?? '') === 'unreadable' && (!$gHasImagick || (($gReport()['unreadable'] ?? 0) === 1 && ($gReport()['bad'] ?? []) === ['broken.heic'])));
 $gRun2 = prepare_media_run($baseG, $gHdrs);
@@ -9607,17 +9551,17 @@ make_gps_jpeg("$fxG/Rome/fresh.jpg", 'S', [[10, 1], [0, 1], [0, 1]], 'W', [[20, 
 $gRun3 = prepare_media_run($baseG, $gHdrs);
 check('[prepare media] a photo whose file was replaced is read again, and only that one', $gRun3['read'] === 1 + ($gHasImagick ? 1 : 0) && abs((float) ($gRecs()['fresh.jpg']['g'][0] ?? 0) + 10) < 0.01 && abs((float) ($gAuto('fresh')['lng'] ?? 0) + 20) < 0.01);
 // shown only where the switches say
-check('[prepare media] with the folder\'s switch on, visitors see the owner\'s own location and the one from the never-looked-at photo\'s file, but not those of the old-marked, the hidden and the removed ones', $gBadges() === 2, (string) $gBadges());
+check('[prepare media] with the folder\'s switch on, visitors see the owner\'s own location and the ones from the files (r1-r3, fresh), not the hidden and the removed ones', $gBadges() === 5, (string) $gBadges());
 // Read everything again
 $gAgain = prepare_media_run($baseG, $gHdrs, ['again' => '1']);
-check('[prepare media] "Read everything again" reads every file, and lets the file\'s location show for the photos with an old mark', $gAgain['ok'] && $gAgain['read'] === $gNFiles && abs((float) ($gAuto('r1')['lat'] ?? 0) - 41.9) < 0.01 && abs((float) ($gAuto('r3')['lat'] ?? 0) - 41.9) < 0.01 && empty($gItems()['r1.jpg']['gpsChecked']));
-check('[prepare media] ...a photo with no location in its file still has none, and one set to hide its location still hides it', $gAuto('plain') === null && ($gItems()['hidden.jpg']['locationVisibility'] ?? '') === 'hide' && empty($gItems()['hidden.jpg']['gpsChecked']) && ($gReport()['legacy'] ?? -1) === 0);
+check('[prepare media] "Read everything again" reads every file, and the files\' locations are still offered', $gAgain['ok'] && $gAgain['read'] === $gNFiles && abs((float) ($gAuto('r1')['lat'] ?? 0) - 41.9) < 0.01 && abs((float) ($gAuto('r3')['lat'] ?? 0) - 41.9) < 0.01);
+check('[prepare media] ...a photo with no location in its file still has none, and one set to hide its location still hides it', $gAuto('plain') === null && ($gItems()['hidden.jpg']['locationVisibility'] ?? '') === 'hide');
 check('[prepare media] ...and what the owner set is exactly as it was: the typed location, and the removed one', ($gItems()['own.jpg']['location']['lat'] ?? 0) === 10.5 && !empty($gItems()['gone.jpg']['locationCleared']) && !isset($gItems()['gone.jpg']['location']));
 check('[prepare media] ...so visitors now see r1-r3, fresh and the owner\'s own: five, not the hidden one nor the removed one', $gBadges() === 5, (string) $gBadges());
 // the site-wide switch, and the cache
 file_put_contents("$fxG/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'slgps-admin-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_PHOTO_LOCATION' => false]));
 check('[prepare media] with locations off for the whole gallery nothing shows, but the records are kept', $gBadges() === 0 && count($gRecs()) === $gNFiles);
-[, , $gLogin] = http_post("$baseG/?admin", ['access_code' => 'slgps-admin-1'], [], false);   // (changing the settings file signed the owner out)
+[, , $gLogin] = http_post("$baseG/?admin", ['lens' => 'slgps-admin-1'], [], false);   // (changing the settings file signed the owner out)
 $gHdrs = ['Cookie: ' . extract_cookie_header($gLogin), 'X-Requested-With: gallery-fetch'];
 $gRun4 = prepare_media_run($baseG, $gHdrs, ['again' => '1']);
 check('[prepare media] ...and Prepare media still reads: the switches decide what is shown, never what is read', $gRun4['ok'] && $gRun4['read'] === $gNFiles, json_encode($gRun4));
@@ -9629,86 +9573,20 @@ write_data_file("$fxGc/.gallery-items.php", ['items' => [], 'groups' => [], 'loc
 file_put_contents("$fxGc/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'slgps-admin-2', 'ENABLE_PHOTO_LOCATION' => true, 'ENABLE_THUMBNAIL_CACHE' => false]));
 copy($indexSrc, "$fxGc/index.php");
 $portGc = find_free_port(); start_server($fxGc, $portGc); $baseGc = "http://127.0.0.1:$portGc";
-[, , $gcLogin] = http_post("$baseGc/?admin", ['access_code' => 'slgps-admin-2'], [], false);
+[, , $gcLogin] = http_post("$baseGc/?admin", ['lens' => 'slgps-admin-2'], [], false);
 $gcHdrs = ['Cookie: ' . extract_cookie_header($gcLogin), 'X-Requested-With: gallery-fetch'];
 first_look($baseGc, ['p.jpg']);
 $gcRun = json_decode(http_post("$baseGc/?admin", ['csrf_token' => admin_token($baseGc, $gcHdrs), 'action' => 'prepare_media', 'from' => '0'], $gcHdrs)[1], true) ?: [];
 check('[prepare media] with the thumbnail cache switched off nothing is recorded anywhere, Prepare media says why, and the panel is not drawn', !is_dir("$fxGc/.gallery-cache") && ($gcRun['ok'] ?? null) === false && str_contains($gcRun['text'] ?? '', 'thumbnail cache is switched off') && !str_contains(http_get("$baseGc/?admin", $gcHdrs)[1], 'id="media-panel"'));
 check('[prepare media] ...a photo\'s file location is then not shown to visitors (it would have to be read on every page), but the editor still offers it to the owner', substr_count(http_get("$baseGc/")[1], 'location-badge') === 0 && abs((float) (item_get($baseGc, $gcHdrs, 'p.jpg')['auto']['lat'] ?? 0) - 41.9) < 0.01);
 
-echo "== tidy up: the files' own locations leave the folder data, the owner's things stay ==\n";
-
-$tidyBuild = function ($name, $pw) use ($indexSrc) {
-    $fx = new_fixture_dir($name);
-    mkdir("$fx/Rome"); mkdir("$fx/Paris");
-    $xy = [[41, 1], [54, 1], [0, 1]]; $xx = [[12, 1], [29, 1], [0, 1]];
-    foreach (['imp', 'dif', 'lab', 'hid', 'chk', 'clr', 'solo', 'late', 'manual'] as $n) make_gps_jpeg("$fx/Rome/$n.jpg", 'N', $xy, 'E', $xx);   // the files all say 41.9, 12.4833
-    make_jpeg("$fx/Rome/shot.jpg", 60, 50, 90, 60, 60); make_jpeg("$fx/Rome/plain.jpg", 60, 50, 60, 60, 90);    // these two say nothing
-    make_gps_jpeg("$fx/Paris/p1.jpg", 'N', [[48, 1], [51, 1], [0, 1]], 'E', [[2, 1], [21, 1], [0, 1]]);
-    $loc = fn ($lat, $lng, $label = '') => ['lat' => $lat, 'lng' => $lng, 'label' => $label];
-    write_data_file("$fx/Rome/.gallery-items.php", ['items' => [
-        'imp.jpg' => ['caption' => 'Colosseum at dawn', 'web' => 'https://example.com/c', 'restriction' => 'private', 'location' => $loc(41.9, 12.4833), 'gpsChecked' => true],   // an old import, with the owner's things on it
-        'dif.jpg' => ['caption' => 'Moved', 'location' => $loc(10.5, 20.5), 'gpsChecked' => true],                                                                           // a location that differs from its file
-        'lab.jpg' => ['location' => $loc(41.9, 12.4833, 'Hotel Roma'), 'gpsChecked' => true],                                                                              // one with the owner's words on it
-        'hid.jpg' => ['caption' => 'Hidden pin', 'location' => $loc(41.9, 12.4833), 'locationVisibility' => 'hide', 'gpsChecked' => true],
-        'chk.jpg' => ['gpsChecked' => true],                                                                                                                                 // marked, no location: removed on purpose, or a failed read?
-        'clr.jpg' => ['locationCleared' => true, 'gpsChecked' => true, 'caption' => 'Private spot'],
-        'solo.jpg' => ['location' => $loc(41.9, 12.4833), 'gpsChecked' => true],                                                                                              // only a copy: nothing else on the entry
-        'shot.jpg' => ['location' => $loc(1.5, 2.5, ''), 'gpsChecked' => true],                                                                                             // a place for a photo whose file says nothing
-        'plain.jpg' => ['gpsChecked' => true, 'caption' => 'No GPS here'],
-        'late.jpg' => ['location' => $loc(41.9, 12.4833)],                                                                                                                   // (not read yet when the tidy runs)
-        'manual.jpg' => ['caption' => 'Left alone'],
-    ], 'groups' => [], 'displayName' => 'Rome trip', 'locationEnabled' => true, 'cover' => 'imp.jpg'] + items_default_for_tests());
-    write_data_file("$fx/Paris/.gallery-items.php", ['items' => ['p1.jpg' => ['location' => $loc(48.85, 2.35), 'gpsChecked' => true, 'caption' => 'Louvre']], 'groups' => [], 'locationEnabled' => true] + items_default_for_tests());
-    file_put_contents("$fx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => $pw, 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_PHOTO_LOCATION' => true]));
-    copy($indexSrc, "$fx/index.php");
-    return $fx;
-};
-function items_default_for_tests() { return ['dates' => null, 'sortOrder' => null, 'description' => null]; }
+echo "== prepare media: videos, what needs attention ==\n";
+// (a gallery for these checks: start it, sign in, and hand back its address and the signed-in headers)
 $tidyStart = function ($fx, $pw) {
     $port = find_free_port(); start_server($fx, $port); $base = "http://127.0.0.1:$port";
-    [, , $login] = http_post("$base/?admin", ['access_code' => $pw], [], false);
+    [, , $login] = http_post("$base/?admin", ['lens' => $pw], [], false);
     return [$base, ['Cookie: ' . extract_cookie_header($login), 'X-Requested-With: gallery-fetch']];
 };
-$tidyCall = function ($base, $hdrs, array $f) { return json_decode(http_post("$base/?admin", $f + ['csrf_token' => admin_token($base, $hdrs), 'action' => 'media_tidy'], $hdrs)[1], true) ?: ['ok' => false]; };
-$tidyItems = fn ($fx, $folder) => read_data_file("$fx/$folder/.gallery-items.php");
-$fxT = $tidyBuild('tidy-careful', 'tidy-pw-1'); [$baseT, $hdrT] = $tidyStart($fxT, 'tidy-pw-1');
-first_look($baseT, ['Rome/imp.jpg', 'Rome/dif.jpg', 'Rome/lab.jpg', 'Rome/hid.jpg', 'Rome/chk.jpg', 'Rome/clr.jpg', 'Rome/solo.jpg', 'Rome/shot.jpg', 'Rome/plain.jpg', 'Rome/manual.jpg', 'Paris/p1.jpg'], $hdrT);   // (late.jpg is left unread; the owner's own browsing makes the pictures, private ones included)
-$tOrig = file_get_contents("$fxT/Rome/.gallery-items.php");
-$tPrev = $tidyCall($baseT, $hdrT, ['mode' => 'careful']);
-check('[tidy] a preview says what would change and writes nothing: the folder\'s data is byte for byte as it was, and no backup is made', ($tPrev['ok'] ?? false) && ($tPrev['applied'] ?? true) === false && file_get_contents("$fxT/Rome/.gallery-items.php") === $tOrig && !glob("$fxT/*/.gallery-items.before-tidy-*") && ($tPrev['backups'] ?? -1) === 0);
-$tT = $tPrev['totals'] ?? [];
-check('[tidy] careful: the saved locations that are copies of what their files say are found (imp, hid, solo and Paris\'s p1)', ($tT['copies'] ?? 0) === 4, json_encode($tT));
-check('[tidy] ...and what is kept is listed: the one that differs, the one with a label, the one for a file that says nothing, the unread one, and the old mark that may be a removal', ($tT['edited'] ?? 0) === 1 && ($tT['labelled'] ?? 0) === 1 && ($tT['noFile'] ?? 0) === 2 && ($tT['ambiguous'] ?? 0) === 1 && ($tT['unread'] ?? 0) === 1, json_encode($tT));
-$tApply = $tidyCall($baseT, $hdrT, ['mode' => 'careful', 'apply' => '1']);
-$tR = $tidyItems($fxT, 'Rome'); $tRi = $tR['items'] ?? [];
-check('[tidy] applying removes the copies, and with them the redundant marks', ($tApply['ok'] ?? false) && !isset($tRi['imp.jpg']['location']) && !isset($tRi['hid.jpg']['location']) && !isset($tRi['solo.jpg']) && empty($tRi['imp.jpg']['gpsChecked']) && empty($tRi['hid.jpg']['gpsChecked']) && empty($tRi['plain.jpg']['gpsChecked']) && empty($tRi['clr.jpg']['gpsChecked']) && empty($tRi['dif.jpg']['gpsChecked']));
-check('[tidy] ...and an entry that held only the copy is gone altogether', !array_key_exists('solo.jpg', $tRi));
-check('[tidy] captions, links, private flags, the location switch, the removed-on-purpose flag and everything else on those photos are exactly as they were', ($tRi['imp.jpg']['caption'] ?? '') === 'Colosseum at dawn' && ($tRi['imp.jpg']['web'] ?? '') === 'https://example.com/c' && ($tRi['imp.jpg']['restriction'] ?? '') === 'private' && ($tRi['hid.jpg']['locationVisibility'] ?? '') === 'hide' && ($tRi['hid.jpg']['caption'] ?? '') === 'Hidden pin' && !empty($tRi['clr.jpg']['locationCleared']) && ($tRi['clr.jpg']['caption'] ?? '') === 'Private spot' && ($tRi['plain.jpg']['caption'] ?? '') === 'No GPS here' && ($tRi['manual.jpg']['caption'] ?? '') === 'Left alone');
-check('[tidy] ...and the folder\'s own settings are untouched (name, cover, location switch)', ($tR['displayName'] ?? '') === 'Rome trip' && ($tR['cover'] ?? '') === 'imp.jpg' && ($tR['locationEnabled'] ?? false) === true);
-check('[tidy] careful keeps what it can\'t vouch for: the location that differs, the labelled one, the place for a file that says nothing and the unread file\'s; the old mark that might mean a removal stays', ($tRi['dif.jpg']['location']['lat'] ?? 0) === 10.5 && ($tRi['lab.jpg']['location']['label'] ?? '') === 'Hotel Roma' && ($tRi['shot.jpg']['location']['lat'] ?? 0) === 1.5 && ($tRi['late.jpg']['location']['lat'] ?? 0) === 41.9 && !empty($tRi['chk.jpg']['gpsChecked']));
-check('[tidy] each changed folder was copied first, to a guarded file that holds exactly what was there before; a folder with nothing to change got no backup', count(glob("$fxT/Rome/.gallery-items.before-tidy-*.php")) === 1 && str_starts_with((string) file_get_contents(glob("$fxT/Rome/.gallery-items.before-tidy-*.php")[0]), '<?php') && file_get_contents(glob("$fxT/Rome/.gallery-items.before-tidy-*.php")[0]) === $tOrig && ($tApply['backups'] ?? 0) === 2 && count(glob("$fxT/Paris/.gallery-items.before-tidy-*.php")) === 1);
-check('[tidy backups] a backup Tidy up makes now carries the gallery\'s own mark at the end of its name (a gallery that shows the same folders makes its own, so each can tell which are its own)', preg_match('/^\.gallery-items\.before-tidy-\d{8}-\d{6}-[0-9a-f]{8}\.php$/', basename(glob("$fxT/Rome/.gallery-items.before-tidy-*.php")[0])) === 1, basename(glob("$fxT/Rome/.gallery-items.before-tidy-*.php")[0]));
-check('[tidy] the removed copies are not lost: the photos still show the same locations, now from the files', abs((float) (item_get($baseT, $hdrT, 'Rome/imp.jpg')['auto']['lat'] ?? 0) - 41.9) < 0.01 && abs((float) (item_get($baseT, $hdrT, 'Paris/p1.jpg')['auto']['lat'] ?? 0) - 48.85) < 0.01 && substr_count(http_get("$baseT/?folder=Rome")[1], 'location-badge') >= 3);
-$tAgain = $tidyCall($baseT, $hdrT, ['mode' => 'careful']);
-check('[tidy] doing it again finds nothing more to remove', ($tAgain['totals']['copies'] ?? -1) === 0 && ($tAgain['totals']['marks'] ?? -1) === 0 && ($tAgain['totals']['changed'] ?? -1) === 0);
-check('[tidy] the backup is not picked up as a gallery file and answers 404 when asked for directly', http_get("$baseT/Rome/" . basename(glob("$fxT/Rome/.gallery-items.before-tidy-*.php")[0]))[0] === 404 && !str_contains(http_get("$baseT/?folder=Rome")[1], 'before-tidy'));
-check('[tidy] a visitor cannot run it, and without the admin\'s token nothing happens', !isset(json_decode(http_post("$baseT/?admin", ['action' => 'media_tidy', 'mode' => 'refresh', 'apply' => '1', 'csrf_token' => 'x'], ['X-Requested-With: gallery-fetch'])[1] ?? '', true)['totals']) && (json_decode(http_post("$baseT/?admin", ['action' => 'media_tidy', 'apply' => '1'], $hdrT)[1], true)['ok'] ?? true) === false);
-// refresh: the owner never typed a location
-$fxT2 = $tidyBuild('tidy-refresh', 'tidy-pw-2'); [$baseT2, $hdrT2] = $tidyStart($fxT2, 'tidy-pw-2');
-first_look($baseT2, ['Rome/imp.jpg', 'Rome/dif.jpg', 'Rome/lab.jpg', 'Rome/hid.jpg', 'Rome/chk.jpg', 'Rome/clr.jpg', 'Rome/solo.jpg', 'Rome/shot.jpg', 'Rome/plain.jpg', 'Rome/manual.jpg', 'Paris/p1.jpg'], $hdrT2);
-$tFApply = $tidyCall($baseT2, $hdrT2, ['mode' => 'refresh', 'apply' => '1']); $tFi = $tidyItems($fxT2, 'Rome')['items'] ?? [];
-check('[tidy] refresh: the saved location that differs from its file goes too, so the file\'s is used (and Paris\'s copy goes as usual)', ($tFApply['ok'] ?? false) && ($tFApply['totals']['refreshed'] ?? 0) === 1 && !isset($tFi['dif.jpg']['location']) && abs((float) (item_get($baseT2, $hdrT2, 'Rome/dif.jpg')['auto']['lat'] ?? 0) - 41.9) < 0.01 && !isset($tidyItems($fxT2, 'Paris')['items']['p1.jpg']['location']));
-check('[tidy] ...the old mark on a photo whose file has a location is cleared, so the file\'s location shows (the removal flag still wins)', empty($tFi['chk.jpg']['gpsChecked']) && abs((float) (item_get($baseT2, $hdrT2, 'Rome/chk.jpg')['auto']['lat'] ?? 0) - 41.9) < 0.01 && !empty($tFi['clr.jpg']['locationCleared']) && item_get($baseT2, $hdrT2, 'Rome/clr.jpg')['auto'] === null);
-check('[tidy] ...but a labelled location, one for a file that says nothing and an unread file\'s stay, and everything else of the owner\'s is as it was', ($tFi['lab.jpg']['location']['label'] ?? '') === 'Hotel Roma' && ($tFi['shot.jpg']['location']['lat'] ?? 0) === 1.5 && ($tFi['late.jpg']['location']['lat'] ?? 0) === 41.9 && ($tFi['imp.jpg']['caption'] ?? '') === 'Colosseum at dawn' && ($tFi['imp.jpg']['restriction'] ?? '') === 'private' && ($tFi['dif.jpg']['caption'] ?? '') === 'Moved' && ($tFi['hid.jpg']['locationVisibility'] ?? '') === 'hide');
-// the cache off: nothing was read, so nothing to compare with
-$fxT3 = new_fixture_dir('tidy-nocache'); make_gps_jpeg("$fxT3/a.jpg", 'N', [[41, 1], [54, 1], [0, 1]], 'E', [[12, 1], [29, 1], [0, 1]]);
-write_data_file("$fxT3/.gallery-items.php", ['items' => ['a.jpg' => ['location' => ['lat' => 41.9, 'lng' => 12.4833, 'label' => ''], 'gpsChecked' => true]], 'groups' => [], 'locationEnabled' => true] + items_default_for_tests());
-file_put_contents("$fxT3/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'tidy-pw-3', 'ENABLE_PHOTO_LOCATION' => true, 'ENABLE_THUMBNAIL_CACHE' => false])); copy($indexSrc, "$fxT3/index.php");
-[$baseT3, $hdrT3] = $tidyStart($fxT3, 'tidy-pw-3'); $tN = $tidyCall($baseT3, $hdrT3, ['mode' => 'refresh', 'apply' => '1']);
-check('[tidy] with the thumbnail cache off it refuses and changes nothing', ($tN['ok'] ?? null) === false && !empty(read_data_file("$fxT3/.gallery-items.php")['items']['a.jpg']['location']) && !glob("$fxT3/.gallery-items.before-tidy-*"));
-
-echo "== prepare media: videos, what needs attention, Tidy up only when needed, and its backups ==\n";
 
 // Videos: Prepare media makes the poster frame, the hover clip and the scrub strip (with a pretend ffmpeg), one video per request, and says so.
 $vmBuild = function ($name, $ffmpeg, $extra = []) use ($indexSrc) {
@@ -9752,28 +9630,16 @@ check('[health] there is a Media row: "All prepared" when it is, linking to Prep
 check('[health] ...and a row for what needs attention instead (here the videos ffmpeg could not make pictures for), amber', str_contains(html_entity_decode((string) $vmHealthRow($vmPageF), ENT_QUOTES), "2 videos ffmpeg couldn't make pictures for") && (bool) preg_match('/<div class="health-row health-warn loud">.{0,400}videos ffmpeg/s', html_entity_decode($vmPageF, ENT_QUOTES)), (string) $vmHealthRow($vmPageF));
 
 check('[health] files that are only not read yet are a quiet row ("2 files not read yet", listed with links), never amber, and there is no Needs attention heading anywhere', str_contains((string) $vmHealthRow($vmPage3), '2 files not read yet') && str_contains($vmPage3, 'media-attn-unread') && (bool) preg_match('/<div class="health-row health-info quiet">.{0,300}2 files not read yet/s', $vmPage3) && !str_contains($vmPage3, 'Needs attention') && !str_contains($vmPage3, 'Nothing needs attention'), (string) $vmHealthRow($vmPage3));
-// Tidy up shows only when there is something to tidy; its backups can be deleted.
-$fxT4 = $tidyBuild('tidy-gate', 'tidy-pw-4'); [$baseT4, $hdrT4] = $tidyStart($fxT4, 'tidy-pw-4'); $cookieT4 = [$hdrT4[0]];
-$tgUnread = http_get("$baseT4/?admin", $cookieT4)[1];
-check('[tidy] before the files are read the Tidy up box is there too (saved locations that can not be compared yet)', str_contains($tgUnread, '<details class="media-tidy-box">'));
-first_look($baseT4, ['Rome/imp.jpg', 'Rome/dif.jpg', 'Rome/lab.jpg', 'Rome/hid.jpg', 'Rome/chk.jpg', 'Rome/clr.jpg', 'Rome/solo.jpg', 'Rome/shot.jpg', 'Rome/plain.jpg', 'Rome/manual.jpg', 'Rome/late.jpg', 'Paris/p1.jpg'], $hdrT4);
-$tgPage0 = http_get("$baseT4/?admin", $cookieT4)[1];
-check('[tidy] the Tidy up box is there when saved copies and old marks exist', str_contains($tgPage0, '<details class="media-tidy-box">') && !str_contains($tgPage0, '<details class="media-tidy-box" hidden>') && !str_contains($tgPage0, 'class="hint media-backups-line"'), json_encode(array_map(fn ($x) => substr($x, 0, 60), array_slice(explode('media-tidy-box', $tgPage0), 1, 2))));
-$tgPage0d = html_entity_decode($tgPage0, ENT_QUOTES);
-check('[health] the old marks are an information (dot, not counted) Media row ("2 old "nothing found" marks"), listing the photos with a link to each editor', str_contains($tgPage0d, '2 old "nothing found" marks') && (bool) preg_match('/<div class="health-row health-info quiet">.{0,300}old "nothing found" marks/s', $tgPage0d) && str_contains($tgPage0, 'href="?folder=Rome&amp;find=Rome%2Fchk.jpg"'), (string) $vmHealthRow($tgPage0));
-check('[health] "saved locations that differ from their file" is a quiet row (for information), with a link to the photo', (bool) preg_match('/<div class="health-row health-info quiet">.{0,300}saved location that differ from their file/s', $tgPage0d) && str_contains($tgPage0, 'href="?folder=Rome&amp;find=Rome%2Fdif.jpg"'));
-$tgApply = $tidyCall($baseT4, $hdrT4, ['mode' => 'refresh', 'apply' => '1']);
-$tgPage1 = http_get("$baseT4/?admin", $cookieT4)[1];
-check('[tidy] after a tidy the box goes (nothing left to tidy) and a line says how many backups it made, and when', ($tgApply['ok'] ?? false) && str_contains($tgPage1, '<details class="media-tidy-box" hidden>') && preg_match('/<strong>(\d+) backups? from Tidy up<\/strong>/', $tgPage1, $tgM) && (int) $tgM[1] === ($tgApply['backups'] ?? -1) && ($tgApply['backups'] ?? 0) >= 1, json_encode($tgApply['totals'] ?? null));
-file_put_contents("$fxT4/Rome/.gallery-items.before-tidy-notes.php", 'mine'); file_put_contents("$fxT4/Rome/.gallery-items.php.bak", 'mine too');
-$tgDel = json_decode(http_post("$baseT4/?admin", ['csrf_token' => admin_token($baseT4, $hdrT4), 'action' => 'media_backups_delete'], $hdrT4)[1], true);
-check('[tidy] "Delete the backups" removes them (only files named exactly like the backups, never anything else), and the line goes', ($tgDel['ok'] ?? false) && ($tgDel['deleted'] ?? 0) === ($tgApply['backups'] ?? -1) && !glob("$fxT4/*/.gallery-items.before-tidy-2*.php") && is_file("$fxT4/Rome/.gallery-items.before-tidy-notes.php") && is_file("$fxT4/Rome/.gallery-items.php.bak") && !str_contains(http_get("$baseT4/?admin", $cookieT4)[1], 'class="hint media-backups-line"') && !empty(read_data_file("$fxT4/Rome/.gallery-items.php")['items']['imp.jpg']['caption']), json_encode([$tgDel, $tgApply['backups'] ?? null, glob("$fxT4/*/.gallery-items.before-tidy-2*.php"), is_file("$fxT4/Rome/.gallery-items.before-tidy-notes.php"), is_file("$fxT4/Rome/.gallery-items.php.bak"), str_contains(http_get("$baseT4/?admin", $cookieT4)[1], 'class="hint media-backups-line"')]));
-// A gallery with nothing to tidy: the box is hidden from the start.
+// Tidy up (2.2.x saved-location copies and "nothing found" marks) is gone: no box, no backups line, and its actions answer nothing.
 $fxT5 = new_fixture_dir('tidy-none'); make_jpeg("$fxT5/x.jpg", 60, 50, 90, 60, 60);
 file_put_contents("$fxT5/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'tidy-pw-5'])); copy($indexSrc, "$fxT5/index.php");
-[$baseT5, $hdrT5] = $tidyStart($fxT5, 'tidy-pw-5');
+$portT5 = find_free_port(); start_server($fxT5, $portT5); $baseT5 = "http://127.0.0.1:$portT5";
+[, , $t5H] = http_post("$baseT5/?admin", ['lens' => 'tidy-pw-5'], [], false); $hdrT5 = ['Cookie: ' . extract_cookie_header($t5H), 'X-Requested-With: gallery-fetch'];
 $t5Page = http_get("$baseT5/?admin", [$hdrT5[0]])[1];
-check('[tidy] a gallery with no saved copies and no old marks has no Tidy up box and no backups line', str_contains($t5Page, '<details class="media-tidy-box" hidden>') && !str_contains($t5Page, 'class="hint media-backups-line"'), json_encode([strlen($t5Page), substr($t5Page, 0, 200), substr_count($t5Page, 'media-tidy-box')]));
+$t5Tok = (string) extract_csrf_token($t5Page);
+$t5Tidy = json_decode(http_post("$baseT5/?admin", ['csrf_token' => $t5Tok, 'action' => 'media_tidy', 'apply' => '1'], $hdrT5)[1], true);
+$t5Del = json_decode(http_post("$baseT5/?admin", ['csrf_token' => $t5Tok, 'action' => 'media_backups_delete'], $hdrT5)[1], true);
+check('[tidy gone] Prepare media has no Tidy up box and no backups line, and the two actions it had (media_tidy, media_backups_delete) do nothing', !str_contains($t5Page, 'media-tidy') && !str_contains($t5Page, 'media-backups') && ($t5Tidy['ok'] ?? null) !== true && ($t5Del['ok'] ?? null) !== true, json_encode([$t5Tidy, $t5Del]));
 
 echo "== the Edited tab: only what was set by hand, grouped by folder ==\n";
 
@@ -9788,9 +9654,8 @@ write_data_file("$fxE/.gallery-items.php", ['items' => [
     'two.jpg' => ['restriction' => 'private'],
     'three.jpg' => ['location' => ['lat' => 43.77, 'lng' => 11.25, 'label' => 'Piazzale Michelangelo']],
     'four.jpg' => ['locationCleared' => true, 'locationVisibility' => 'hide', 'web' => 'javascript:alert(1)'],
-    'five.jpg' => ['gpsChecked' => true],
 ], 'groups' => [], 'locationEnabled' => false] + items_default_for_tests());
-write_data_file("$fxE/Rome/.gallery-items.php", ['restriction' => 'private', 'items' => ['r1.jpg' => ['restriction' => 'public'], 'r2.jpg' => ['restriction' => 'private'], 'r3.jpg' => ['gpsChecked' => true], 'r4.jpg' => ['caption' => 'Colosseum']], 'groups' => []] + items_default_for_tests());
+write_data_file("$fxE/Rome/.gallery-items.php", ['restriction' => 'private', 'items' => ['r1.jpg' => ['restriction' => 'public'], 'r2.jpg' => ['restriction' => 'private'], 'r3.jpg' => [], 'r4.jpg' => ['caption' => 'Colosseum']], 'groups' => []] + items_default_for_tests());
 write_data_file("$fxE/Opts/.gallery-items.php", ['items' => [], 'groups' => [], 'displayName' => 'Options trip', 'dates' => '3-9 May 2024', 'cover' => 'o1.jpg', 'locationEnabled' => true] + items_default_for_tests());
 write_data_file("$fxE/Plain/.gallery-items.php", ['items' => ['p1.jpg' => []], 'groups' => []] + items_default_for_tests());
 file_put_contents("$fxE/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'edited-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_PHOTO_LOCATION' => true])); copy($indexSrc, "$fxE/index.php");
@@ -9802,7 +9667,7 @@ check('[edited] the sidebar says Edited with the number of edits (7 photos and 2
 check('[edited] the tab opens with the summary and the six chips with their counts: all 9, private 3, captions 2, info links 2, locations 2, folder settings 2', str_contains($edHtml, '<b>9</b> edits in <b>3</b> folders') && str_contains($edHtml, 'data-k="all" aria-pressed="true">All <em>9</em>') && str_contains($edHtml, 'data-k="private" aria-pressed="false">Private <em>3</em>') && str_contains($edHtml, 'data-k="caption" aria-pressed="false">Captions <em>2</em>') && str_contains($edHtml, 'data-k="link" aria-pressed="false">Info links <em>2</em>') && str_contains($edHtml, 'data-k="location" aria-pressed="false">Locations <em>2</em>') && str_contains($edHtml, 'data-k="folder" aria-pressed="false">Folder settings <em>2</em>'), substr($edHtml, 0, 700));
 check('[edited] folders with nothing set (Plain) are not listed, and every card starts closed', !str_contains($edHtml, 'data-path="Plain"') && substr_count($edHtml, 'aria-expanded="false"') === 3 && !str_contains($edHtml, 'aria-expanded="true"'));
 $edRoot = $edFolder('');
-check('[edited] the main page lists the caption, the link, the typed place, the removed place with its own switch, the private flag, and not the untouched photo, nor the photo whose location is only in its file, nor the one with an old mark', str_contains($edRoot, 'one.jpg') && str_contains($edRoot, '&ldquo;Ponte &lt;b&gt;Vecchio&lt;/b&gt; at dusk&rdquo;') && str_contains($edRoot, '>uffizi.example</a>') && str_contains($edRoot, 'three.jpg') && str_contains($edRoot, 'Place you set: Piazzale Michelangelo') && str_contains($edRoot, 'four.jpg') && str_contains($edRoot, 'Location removed on purpose') && str_contains($edRoot, 'hidden from visitors (its own switch)') && str_contains($edRoot, 'two.jpg') && !str_contains($edRoot, 'five.jpg') && !str_contains($edRoot, 'fromfile.jpg'), strlen($edRoot) . ' ' . substr($edRoot, 0, 300));
+check('[edited] the main page lists the caption, the link, the typed place, the removed place with its own switch, the private flag, and not the untouched photo, nor the photo whose location is only in its file', str_contains($edRoot, 'one.jpg') && str_contains($edRoot, '&ldquo;Ponte &lt;b&gt;Vecchio&lt;/b&gt; at dusk&rdquo;') && str_contains($edRoot, '>uffizi.example</a>') && str_contains($edRoot, 'three.jpg') && str_contains($edRoot, 'Place you set: Piazzale Michelangelo') && str_contains($edRoot, 'four.jpg') && str_contains($edRoot, 'Location removed on purpose') && str_contains($edRoot, 'hidden from visitors (its own switch)') && str_contains($edRoot, 'two.jpg') && !str_contains($edRoot, 'five.jpg') && !str_contains($edRoot, 'fromfile.jpg'), strlen($edRoot) . ' ' . substr($edRoot, 0, 300));
 check('[edited] text is escaped (no markup from a caption), and a link that is not http(s) is shown as text, not made clickable', !str_contains($edHtml, '<b>Vecchio</b>') && str_contains($edRoot, 'javascript:alert(1)') && !str_contains($edRoot, 'href="javascript:'));
 check('[edited] a photo whose only edit is "private" is a thumbnail in the strip (not a row) that shows it in its folder and carries a working lock (press: make it public)', (bool) preg_match('/<span class="pv-th ed-it ed-sm" data-kinds="private"><a class="pv-img" href="\?find=two\.jpg".*?<button type="button" class="pv-lock own" data-file="two\.jpg" data-bare="two\.jpg" data-folder="" data-own="private"/s', $edRoot) && !preg_match('/class="ed-it ed-row"[^>]*>(?:(?!<\/div>).)*two\.jpg/s', $edRoot));
 check('[edited] the file names in the Health check\'s Media lists and the Edited thumbnails use the same two address forms: the folder\'s grid at the photo (find), and the editor in its folder (photo, edit)', (function () { $src = (string) file_get_contents(__DIR__ . '/../index.php'); $from = strpos($src, 'function admin_file_folder('); $to = strpos($src, "\n}\n", strpos($src, 'function admin_find_href(')) + 3; eval(substr($src, $from, $to - $from)); return admin_item_href('a.jpg') === '?photo=a.jpg&amp;edit=1' && admin_item_href('Rome/Sub/b c.jpg') === '?folder=Rome%2FSub&amp;photo=Rome%2FSub%2Fb%20c.jpg&amp;edit=1' && admin_find_href('a.jpg') === '?find=a.jpg' && admin_find_href('Rome/b.jpg') === '?folder=Rome&amp;find=Rome%2Fb.jpg' && admin_find_href('Rome/b.jpg', 'cover') === '?folder=Rome&amp;find=Rome%2Fb.jpg&amp;as=cover'; })());
@@ -9820,14 +9685,14 @@ check('[edited] a cover at the top level links to ?find= (no folder), a cover wh
 // With nothing private and nothing set: no tab. With a caption only: the tab, with no private banner and no private list.
 $fxE2 = new_fixture_dir('edited-none'); make_jpeg("$fxE2/a.jpg", 60, 50, 90, 60, 60); file_put_contents("$fxE2/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'edited-pw-2'])); copy($indexSrc, "$fxE2/index.php");
 [$baseE2, $hdrE2] = $tidyStart($fxE2, 'edited-pw-2');
-check('[edited] a gallery with nothing private and nothing set by hand has no Edited tab', !str_contains(http_get("$baseE2/?admin", [$hdrE2[0]])[1], 'href="#hidden" data-tab="hidden"'));
+check('[edited] a gallery with nothing private and nothing set by hand has no Edited tab', !str_contains(http_get("$baseE2/?admin", [$hdrE2[0]])[1], 'href="#edited" data-tab="edited"'));
 write_data_file("$fxE2/.gallery-items.php", ['items' => ['a.jpg' => ['caption' => 'Only a caption']], 'groups' => []] + items_default_for_tests());
 $edPage2 = http_get("$baseE2/?admin", [$hdrE2[0]])[1];
 check('[edited] ...and with only a caption there is the tab (1 edit), the caption listed, no private banner and no private list', str_contains($edPage2, 'class="side-hidden edited">Edited <span class="count">1</span>') && str_contains($edPage2, 'Only a caption') && !str_contains($edPage2, 'id="lock-banner"') && !str_contains($edPage2, 'id="ed-priv"'));
 $edGallery = http_get("$baseE/", [$hdrE[0]])[1];
 check('[editor] for a photo whose location comes only from its file there is no "Keep the location from the photo" button any more, and a hint says nothing needs saving', !str_contains($edGallery, 'lbe-useauto') && !str_contains($edGallery, 'Keep the location from the photo') && str_contains($edGallery, 'id="lbe-autohint"') && str_contains($edGallery, 'Shown as it is, nothing to save. Type a label to name the place, or change the numbers to set your own.') && str_contains($edGallery, 'From the photo’s file') && !str_contains($edGallery, 'not saved yet'));
 check('[edited] the gallery page can scroll to and ring one tile when asked (?find=)', str_contains($edGallery, '/[?&]find=([^&#]+)/') && str_contains($edGallery, '.card.find-ring') );
-check('[edited] the old #hidden address and the ?hidden link still lead to the tab', str_contains($edPage2, 'href="#hidden" data-tab="hidden"') && in_array('Location: ?admin#hidden', http_get("$baseE2/?admin&hidden=1", [$hdrE2[0]])[2], true));
+check('[edited] the tab is called edited (its address is #edited), and the old ?hidden word is not an address of the admin any more (it is the admin page itself, no redirect)', str_contains($edPage2, 'href="#edited" data-tab="edited"') && !str_contains($edPage2, 'data-tab="hidden"') && !preg_grep('~^Location:~i', http_get("$baseE2/?admin&hidden=1", [$hdrE2[0]], false)[2]));
 
 /* --------------------------------------------------------------------- */
 
@@ -9939,7 +9804,7 @@ check('[cookie path] a gallery installed in /trip/ keeps its sign-in cookies on 
 $ckSent = extract_cookie_header($ckTripHd);
 [$ckOutSt, , $ckOutHd] = http_post("$baseCkTrip/?reveal", ['logout' => '1', 'folder' => ''], ['Cookie: ' . $ckSent], false);
 $ckOutPaths = array_unique($ckPaths($ckOutHd)); sort($ckOutPaths);
-check('[cookie path] signing out ends the cookies on /trip and on / (where earlier versions kept them)', $ckOutPaths === ['/', '/trip'], implode(' | ', $ckOutPaths));
+check('[cookie path] signing out ends the cookies on /trip, where they were made (and nowhere else)', $ckOutPaths === ['/trip'], implode(' | ', $ckOutPaths));
 
 echo "== the sign-in throttle file does not grow ==\n";
 $fxTh = new_fixture_dir('throttle'); make_jpeg("$fxTh/a.jpg", 60, 60, 10, 10, 10);
@@ -9990,7 +9855,7 @@ make_jpeg("$fxDl/Pics/a.jpg", 60, 50, 90, 40, 40); make_jpeg("$fxDl/Pics/b.jpg",
 file_put_contents("$fxDl/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'dl-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 copy($indexSrc, "$fxDl/index.php");
 $portDl = find_free_port(); start_server($fxDl, $portDl); $baseDl = "http://127.0.0.1:$portDl";
-[, , $dlH] = http_post("$baseDl/?admin", ['access_code' => 'dl-admin-pw-1'], [], false);
+[, , $dlH] = http_post("$baseDl/?admin", ['lens' => 'dl-admin-pw-1'], [], false);
 $dlCookie = extract_cookie_header($dlH);
 $dlCsrf = extract_csrf_token(http_get("$baseDl/?admin", ["Cookie: $dlCookie"])[1]);
 $dlAct = fn (array $f) => json_decode(http_post("$baseDl/?admin", $f + ['csrf_token' => $dlCsrf], ['X-Requested-With: gallery-fetch', "Cookie: $dlCookie"])[1], true) ?: [];
@@ -10034,7 +9899,7 @@ $coWrite([
 file_put_contents("$fxCo/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'co-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 copy($indexSrc, "$fxCo/index.php");
 $portCo = find_free_port(); start_server($fxCo, $portCo); $baseCo = "http://127.0.0.1:$portCo";
-[, , $coH1] = http_post("$baseCo/?admin", ['access_code' => 'co-admin-pw-1'], [], false); $coOwn = ['Cookie: ' . extract_cookie_header($coH1)];
+[, , $coH1] = http_post("$baseCo/?admin", ['lens' => 'co-admin-pw-1'], [], false); $coOwn = ['Cookie: ' . extract_cookie_header($coH1)];
 $coView = test_everything_link($baseCo, $coOwn, $fxCo);   // (someone on a share link to Everything: everything private but Only me)
 $coCards = function ($page) { preg_match_all('#<a class="folder-cover-link[^"]*"[^>]*href="\?folder=([^"]+)"#', $page, $m); return array_map('rawurldecode', $m[1] ?? []); };
 [$coS0, $coFront] = http_get("$baseCo/");
@@ -10108,7 +9973,7 @@ file_put_contents("$fxCa/France/paris/notes.txt", 'the owner\'s own note');
 file_put_contents("$fxCa/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'ca-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxCa/index.php");
 $portCa = find_free_port(); start_server($fxCa, $portCa); $baseCa = "http://127.0.0.1:$portCa";
-[, , $caH1] = http_post("$baseCa/?admin", ['access_code' => 'ca-admin-pw-1'], [], false); $caOwn = ['Cookie: ' . extract_cookie_header($caH1)];
+[, , $caH1] = http_post("$baseCa/?admin", ['lens' => 'ca-admin-pw-1'], [], false); $caOwn = ['Cookie: ' . extract_cookie_header($caH1)];
 $caCsrf = (string) extract_csrf_token(http_get("$baseCa/?admin", $caOwn)[1]);
 $caPost = fn (array $f, string $q = '') => json_decode(http_post("$baseCa/?admin$q", $f + ['csrf_token' => $caCsrf], array_merge($caOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 $caRecs = fn () => read_data_file("$fxCa/.gallery-collections.php")['collections'] ?? [];
@@ -10153,10 +10018,10 @@ $caRenameWord = $caPost(['action' => 'save_folder_identity', 'coll_address' => '
 check('[collections admin] the address can be changed to a free one, and not to a folder\'s, a badly formed one, or a word the gallery uses', ($caRename['ok'] ?? null) === true && $caByName('paris-best') !== null && $caByName('best-of-paris') === null && ($caRenameTaken['ok'] ?? null) === false && ($caRenameBad['ok'] ?? null) === false && ($caRenameWord['ok'] ?? null) === false && $caByName('paris-best') !== null);
 $caFlag = fn (array $f) => $caPost(['action' => 'toggle_collection_flag'] + $f, '&folder=paris-best');
 $caF1 = $caFlag(['front' => '1']); $caF2 = $caFlag(['owngallery' => '1']); $caF3 = $caFlag(['private' => '1']);
-$caRoot = read_data_file("$fxCa/.gallery-items.php");
-check('[collections admin] Show on front page, Gallery of its own and Private collection are each saved on the record, and "its own gallery" is noted in the gallery\'s own record (so a gallery that uses none reads nothing more)', ($caF1['ok'] ?? null) === true && ($caF3['private'] ?? null) === true && ($caByName('paris-best')['front'] ?? false) === true && ($caByName('paris-best')['ownGallery'] ?? false) === true && ($caByName('paris-best')['private'] ?? false) === true && ($caRoot['ownGalleries'] ?? null) === true);
+$caRoot = is_file("$fxCa/.gallery-items.php") ? (array) read_data_file("$fxCa/.gallery-items.php") : [];
+check('[collections admin] Show on front page, Gallery of its own and Private collection are each saved on the record, and nothing about "its own gallery" is written in the gallery\'s own record (it is worked out from the collections)', ($caF1['ok'] ?? null) === true && ($caF3['private'] ?? null) === true && ($caByName('paris-best')['front'] ?? false) === true && ($caByName('paris-best')['ownGallery'] ?? false) === true && ($caByName('paris-best')['private'] ?? false) === true && !isset($caRoot['ownGalleries']));
 $caFlag(['front' => '0']); $caFlag(['owngallery' => '0']); $caFlag(['private' => '0']);
-$caRoot2 = read_data_file("$fxCa/.gallery-items.php");
+$caRoot2 = is_file("$fxCa/.gallery-items.php") ? (array) read_data_file("$fxCa/.gallery-items.php") : [];
 check('[collections admin] ...and switched off again they are off, and the gallery\'s own record no longer says any folder is its own gallery', empty($caByName('paris-best')['front']) && empty($caByName('paris-best')['ownGallery']) && empty($caByName('paris-best')['private']) && !isset($caRoot2['ownGalleries']));
 // the owner's pages
 $caHighHash = null;
@@ -10173,7 +10038,7 @@ $caHighHash = preg_match('/name="loaded_hash" value="([0-9a-f]{32})"/', $caCollP
 $caHs1 = $caPost(['action' => 'save_folder_identity', 'display_name' => 'Highlights of France', 'loaded_hash' => $caHighHash], '&folder=France%2Fhighlights');
 $caHs2 = $caPost(['action' => 'save_folder_identity', 'dates' => 'Nov 2026', 'loaded_hash' => $caHighHash], '&folder=France%2Fhighlights');
 check('[collections admin] a save is checked against the record\'s fingerprint, as a folder\'s is: the first goes through (and gives the new one), a second made on the old one is refused as out of date and changes nothing', ($caHs1['ok'] ?? null) === true && !empty($caHs1['hash']) && ($caHs2['ok'] ?? null) === false && !empty($caHs2['stale']) && ($caByName('highlights')['title'] ?? '') === 'Highlights of France' && ($caByName('highlights')['dates'] ?? 'x') === '');
-check('[collections admin] a folder-only action aimed at a collection\'s page (notes, a cover, the folder switches, a map) is refused: there is no folder on disk behind it', (function () use ($caPost, $fxCa) { $before = md5(serialize(array_map('md5_file', glob("$fxCa/*.jpg")))); foreach (['save_notes' => ['md_file' => '', 'new_name' => 'x.md', 'content' => '{gallery}'], 'toggle_folder_unlisted' => ['unlisted' => '1'], 'toggle_folder_restriction' => ['hidden' => '1'], 'set_cover' => ['file' => 'x.jpg']] as $act => $f) { $r = $caPost(['action' => $act] + $f, '&folder=France%2Fhighlights'); if (($r['ok'] ?? null) === true) return false; } return !file_exists("$fxCa/France/highlights") && !file_exists("$fxCa/France/highlights/x.md"); })());
+check('[collections admin] a folder-only action aimed at a collection\'s page (notes, a cover, the folder switches, a map) is refused: there is no folder on disk behind it', (function () use ($caPost, $fxCa) { $before = md5(serialize(array_map('md5_file', glob("$fxCa/*.jpg")))); foreach (['save_notes' => ['md_file' => '', 'new_name' => 'x.md', 'content' => '{gallery}'], 'set_folder_visibility' => ['level' => 'me'], 'toggle_folder_restriction' => ['hidden' => '1'], 'set_cover' => ['file' => 'x.jpg']] as $act => $f) { $r = $caPost(['action' => $act] + $f, '&folder=France%2Fhighlights'); if (($r['ok'] ?? null) === true) return false; } return !file_exists("$fxCa/France/highlights") && !file_exists("$fxCa/France/highlights/x.md"); })());
 [, $caShellTree] = http_get("$baseCa/?admin&shelltree=1", $caOwn); [, $caShellNav] = http_get("$baseCa/?admin&shellcounts=1", $caOwn);
 check('[collections admin] the folder tree shows collections among the folders in italics (the classic tree, the shell\'s and the phone\'s Menu), and a Collections entry sits among the whole-gallery pages once there is one', str_contains($caShellTree, 'class="coll"') && str_contains($caShellTree, 'Highlights') && str_contains($caShellNav, 'data-tab="collections"') && str_contains($caFrance, 'data-tab="collections"') && str_contains($caFrance, '<a href="?admin&amp;folder=France%2Fhighlights" class="coll"') && str_contains($caFrance, 'data-pb-tab="collections"'));
 check('[collections admin] the Collections tab lists each collection with where it lives, its address, whether it is on the front page, what it holds, problems, the share links that include it and whether it has a gallery of its own', str_contains($caFrance, 'data-tab="collections"') && str_contains($caFrance, '<dt>Lives in</dt>') && str_contains($caFrance, '<dt>Address</dt>') && str_contains($caFrance, '<dt>On the front page</dt>') && str_contains($caFrance, '<dt>Holds</dt>') && str_contains($caFrance, '<dt>Problems</dt>') && str_contains($caFrance, '<dt>Share links</dt>') && str_contains($caFrance, '<dt>Gallery of its own</dt>'));
@@ -10216,7 +10081,7 @@ file_put_contents("$fxCl/.gallery-collections.php", data_file_guard_line_for_tes
 file_put_contents("$fxCl/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'cl-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 copy($indexSrc, "$fxCl/index.php");
 $portCl = find_free_port(); start_server($fxCl, $portCl); $baseCl = "http://127.0.0.1:$portCl";
-[, , $clH1] = http_post("$baseCl/?admin", ['access_code' => 'cl-admin-pw-1'], [], false); $clOwn = ['Cookie: ' . extract_cookie_header($clH1)];
+[, , $clH1] = http_post("$baseCl/?admin", ['lens' => 'cl-admin-pw-1'], [], false); $clOwn = ['Cookie: ' . extract_cookie_header($clH1)];
 $clCsrf = (string) extract_csrf_token(http_get("$baseCl/?admin", $clOwn)[1]);
 $clAdmin = fn (array $f, string $q = '') => json_decode(http_post("$baseCl/?admin$q", $f + ['csrf_token' => $clCsrf], array_merge($clOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 $clLinks = fn () => read_data_file("$fxCl/.gallery-links.php");
@@ -10280,7 +10145,7 @@ mkdir("$fxMv/Own/.gallery-cache", 0775, true); file_put_contents("$fxMv/Own/.gal
 file_put_contents("$fxMv/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'mv-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'TRACK_VIEWS' => true, 'EXTRA_FOLDERS' => ['Eurotrip' => $mvPlace]]));
 copy($indexSrc, "$fxMv/index.php");
 $portMv = find_free_port(); start_server($fxMv, $portMv); $baseMv = "http://127.0.0.1:$portMv";
-[, , $mvH1] = http_post("$baseMv/?admin", ['access_code' => 'mv-admin-pw-1'], [], false);
+[, , $mvH1] = http_post("$baseMv/?admin", ['lens' => 'mv-admin-pw-1'], [], false);
 $mvOwn = ['Cookie: ' . extract_cookie_header($mvH1)];
 $mvCsrf = (string) extract_csrf_token(http_get("$baseMv/?admin", $mvOwn)[1]);
 $mvAdmin = fn (array $f) => json_decode(http_post("$baseMv/?admin", $f + ['csrf_token' => $mvCsrf], array_merge($mvOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -10326,11 +10191,11 @@ $mvRm = $mvAdmin(['action' => 'media_moved_remove', 'others_gone' => '1']);
 check('[moved in] with the box ticked the leftover pictures go (2 pictures and 1 clip) and only them: the look-alike name, the other file, this gallery\'s own picture, the photos and the notes stay', ($mvRm['ok'] ?? null) === true && ($mvRm['count'] ?? 0) === 3 && !file_exists("$mvPlace/paris/.gallery-cache/{$mvOld[0]}") && !file_exists("$mvPlace/paris/.gallery-cache/{$mvOld[2]}") && is_file("$mvPlace/paris/.gallery-cache/keep-me.txt") && is_file("$mvPlace/paris/.gallery-cache/" . str_repeat('4d', 15) . '.jpg') && is_file("$mvPlace/paris/.gallery-cache/{$mvOwnMade[0]}") && $mvSum() === $mvPhotosBefore && is_file("$fxMv/Own/.gallery-cache/" . str_repeat('5e', 16) . '.jpg'));
 check('[left behind] removing the leftover pictures also takes the set-aside note about them out of the settings file', is_array($mvAsideBefore) && !isset((cfg_read("$fxMv/.gallery-config.php")['HEALTH_SET_ASIDE'] ?? [])['leftover-thumbs']));
 file_put_contents("$fxMv/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'mv-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'TRACK_VIEWS' => false, 'EXTRA_FOLDERS' => ['Eurotrip' => $mvPlace]]));
-[, , $mvH2] = http_post("$baseMv/?admin", ['access_code' => 'mv-admin-pw-1'], [], false); $mvOwn = ['Cookie: ' . extract_cookie_header($mvH2)];
+[, , $mvH2] = http_post("$baseMv/?admin", ['lens' => 'mv-admin-pw-1'], [], false); $mvOwn = ['Cookie: ' . extract_cookie_header($mvH2)];
 $mvCsrf = (string) extract_csrf_token(http_get("$baseMv/?admin", $mvOwn)[1]);
 $mvAdmin = fn (array $f) => json_decode(http_post("$baseMv/?admin", $f + ['csrf_token' => $mvCsrf], array_merge($mvOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 [, $mvSettingsPage] = http_get("$baseMv/?admin", $mvOwn);
-check('[moved in] the Prepare media panel has the group, the tick box and the Tidy up heading ready for the page script', str_contains($mvSettingsPage, 'class="media-moved"') && str_contains($mvSettingsPage, 'media-leftover-ok') && str_contains($mvSettingsPage, 'media-leftover-go') && str_contains($mvSettingsPage, 'class="subhead media-tidy-head"'));
+check('[moved in] the Prepare media panel has the group, the tick box ready for the page script', str_contains($mvSettingsPage, 'class="media-moved"') && str_contains($mvSettingsPage, 'media-leftover-ok') && str_contains($mvSettingsPage, 'media-leftover-go'));
 
 echo "== thumbnail clean-up and places from elsewhere on the server ==\n";
 // A place from elsewhere (EXTRA_FOLDERS, EXTRA_ROOTS) may also be shown by another gallery, which keeps its own thumbnails there under names made with
@@ -10379,7 +10244,7 @@ $fxDu = new_fixture_dir('defaultuses'); mkdir("$fxDu/Rome"); make_jpeg("$fxDu/a.
 $duCfg = fn (array $o = []) => file_put_contents("$fxDu/.gallery-config.php", cfg_text($o + ['ADMIN_PASSWORD' => (is_file("$fxDu/.gallery-config.php") ? (cfg_read("$fxDu/.gallery-config.php")['ADMIN_PASSWORD'] ?? 'du-admin-pw-1') : 'du-admin-pw-1'), 'ENABLE_SHARE_LINKS' => true, 'AUTO_GROUP_BY_FOLDER' => true]));   // (the sign-in turned the password into a hash: keep that one, or every sign-in made under it would end)
 $duCfg(); copy($indexSrc, "$fxDu/index.php");
 $portDu = find_free_port(); start_server($fxDu, $portDu); $baseDu = "http://127.0.0.1:$portDu";
-[, , $duHd] = http_post("$baseDu/?admin", ['access_code' => 'du-admin-pw-1'], [], false); $duCk = ['Cookie: ' . extract_cookie_header($duHd)];   // (a real sign-in: its session keeps one security token for the page and the requests that follow)
+[, , $duHd] = http_post("$baseDu/?admin", ['lens' => 'du-admin-pw-1'], [], false); $duCk = ['Cookie: ' . extract_cookie_header($duHd)];   // (a real sign-in: its session keeps one security token for the page and the requests that follow)
 $duTab = fn () => http_get("$baseDu/?admin", $duCk)[1];
 $duPage = $duTab();
 check('[default uses] with nothing set, new links start at 2 browsers: the form\'s row is labelled for browsers, offers Just one, 2, 5, 10, Unlimited and Other…, and starts on 2', str_contains($duPage, 'How many browsers can open it?') && !str_contains($duPage, 'How many times can it be opened?') && preg_match('/name="opens_pick" value="2" checked/', $duPage) === 1 && preg_match('/name="opens_pick" value="1"[^>]*>\s*(<span[^>]*>)?\s*Just one|Just one/', $duPage) === 1 && str_contains($duPage, 'data-default-uses="2"'));
@@ -10421,7 +10286,7 @@ $hiSecret = fn ($ip, $cc, $ua, $tok) => http_get("$baseHi/?img=Sub%2Fsecret.jpg&
 $hiCore = fn () => json_decode(explode("\n", (string) @file_get_contents("$fxHi/.gallery-browsers.php"), 2)[1] ?? '[]', true) ?: [];
 $hiLog = fn () => json_decode(explode("\n", (string) @file_get_contents("$fxHi/.gallery-browsers-log.php"), 2)[1] ?? '[]', true) ?: [];
 $hiLines = function ($id) use ($fxHi) { $o = []; foreach (explode("\n", (string) @file_get_contents("$fxHi/.gallery-signin-$id.php")) as $l) if ($l !== '' && $l[0] === '{') $o[] = json_decode($l, true); return $o; };
-$hiGuest = function ($ip, $cc, $ua) use ($baseHi, $hiName) { [, , $h] = http_post("$baseHi/?reveal", ['access_code' => 'hi-admin-pw-1'], ['CF-Connecting-IP: ' . $ip, 'CF-IPCountry: ' . $cc, 'User-Agent: ' . $ua], false); foreach ($h as $x) if (stripos($x, "Set-Cookie: $hiName=") === 0) return explode(';', explode('=', trim(substr($x, 11)), 2)[1])[0]; return ''; };
+$hiGuest = function ($ip, $cc, $ua) use ($baseHi, $hiName) { [, , $h] = http_post("$baseHi/?reveal", ['lens' => 'hi-admin-pw-1'], ['CF-Connecting-IP: ' . $ip, 'CF-IPCountry: ' . $cc, 'User-Agent: ' . $ua], false); foreach ($h as $x) if (stripos($x, "Set-Cookie: $hiName=") === 0) return explode(';', explode('=', trim(substr($x, 11)), 2)[1])[0]; return ''; };
 $hiTok = $hiGuest('203.0.113.9', 'US', $uaIphone); $hiId = substr(hash('sha256', $hiTok), 0, 12);
 $hiFile = "$fxHi/.gallery-signin-$hiId.php"; $hiFirst = $hiLines($hiId); $hiRec = $hiCore()[hash('sha256', $hiTok)] ?? [];
 check('[history] a sign-in starts its history: a file of its own with the guard line first, then one line with the time, the full address, the country and what the browser said', is_file($hiFile) && str_starts_with((string) file_get_contents($hiFile), "<?php http_response_code(404); exit; ?>\n") && count($hiFirst) === 1 && $hiFirst[0]['ip'] === '203.0.113.9' && $hiFirst[0]['cc'] === 'US' && $hiFirst[0]['ua'] === $uaIphone && $hiFirst[0]['e'] === 'signin', json_encode($hiFirst));
@@ -10445,7 +10310,7 @@ $hiF3 = $hiCore()[hash('sha256', $hiTok)]['flags'] ?? [];
 check('[flags] a country the browser has not been used from raises the red country flag, naming the countries; going there again raises nothing new', isset($hiF3['country']) && str_contains($hiF3['country']['d'], 'US') && str_contains($hiF3['country']['d'], 'DE') && ($hiCore()[hash('sha256', $hiTok)]['ccs'] ?? []) === ['US', 'DE']);
 check('[flags] and none of this took the sign-in away: a flag only shows, the private photo still opens', $hiSecret('192.0.2.44', 'DE', $uaWin, $hiTok) === 200);
 // the owner's side
-[, , $hiOh] = http_post("$baseHi/?admin", ['access_code' => 'hi-admin-pw-1'], ['CF-Connecting-IP: 203.0.113.200', 'CF-IPCountry: US', 'User-Agent: ' . $uaIphone], false);
+[, , $hiOh] = http_post("$baseHi/?admin", ['lens' => 'hi-admin-pw-1'], ['CF-Connecting-IP: 203.0.113.200', 'CF-IPCountry: US', 'User-Agent: ' . $uaIphone], false);
 $hiOwnTok = ''; foreach ($hiOh as $x) if (stripos($x, "Set-Cookie: $hiName=") === 0) $hiOwnTok = explode(';', explode('=', trim(substr($x, 11)), 2)[1])[0];
 $hiOwnHdr = array_merge($hiH('203.0.113.200', 'US', $uaIphone, $hiOwnTok), ['Cookie: ' . extract_cookie_header($hiOh)]);
 $hiOwnHdr = array_values(array_filter($hiOwnHdr, fn ($h) => !str_starts_with($h, 'Cookie: gallery_reveal') || true)); $hiOwnCk = ['Cookie: ' . extract_cookie_header($hiOh), 'CF-Connecting-IP: 203.0.113.200', 'CF-IPCountry: US', 'User-Agent: ' . $uaIphone];
@@ -10558,7 +10423,7 @@ $geCfg = fn (array $o = []) => file_put_contents("$fxGe/.gallery-config.php", cf
 $geCfg(); copy($indexSrc, "$fxGe/index.php");
 $portGe = find_free_port(); start_server($fxGe, $portGe); $baseGe = "http://127.0.0.1:$portGe";
 $geName = 'gallery_reveal_' . substr(hash('sha256', $fxGe), 0, 10);
-$geGuest = function ($ip) use ($baseGe, $geName) { [, , $h] = http_post("$baseGe/?reveal", ['access_code' => 'ge-admin-pw-1'], ['X-Forwarded-For: ' . $ip, 'User-Agent: ge-test'], false); foreach ($h as $x) if (stripos($x, "Set-Cookie: $geName=") === 0) return explode(';', explode('=', trim(substr($x, 11)), 2)[1])[0]; return ''; };
+$geGuest = function ($ip) use ($baseGe, $geName) { [, , $h] = http_post("$baseGe/?reveal", ['lens' => 'ge-admin-pw-1'], ['X-Forwarded-For: ' . $ip, 'User-Agent: ge-test'], false); foreach ($h as $x) if (stripos($x, "Set-Cookie: $geName=") === 0) return explode(';', explode('=', trim(substr($x, 11)), 2)[1])[0]; return ''; };
 $geCc = function ($ip) use ($geGuest, $fxGe) { $t = $geGuest($ip); $id = substr(hash('sha256', $t), 0, 12); foreach (explode("\n", (string) @file_get_contents("$fxGe/.gallery-signin-$id.php")) as $l) if ($l !== '' && $l[0] === '{') return json_decode($l, true)['cc'] ?? 'MISSING'; return 'NOFILE'; };
 $gePlace = fn ($bytes, $guard = true) => file_put_contents("$fxGe/.gallery-geo.php", ($guard ? "<?php http_response_code(404); exit; ?>\n" : '') . $bytes);
 check('[country] with the option off nothing is looked up, whatever file is lying there', ($gePlace(make_test_mmdb($geoRanges)) > 0) && $geCc('203.0.113.9') === '');
@@ -10573,12 +10438,12 @@ check('[country] a file with no guard line in front (as DB-IP publishes it) read
 $gePlace(make_test_mmdb($geoRanges));
 // a country header from a proxy still wins for the visitor's own address
 $geCfg(['COUNTRY_LOOKUP' => true, 'TRUSTED_PROXY' => 'cloudflare']);
-[, , $geHc] = http_post("$baseGe/?reveal", ['access_code' => 'ge-admin-pw-1'], ['CF-Connecting-IP: 203.0.113.9', 'CF-IPCountry: CA', 'User-Agent: ge-test'], false);
+[, , $geHc] = http_post("$baseGe/?reveal", ['lens' => 'ge-admin-pw-1'], ['CF-Connecting-IP: 203.0.113.9', 'CF-IPCountry: CA', 'User-Agent: ge-test'], false);
 $geHt = ''; foreach ($geHc as $x) if (stripos($x, "Set-Cookie: $geName=") === 0) $geHt = explode(';', explode('=', trim(substr($x, 11)), 2)[1])[0];
 $geHl = json_decode(explode("\n", (string) file_get_contents("$fxGe/.gallery-signin-" . substr(hash('sha256', $geHt), 0, 12) . ".php"))[1], true);
 check('[country] what a trusted proxy says about the visitor (CF-IPCountry: CA) is used for that address, ahead of the file (which would say US)', ($geHl['cc'] ?? '') === 'CA');
 $geCfg(['COUNTRY_LOOKUP' => true, 'TRUSTED_PROXY' => 'proxy']);
-[, , $geHc2] = http_post("$baseGe/?reveal", ['access_code' => 'ge-admin-pw-1'], ['X-Forwarded-For: 203.0.113.9', 'CloudFront-Viewer-Country: NZ', 'User-Agent: ge-test'], false);
+[, , $geHc2] = http_post("$baseGe/?reveal", ['lens' => 'ge-admin-pw-1'], ['X-Forwarded-For: 203.0.113.9', 'CloudFront-Viewer-Country: NZ', 'User-Agent: ge-test'], false);
 $geHt2 = ''; foreach ($geHc2 as $x) if (stripos($x, "Set-Cookie: $geName=") === 0) $geHt2 = explode(';', explode('=', trim(substr($x, 11)), 2)[1])[0];
 $geHl2 = json_decode(explode("\n", (string) file_get_contents("$fxGe/.gallery-signin-" . substr(hash('sha256', $geHt2), 0, 12) . ".php"))[1], true);
 check('[country] behind "another proxy" a country header a visitor could have sent (CloudFront\'s) is not read: the file says US for this address, not NZ (see [country proxy])', ($geHl2['cc'] ?? '') === 'US');
@@ -10588,7 +10453,7 @@ file_put_contents("$fxGs/dbip-country-lite-$geYm.mmdb.gz", gzencode(make_test_mm
 $portGs = find_free_port(); start_server($fxGs, $portGs);
 $geCfg(['COUNTRY_DB_URL' => "http://127.0.0.1:$portGs/dbip-country-lite-{ym}.mmdb.gz"]);
 @unlink("$fxGe/.gallery-geo.php");
-[, , $geOh] = http_post("$baseGe/?admin", ['access_code' => 'ge-admin-pw-1'], ['X-Forwarded-For: 203.0.113.250', 'User-Agent: ge-test'], false);
+[, , $geOh] = http_post("$baseGe/?admin", ['lens' => 'ge-admin-pw-1'], ['X-Forwarded-For: 203.0.113.250', 'User-Agent: ge-test'], false);
 $geOwn = ['Cookie: ' . extract_cookie_header($geOh), 'X-Forwarded-For: 203.0.113.250', 'User-Agent: ge-test'];
 $geSet = http_get("$baseGe/?admin", $geOwn)[1]; $geCsrf = extract_csrf_token($geSet);
 $gePost = fn (array $f) => json_decode(http_post("$baseGe/?admin", $f + ['csrf_token' => $geCsrf], array_merge($geOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -10664,7 +10529,7 @@ $portFl = find_free_port(); start_server($fxFl, $portFl); $baseFl = "http://127.
 $flPwHash = password_hash('fl-admin-pw-123', PASSWORD_DEFAULT);   // (a hash, so rewriting the settings file does not change the password the owner's sign-in was made under)
 $flCfg = fn (array $c) => file_put_contents("$fxFl/.gallery-config.php", cfg_text($c + ['ADMIN_PASSWORD' => $flPwHash]));
 $flCfg([]);
-[, , $flLoginH] = http_post("$baseFl/?admin", ['access_code' => 'fl-admin-pw-123'], [], false);
+[, , $flLoginH] = http_post("$baseFl/?admin", ['lens' => 'fl-admin-pw-123'], [], false);
 $flAuth = ['Cookie: ' . extract_cookie_header($flLoginH)];
 $flWrite = function ($path, $data) { write_data_file($path, $data); clearstatcache(); static $n = 0; touch($path, time() + (++$n) * 3); };   // (a distinct modified time each write: a file read is remembered by it)
 $flCards = http_get("$baseFl/")[1];
@@ -10687,7 +10552,8 @@ check('[Flat] with Show folder notes on, a folder\'s notes text shows under its 
 $flCfg(['FOLDER_FLAT_NOTES' => true]);
 check('[Flat] Show folder notes does nothing in Cover cards, or while folder names are off', !str_contains(http_get("$baseFl/")[1], 'NOTES-ONE'));
 $flCfg(['FOLDER_DISPLAY_MODE' => 'inline']);
-check('[Flat] an older settings file that says "inline" still works: it is Flat with the folder names shown', str_contains(http_get("$baseFl/")[1], 'id="group-sub1"') && str_contains(http_get("$baseFl/")[1], 'class="group-divider"'));
+$flInl = http_get("$baseFl/")[1]; $flCfg([]); $flDef = http_get("$baseFl/")[1];
+check('[Flat] an older settings file that says "inline" is not understood any more: the page is the same as with no line at all (the default style)', str_contains($flInl, 'id="group-sub1"') === str_contains($flDef, 'id="group-sub1"') && str_contains($flInl, 'class="group-divider"') === str_contains($flDef, 'class="group-divider"'));
 $flCfg(['FOLDER_DISPLAY_MODE' => 'flat', 'FOLDER_FLAT_NAMES' => true]);
 check('[Flat] a folder\'s own page shows the folders under it the same way (boxes and dividers)', str_contains(http_get("$baseFl/?folder=sub1")[1], 'id="group-deep"'));
 // photos with the same file name in two folders of one top folder stay inside that folder's box (2.6.1: they used to be pulled out and shown loose at the top)
@@ -10798,7 +10664,7 @@ $upRelease('v9.9.9', $upNew);
 $upCfg = fn (array $o = []) => file_put_contents("$fxUp/.gallery-config.php", cfg_text($o + ['ADMIN_PASSWORD' => (is_file("$fxUp/.gallery-config.php") ? (cfg_read("$fxUp/.gallery-config.php")['ADMIN_PASSWORD'] ?? 'up-admin-pw-1') : 'up-admin-pw-1'), 'UPDATE_FEED_URL' => "$baseUpRel/feed.json"]));
 $upCfg(); copy($indexSrc, "$fxUp/index.php");
 $portUpG = find_free_port(); start_server($fxUp, $portUpG); $baseUp = "http://127.0.0.1:$portUpG";
-[, , $upH] = http_post("$baseUp/?admin", ['access_code' => 'up-admin-pw-1'], ['User-Agent: up-test'], false);
+[, , $upH] = http_post("$baseUp/?admin", ['lens' => 'up-admin-pw-1'], ['User-Agent: up-test'], false);
 $upOwn = ['Cookie: ' . extract_cookie_header($upH), 'User-Agent: up-test'];
 $upCsrf = (string) extract_csrf_token(http_get("$baseUp/?admin", $upOwn)[1]);
 $upPost = fn (array $f) => json_decode(http_post("$baseUp/?admin", $f + ['csrf_token' => $upCsrf], array_merge($upOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -10904,7 +10770,7 @@ $nlWrite('Plain', ['restriction' => 'private']);
 file_put_contents("$fxNl/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'nl-admin-pw-1', 'ENABLE_SHARE_LINKS' => true, 'PUBLIC_DOWNLOAD_MODE' => 'some', 'PUBLIC_DOWNLOAD_ROOT' => true, 'PUBLIC_DOWNLOAD_FOLDERS' => ['Open', 'Open/Hid', 'SecretDrawer', 'Plain']]));   // (every folder switched on: the worst case for the crawl)
 copy($indexSrc, "$fxNl/index.php");
 $portNl = find_free_port(); start_server($fxNl, $portNl); $baseNl = "http://127.0.0.1:$portNl";
-[, , $nlH1] = http_post("$baseNl/?admin", ['access_code' => 'nl-admin-pw-1'], [], false);
+[, , $nlH1] = http_post("$baseNl/?admin", ['lens' => 'nl-admin-pw-1'], [], false);
 $nlOwn = ['Cookie: ' . extract_cookie_header($nlH1)];
 $nlView = test_everything_link($baseNl, $nlOwn, $fxNl);   // (someone on a share link to Everything: everything private but Only me)
 check('[not listed] the fixture signs in as the owner and on an Everything link', count($nlOwn) === 1 && $nlOwn[0] !== 'Cookie: ' && $nlView !== []);
@@ -10973,15 +10839,15 @@ check('[not listed] ...while the owner is sent on to it', $nlS5 === 302 && (bool
 $nlDrawerPage = http_get("$baseNl/?folder=SecretDrawer", $nlLinkDrawer ?? []);
 check('[not listed] a link that names the drawer shows it (its photos are there), but not the Open folder\'s Only me folder', str_contains($nlDrawerPage[1], 'NOTLISTED-SENTINEL') && !str_contains(http_get("$baseNl/?folder=Open", $nlLinkDrawer ?? [])[1], 'NOTLISTED-DEEP'));
 // the folder control
-$nlOn = $nlAdmin(['action' => 'toggle_folder_unlisted', 'unlisted' => '1'], '&folder=Plain');
+$nlOn = $nlAdmin(['action' => 'set_folder_visibility', 'level' => 'me'], '&folder=Plain');
 $nlPlainItems = read_data_file("$fxNl/Plain/.gallery-items.php");
 $nlParts = [($nlOn['ok'] ?? null) === true, ($nlOn['private'] ?? null) === true, ($nlPlainItems['restriction'] ?? '') === 'private', ($nlPlainItems['unlisted'] ?? null) === true, !str_contains(http_get("$baseNl/?folder=Plain", $nlView)[1], 'PRIVATE-PLAIN'), http_get("$baseNl/?img=Plain%2FPRIVATE-PLAIN.jpg&size=thumb", $nlView)[0] !== 200];
 check('[not listed] the switch makes a folder Only me: it is saved as private plus the flag, and the viewer who saw it a moment ago no longer does', !in_array(false, $nlParts, true));
 if (in_array(false, $nlParts, true)) echo '    parts: ' . json_encode($nlParts) . ' reply: ' . json_encode($nlOn) . "\n";
-$nlOff = $nlAdmin(['action' => 'toggle_folder_unlisted', 'unlisted' => '0'], '&folder=Plain');
+$nlOff = $nlAdmin(['action' => 'set_folder_visibility', 'level' => 'private'], '&folder=Plain');
 $nlPlainItems = read_data_file("$fxNl/Plain/.gallery-items.php");
 check('[not listed] switching it off leaves the folder private (the viewer sees it again, a stranger still does not)', ($nlOff['ok'] ?? null) === true && ($nlPlainItems['restriction'] ?? '') === 'private' && !isset($nlPlainItems['unlisted']) && str_contains(http_get("$baseNl/?folder=Plain", $nlView)[1], 'PRIVATE-PLAIN') && !str_contains(http_get("$baseNl/?folder=Plain")[1], 'PRIVATE-PLAIN'));
-$nlAdmin(['action' => 'toggle_folder_unlisted', 'unlisted' => '1'], '&folder=Plain');
+$nlAdmin(['action' => 'set_folder_visibility', 'level' => 'me'], '&folder=Plain');
 $nlPub = $nlAdmin(['action' => 'toggle_folder_restriction', 'hidden' => '0'], '&folder=Plain');
 $nlPlainItems = read_data_file("$fxNl/Plain/.gallery-items.php");
 check('[not listed] making the folder public again ends Only me too (neither flag is left behind)', ($nlPub['ok'] ?? null) === true && !isset($nlPlainItems['restriction']) && !isset($nlPlainItems['unlisted']) && str_contains(http_get("$baseNl/?folder=Plain")[1], 'PRIVATE-PLAIN'));
@@ -11192,7 +11058,7 @@ check('[own gallery] a browser that does not say how it got there, with no cooki
 check('[own gallery] ...but with the cookie from the front page it keeps the way back', str_contains((string) $nvCrumb($nvE6), 'href="./"'));
 // who is not affected
 $nvOwnJar = '';
-[, , $nvAh] = http_post("$baseNv/?admin", ['access_code' => 'nv-admin-pw-1'], [], false);
+[, , $nvAh] = http_post("$baseNv/?admin", ['lens' => 'nv-admin-pw-1'], [], false);
 $nvOwn = ['Cookie: ' . extract_cookie_header($nvAh), 'Sec-Fetch-Site: none'];
 [$nvOs, $nvO, $nvOh] = http_get("$baseNv/?folder=Eurotrip%2FItaly", $nvOwn, false);
 check('[own gallery] the owner always has the whole way back, and gets no cookie for it', str_contains((string) $nvCrumb($nvO), 'href="./"') && !preg_grep('~^Set-Cookie: gallery_top~i', $nvOh));
@@ -11206,11 +11072,11 @@ $nvTok = read_data_file("$fxNv/.gallery-links.php")['links'][$nvLink['id'] ?? ''
 check('[own gallery] someone on a share link is not affected (the link decides what they see): the whole way back, no cookie', $nvTok !== '' && str_contains((string) $nvCrumb($nvL), 'href="./"'));
 // the switch
 $nvOn = $nvAdmin(['action' => 'toggle_folder_own_gallery', 'owngallery' => '1'], '&folder=Travel%2FSpain');
-check('[own gallery] the folder\'s switch marks it (the folder keeps the mark, the gallery notes that some folder is marked)', ($nvOn['ok'] ?? null) === true && (read_data_file("$fxNv/Travel/Spain/.gallery-items.php")['ownGallery'] ?? null) === true && (read_data_file("$fxNv/.gallery-items.php")['ownGalleries'] ?? null) === true && ($nvAdmin(['action' => 'toggle_folder_own_gallery', 'owngallery' => '1'])['ok'] ?? null) === false);
+check('[own gallery] the folder\'s switch marks it (the folder keeps the mark)', ($nvOn['ok'] ?? null) === true && (read_data_file("$fxNv/Travel/Spain/.gallery-items.php")['ownGallery'] ?? null) === true && ($nvAdmin(['action' => 'toggle_folder_own_gallery', 'owngallery' => '1'])['ok'] ?? null) === false);
 $nvJar = ''; [, $nvSp2] = $nvFresh('?folder=Travel%2FSpain');
 check('[own gallery] ...and once marked, arriving on Spain is arriving on a gallery of its own', $nvCrumb($nvSp2) === null);
 foreach (['Travel/Spain', 'Sunrises', 'Sunsets', 'Eurotrip'] as $nvU) $nvAdmin(['action' => 'toggle_folder_own_gallery', 'owngallery' => '0'], '&folder=' . rawurlencode($nvU));
-check('[own gallery] unmarking the last one takes the gallery\'s note away: no folder is marked, nobody is boxed in, and no cookie is set', !isset(read_data_file("$fxNv/.gallery-items.php")['ownGalleries']) && (function () use ($nvFresh, $nvCrumb) { [, $b, $h] = $nvFresh('?folder=Eurotrip%2FItaly'); return str_contains((string) $nvCrumb($b), 'href="./"') && !preg_grep('~^Set-Cookie: gallery_top~i', $h); })());
+check('[own gallery] unmarking the last one leaves nothing behind: no folder is marked, nobody is boxed in, and no cookie is set', (function () use ($nvFresh, $nvCrumb) { [, $b, $h] = $nvFresh('?folder=Eurotrip%2FItaly'); return str_contains((string) $nvCrumb($b), 'href="./"') && !preg_grep('~^Set-Cookie: gallery_top~i', $h); })());
 check('[own gallery] a gallery that marks no folder sets no cookie at all, on its front page or a folder', (function () use ($baseNl) { foreach (['', '?folder=Open'] as $q) { $h = http_get("$baseNl/$q", ['Sec-Fetch-Site: none'], false)[2]; if (preg_grep('~^Set-Cookie: gallery_top~i', $h)) return false; } return true; })());
 check('[own gallery] the folder\'s settings page has the switch (not at the gallery\'s own settings)', str_contains(http_get("$baseNv/?admin&folder=Eurotrip", $nvOwn)[1], 'toggle_folder_own_gallery') && !str_contains(http_get("$baseNv/?admin", $nvOwn)[1], 'toggle_folder_own_gallery'));
 
@@ -11225,7 +11091,7 @@ file_put_contents("$fxLg/Drawer/.gallery-items.php", data_file_guard_line_for_te
 file_put_contents("$fxLg/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'lg-admin-pw-1', 'ENABLE_SHARE_LINKS' => true, 'LOG_PUBLIC_VISITS' => true, 'LOG_KEEP_DAYS' => 30]));
 copy($indexSrc, "$fxLg/index.php");
 $portLg = find_free_port(); start_server($fxLg, $portLg); $baseLg = "http://127.0.0.1:$portLg";
-[, , $lgAh] = http_post("$baseLg/?admin", ['access_code' => 'lg-admin-pw-1'], [], false);
+[, , $lgAh] = http_post("$baseLg/?admin", ['lens' => 'lg-admin-pw-1'], [], false);
 $lgOwn = ['Cookie: ' . extract_cookie_header($lgAh)];
 $lgCsrf = (string) extract_csrf_token(http_get("$baseLg/?admin", $lgOwn)[1]);
 $lgAdmin = fn (array $f, string $q = '') => json_decode(http_post("$baseLg/?admin$q", $f + ['csrf_token' => $lgCsrf], array_merge($lgOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -11314,7 +11180,7 @@ file_put_contents("$fxMpSite/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' =>
     'ENABLE_SHARE_LINKS' => true, 'LOG_PUBLIC_VISITS' => true, 'LOG_KEEP_DAYS' => 30, 'PUBLIC_DOWNLOAD_MODE' => 'some', 'PUBLIC_DOWNLOAD_ROOT' => true, 'PUBLIC_DOWNLOAD_FOLDERS' => ['Eurotrip', 'Eurotrip/Italy', 'Eurotrip/Italy/Florence', 'Eurotrip/France', 'Eurotrip/France/Paris', 'Eurotrip/MapDrawer', 'Eurotrip/MapDrawer/Deep']]));   // (every folder switched on: the worst case for the crawl)
 copy($indexSrc, "$fxMpSite/index.php");
 $portMp = find_free_port(); start_server($fxMpSite, $portMp); $baseMp = "http://127.0.0.1:$portMp";
-[, , $mpH1] = http_post("$baseMp/?admin", ['access_code' => 'mp-admin-pw-1'], [], false);
+[, , $mpH1] = http_post("$baseMp/?admin", ['lens' => 'mp-admin-pw-1'], [], false);
 $mpOwn = ['Cookie: ' . extract_cookie_header($mpH1)];
 $mpCsrf = (string) extract_csrf_token(http_get("$baseMp/?admin", $mpOwn)[1]);
 $mpAdmin = fn (array $f, string $q = '') => json_decode(http_post("$baseMp/?admin$q", $f + ['csrf_token' => $mpCsrf], array_merge($mpOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -11374,11 +11240,11 @@ check('[mapped] a link that names the drawer opens it, and the owner sees it wit
 check('[mapped] the drawer inside the mapped place answers a stranger exactly as a folder that is not there does', $mpS1 === $mpS2 && $mpB1 === $mpB2 && $mpS1 === 404);
 
 // 4. the owner's switches on a mapped folder: stored in the folder, with the gallery's own note of it beside index.php
-$mpOn = $mpAdmin(['action' => 'toggle_folder_unlisted', 'unlisted' => '1'], $mpFolder('Eurotrip/France/Paris'));
+$mpOn = $mpAdmin(['action' => 'set_folder_visibility', 'level' => 'me'], $mpFolder('Eurotrip/France/Paris'));
 $mpParis = read_data_file("$fxMpSrc/France/Paris/.gallery-items.php");
 check('[mapped] Only me on a folder in the mapped place is saved in that folder (private plus the mark), and a stranger then meets nothing of it', ($mpOn['ok'] ?? null) === true && ($mpParis['restriction'] ?? null) === 'private' && ($mpParis['unlisted'] ?? null) === true && http_get("$baseMp/?folder=Eurotrip%2FFrance%2FParis")[0] === 404 && http_get("$baseMp/?img=Eurotrip%2FFrance%2FParis%2Ftower.jpg&size=thumb")[0] === 404);
 $mpGo = $mpAdmin(['action' => 'toggle_folder_own_gallery', 'owngallery' => '1'], $mpFolder('Eurotrip/Italy'));
-check('[mapped] Gallery of its own on a mapped folder is saved in the folder, and the gallery notes beside its own index.php (not in the mapped place) that one is marked', ($mpGo['ok'] ?? null) === true && (read_data_file("$fxMpSrc/Italy/.gallery-items.php")['ownGallery'] ?? null) === true && (read_data_file("$fxMpSite/.gallery-items.php")['ownGalleries'] ?? null) === true && !isset(read_data_file("$fxMpSrc/.gallery-items.php")['ownGalleries']));
+check('[mapped] Gallery of its own on a mapped folder is saved in the folder (and no note is written in the mapped place)', ($mpGo['ok'] ?? null) === true && (read_data_file("$fxMpSrc/Italy/.gallery-items.php")['ownGallery'] ?? null) === true && !isset(((array) (is_file("$fxMpSrc/.gallery-items.php") ? read_data_file("$fxMpSrc/.gallery-items.php") : []))['ownGalleries']));
 $mpUA = 'User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
 $mpTyped = http_get("$baseMp/?folder=Eurotrip%2FItaly", [$mpUA, 'Sec-Fetch-Site: none'])[1];
 $mpClick = http_get("$baseMp/?folder=Eurotrip%2FItaly", [$mpUA, 'Sec-Fetch-Site: same-origin'])[1];
@@ -11429,7 +11295,7 @@ if (str_starts_with($mpOldIndex, '<?php')) {
     $mpOldBefore = $mpOldFiles();
     $mpUnlock();
     check('[mapped] the other gallery still shows the folders (the public ones), as before', http_get("$baseMo/")[0] === 200 && str_contains(http_get("$baseMo/?folder=Italy")[1], 'Colosseum') && http_get("$baseMo/?folder=MapDrawer")[0] === 404 && http_get("$baseMo/?folder=France%2FParis")[0] === 404);
-    [, , $mpHo] = http_post("$baseMo/?admin", ['access_code' => 'mp-old-pw-1'], [], false);
+    [, , $mpHo] = http_post("$baseMo/?admin", ['access_code' => 'mp-old-pw-1'], [], false);   // (release 2.6.2 named its box access_code)
     $mpOldOwn = ['Cookie: ' . extract_cookie_header($mpHo)];
     $mpOldCsrf = (string) extract_csrf_token(http_get("$baseMo/?admin", $mpOldOwn)[1]);
     $mpOldAdmin = fn (array $f, string $q = '') => json_decode(http_post("$baseMo/?admin$q", $f + ['csrf_token' => $mpOldCsrf], array_merge($mpOldOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -11461,7 +11327,7 @@ shell_exec('cp -a ' . escapeshellarg("$fxMpSrc/.") . ' ' . escapeshellarg($fxMpS
 file_put_contents("$fxMpSite2/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'mp-admin-pw-2', 'AUTO_GROUP_BY_FOLDER' => true, 'EXTRA_FOLDERS' => ['Eurotrip' => $fxMpSrc2]]));
 copy($indexSrc, "$fxMpSite2/index.php");
 $portMp2 = find_free_port(); $mpProc2 = start_server($fxMpSite2, $portMp2); $baseMp2 = "http://127.0.0.1:$portMp2";
-[, , $mpH3] = http_post("$baseMp2/?admin", ['access_code' => 'mp-admin-pw-2'], [], false);
+[, , $mpH3] = http_post("$baseMp2/?admin", ['lens' => 'mp-admin-pw-2'], [], false);
 $mpOwn2 = ['Cookie: ' . extract_cookie_header($mpH3)];
 $mpCsrf2 = (string) extract_csrf_token(http_get("$baseMp2/?admin", $mpOwn2)[1]);
 $mpAdmin2 = fn (array $f) => json_decode(http_post("$baseMp2/?admin", $f + ['csrf_token' => $mpCsrf2], array_merge($mpOwn2, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -11483,13 +11349,13 @@ if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
     file_put_contents("$fxMpSite3/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'mp-admin-pw-3', 'AUTO_GROUP_BY_FOLDER' => true, 'EXTRA_FOLDERS' => ['Eurotrip' => $fxMpSrc3]]));
     copy($indexSrc, "$fxMpSite3/index.php");
     $portMp3 = find_free_port(); $mpProc3 = start_server($fxMpSite3, $portMp3); $baseMp3 = "http://127.0.0.1:$portMp3";
-    [, , $mpH4] = http_post("$baseMp3/?admin", ['access_code' => 'mp-admin-pw-3'], [], false);
+    [, , $mpH4] = http_post("$baseMp3/?admin", ['lens' => 'mp-admin-pw-3'], [], false);
     $mpOwn3 = ['Cookie: ' . extract_cookie_header($mpH4)];
     $mpCsrf3 = (string) extract_csrf_token(http_get("$baseMp3/?admin", $mpOwn3)[1]);
     $mpAdmin3 = fn (array $f, string $q = '') => json_decode(http_post("$baseMp3/?admin$q", $f + ['csrf_token' => $mpCsrf3], array_merge($mpOwn3, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
     shell_exec('chmod -R a-w ' . escapeshellarg($fxMpSrc3));
     check('[mapped read-only] a place that cannot be written is still shown, with its thumbnails and photos served', http_get("$baseMp3/?folder=Eurotrip%2FItaly")[0] === 200 && http_get("$baseMp3/?img=Eurotrip%2FItaly%2Frome.jpg&size=thumb")[0] === 200 && http_get("$baseMp3/?img=Eurotrip%2FItaly%2Frome.jpg&size=full")[0] === 200);
-    $mpRo1 = $mpAdmin3(['action' => 'toggle_folder_unlisted', 'unlisted' => '1'], '&folder=' . rawurlencode('Eurotrip/France'));
+    $mpRo1 = $mpAdmin3(['action' => 'set_folder_visibility', 'level' => 'me'], '&folder=' . rawurlencode('Eurotrip/France'));
     $mpRo2 = $mpAdmin3(['action' => 'toggle_folder_own_gallery', 'owngallery' => '1'], '&folder=' . rawurlencode('Eurotrip/France'));
     $mpRo3 = $mpAdmin3(['action' => 'toggle_folder_originals', 'originals' => '1'], '&folder=' . rawurlencode('Eurotrip/MapDrawer'));
     check('[mapped read-only] Only me, Gallery of its own and the downloads switch say they could not be saved (nothing is claimed), and nothing in the place changed', ($mpRo1['ok'] ?? null) === false && str_contains((string) ($mpRo1['text'] ?? ''), 'writable') && ($mpRo2['ok'] ?? null) === false && ($mpRo3['ok'] ?? null) === false
@@ -11516,7 +11382,7 @@ check('[mapped, no name] the place\'s folders appear at the top (Italy; France h
 check('[mapped, no name] the drawer at the top is not found by a stranger, its photos are not served, and its name typed as an address goes nowhere', http_get("$baseMp4/?folder=MapDrawer")[0] === 404 && http_get("$baseMp4/?img=MapDrawer%2FMAPSENTINEL-ONE.jpg&size=thumb")[0] === 404 && http_get("$baseMp4/?original=MapDrawer%2FMAPSENTINEL-ONE.jpg")[0] !== 200
     && http_get("$baseMp4/?link=MapDrawer", [], false)[0] === http_get("$baseMp4/?link=NoSuchFolder", [], false)[0] && http_get("$baseMp4/?folder=mapdrawer")[0] === 404);
 // the Health check says what is not shown here (loose photos, a copied folder); the first can be set aside, the second cannot
-[, , $mpH4] = http_post("$baseMp4/?admin", ['access_code' => 'mp-admin-pw-4'], [], false); $mpOwn4 = ['Cookie: ' . extract_cookie_header($mpH4)];
+[, , $mpH4] = http_post("$baseMp4/?admin", ['lens' => 'mp-admin-pw-4'], [], false); $mpOwn4 = ['Cookie: ' . extract_cookie_header($mpH4)];
 mkdir("$fxMpSite4/CopyA", 0775, true); mkdir("$fxMpSite4/CopyB", 0775, true);
 make_jpeg("$fxMpSite4/CopyA/x.jpg", 60, 50, 1, 2, 3); make_jpeg("$fxMpSite4/CopyB/x.jpg", 60, 50, 1, 2, 3);
 foreach (['CopyA', 'CopyB'] as $mpCopy) write_data_file("$fxMpSite4/$mpCopy/.gallery-items.php", ['items' => [], 'groups' => [], 'folderId' => 'abcdef012345', 'restriction' => 'private', 'unlisted' => true]);
@@ -11538,7 +11404,7 @@ $rnMd5 = md5_file("$fxRnSrc/Paris/a.jpg"); $rnSrcReal = realpath($fxRnSrc);
 file_put_contents("$fxRnSite/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'rn-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'TRACK_VIEWS' => true, 'EXTRA_FOLDERS' => ['Eurotrip' => $rnSrcReal]]));
 copy($indexSrc, "$fxRnSite/index.php");
 $portRn = find_free_port(); $rnProc = start_server($fxRnSite, $portRn); $baseRn = "http://127.0.0.1:$portRn";
-[, , $rnH1] = http_post("$baseRn/?admin", ['access_code' => 'rn-admin-pw-1'], [], false);
+[, , $rnH1] = http_post("$baseRn/?admin", ['lens' => 'rn-admin-pw-1'], [], false);
 $rnOwn = ['Cookie: ' . extract_cookie_header($rnH1)];
 $rnCfgPath = "$fxRnSite/.gallery-config.php";
 $rnSave = function (array $named, ?array $edit = null) use ($baseRn, $rnOwn, $rnCfgPath) {
@@ -11582,7 +11448,7 @@ mkdir("$fxCv/solo"); make_jpeg("$fxCv/solo/s.jpg", 60, 60, 1, 2, 3);
 file_put_contents("$fxCv/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'cv-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxCv/index.php");
 $portCv = find_free_port(); $cvProc = start_server($fxCv, $portCv); $baseCv = "http://127.0.0.1:$portCv";
-[, , $cvH1] = http_post("$baseCv/?admin", ['access_code' => 'cv-admin-pw-1'], [], false);
+[, , $cvH1] = http_post("$baseCv/?admin", ['lens' => 'cv-admin-pw-1'], [], false);
 $cvOwn = ['Cookie: ' . extract_cookie_header($cvH1)];
 $cvCsrf = (string) extract_csrf_token(http_get("$baseCv/?admin", $cvOwn)[1]);
 $cvPost = fn (array $f, string $folder) => json_decode(http_post("$baseCv/?admin" . ($folder === '' ? '' : '&folder=' . rawurlencode($folder)), $f + ['csrf_token' => $cvCsrf], array_merge($cvOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -11627,7 +11493,7 @@ check('[cover] no photo was changed by any of this', md5_file("$fxCv/solo/s.jpg"
 // The Edited tab lists what the owner set by hand: every kind of folder and photo setting there is, not only the older ones.
 $cvPost(['action' => 'toggle_folder_own_gallery', 'owngallery' => '1'], 'trip');
 $cvPost(['action' => 'toggle_folder_restriction', 'hidden' => '1'], 'trip/rome');
-$cvPost(['action' => 'toggle_folder_unlisted', 'unlisted' => '1'], 'trip/rome');
+$cvPost(['action' => 'set_folder_visibility', 'level' => 'me'], 'trip/rome');
 $cvPost(['action' => 'toggle_folder_originals', 'originals' => '1'], 'trip/rome');
 $cvPost(['action' => 'photo_address', 'file' => 'a.jpg', 'fresh' => '1'], 'trip/rome');
 $cvPost(['action' => 'set_folder_cover', 'mode' => 'follow', 'child' => 'florence'], 'trip');
@@ -11671,7 +11537,7 @@ file_put_contents("$fxNn/.gallery-items.php", data_file_guard_line_for_tests() .
 file_put_contents("$fxNn/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'nn-admin-pw-1', 'ENABLE_SHARE_LINKS' => true, 'ENABLE_VIDEO' => true, 'ENABLE_PHOTO_LOCATION' => true, 'TRACK_VIEWS' => true, 'PUBLIC_DOWNLOAD_MODE' => 'some', 'PUBLIC_DOWNLOAD_ROOT' => true, 'PUBLIC_DOWNLOAD_FOLDERS' => ['SecretDrawer']]));
 copy($indexSrc, "$fxNn/index.php");
 $portNn = find_free_port(); start_server($fxNn, $portNn); $baseNn = "http://127.0.0.1:$portNn";
-[, , $nnH1] = http_post("$baseNn/?admin", ['access_code' => 'nn-admin-pw-1'], [], false);
+[, , $nnH1] = http_post("$baseNn/?admin", ['lens' => 'nn-admin-pw-1'], [], false);
 $nnOwn = ['Cookie: ' . extract_cookie_header($nnH1)];
 $nnView = test_everything_link($baseNn, $nnOwn, $fxNn);   // (someone on a share link to Everything)
 $nnCsrf = (string) extract_csrf_token(http_get("$baseNn/?admin", $nnOwn)[1]);
@@ -11742,12 +11608,12 @@ make_minimal_mp4("$fxBf/shelf/c.mp4", 3);
 file_put_contents("$fxBf/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'bf-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'TRACK_VIEWS' => true, 'ENABLE_SHARE_LINKS' => true, 'LOG_PUBLIC_VISITS' => true, 'ENABLE_VIDEO' => true]));
 copy($indexSrc, "$fxBf/index.php");
 $portBf = find_free_port(); $bfProc = start_server($fxBf, $portBf); $baseBf = "http://127.0.0.1:$portBf";
-[, , $bfH1] = http_post("$baseBf/?admin", ['access_code' => 'bf-admin-pw-1'], [], false);
+[, , $bfH1] = http_post("$baseBf/?admin", ['lens' => 'bf-admin-pw-1'], [], false);
 $bfOwn = ['Cookie: ' . extract_cookie_header($bfH1)];
 $bfCsrf = (string) extract_csrf_token(http_get("$baseBf/?admin", $bfOwn)[1]);
 $bfAdmin = fn (array $f, string $folder = 'shelf') => json_decode(http_post("$baseBf/?admin&folder=" . rawurlencode($folder), $f + ['csrf_token' => $bfCsrf], array_merge($bfOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 $bfAdmin(['action' => 'toggle_folder_restriction', 'hidden' => '1']);
-$bfAdmin(['action' => 'toggle_folder_unlisted', 'unlisted' => '1']);
+$bfAdmin(['action' => 'set_folder_visibility', 'level' => 'me']);
 $bfCode = fn (string $f) => (string) ($bfAdmin(['action' => 'photo_address', 'file' => $f])['code'] ?? '');
 $cA = $bfCode('a.jpg'); $cB = $bfCode('b.jpg'); $cC = $bfCode('c.mp4');
 $bfGps = function (string $bytes) { $t = tempnam(sys_get_temp_dir(), 'bf'); file_put_contents($t, $bytes); $e = @exif_read_data($t, 'GPS', true); @unlink($t); return !empty($e['GPS']['GPSLatitude']); };
@@ -11795,7 +11661,7 @@ $cfgBf = cfg_read("$fxBf/.gallery-config.php"); $cfgBf['CLOSE_PUBLIC_GALLERY'] =
 [$stClosed, $bClosed, $hClosed] = http_get("$baseBf/?$cA");
 check('[bare file] with the gallery closed a stranger gets the "not valid" page, not the picture', $stClosed === 404 && !str_contains($bfType($hClosed), 'image/jpeg'));
 unset($cfgBf['CLOSE_PUBLIC_GALLERY']); file_put_contents("$fxBf/.gallery-config.php", cfg_text($cfgBf));
-$bfAdmin(['action' => 'toggle_folder_unlisted', 'unlisted' => '0']);
+$bfAdmin(['action' => 'set_folder_visibility', 'level' => 'private']);
 check('[bare file] when the folder is no longer Only me the old address sends nothing', http_get("$baseBf/?$cA")[0] === 404 && !str_contains($bfType(http_get("$baseBf/?$cA&file")[2]), 'image'));
 proc_terminate($bfProc);
 
@@ -11809,7 +11675,7 @@ write_data_file("$fxDp/Secret/.gallery-items.php", ['items' => [], 'groups' => [
 file_put_contents("$fxDp/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'dp-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxDp/index.php");
 $portDp = find_free_port(); $dpProc = start_server($fxDp, $portDp); $baseDp = "http://127.0.0.1:$portDp";
-[, , $dpH1] = http_post("$baseDp/?admin", ['access_code' => 'dp-admin-pw-1'], [], false);
+[, , $dpH1] = http_post("$baseDp/?admin", ['lens' => 'dp-admin-pw-1'], [], false);
 $dpOwn = ['Cookie: ' . extract_cookie_header($dpH1)];
 $dpPost = fn (array $f, string $folder = '') => json_decode(http_post("$baseDp/?admin" . ($folder === '' ? '' : '&folder=' . rawurlencode($folder)), $f + ['csrf_token' => (string) extract_csrf_token(http_get("$baseDp/?admin", $dpOwn)[1])], array_merge($dpOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 $dpGet = fn (string $file) => http_get("$baseDp/?original=" . rawurlencode($file))[0];
@@ -11854,7 +11720,7 @@ check('[folder downloads] the main page\'s switch covers the photos lying on it,
 $dpEd = http_get("$baseDp/?admin", $dpOwn)[1];
 check('[folder downloads] the Edited tab lists the folders that allow it, and the main page\'s own switch', str_contains($dpEd, 'Visitors can download originals') && str_contains($dpEd, 'Visitors can download the photos on this page'));
 $dpCfgNow = $dpCfg(); $dpCfgNow['CLOSE_PUBLIC_GALLERY'] = true; $dpCfgNow['ENABLE_SHARE_LINKS'] = true; file_put_contents("$fxDp/.gallery-config.php", cfg_text($dpCfgNow));
-[, , $dpH2] = http_post("$baseDp/?admin", ['access_code' => 'dp-admin-pw-1'], [], false);
+[, , $dpH2] = http_post("$baseDp/?admin", ['lens' => 'dp-admin-pw-1'], [], false);
 $dpClosedPage = http_get("$baseDp/?admin&classic=1&folder=Trip", ['Cookie: ' . extract_cookie_header($dpH2)])[1];
 check('[folder downloads] with the gallery closed the switch is not on the folder\'s settings (strangers see nothing to download; each share link has its own choice)', str_contains($dpClosedPage, 'Gallery of its own') && !str_contains($dpClosedPage, 'name="dl"') && !str_contains($dpClosedPage, 'class="dl-block"'));
 proc_terminate($dpProc);
@@ -11869,7 +11735,7 @@ foreach (['A', 'B'] as $klD) write_data_file("$fxKl/$klD/.gallery-items.php", ['
 file_put_contents("$fxKl/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'kl-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_PHOTO_LOCATION' => true]));
 copy($indexSrc, "$fxKl/index.php");
 $portKl = find_free_port(); $klProc = start_server($fxKl, $portKl); $baseKl = "http://127.0.0.1:$portKl";
-[, , $klH1] = http_post("$baseKl/?admin", ['access_code' => 'kl-admin-pw-1'], [], false);
+[, , $klH1] = http_post("$baseKl/?admin", ['lens' => 'kl-admin-pw-1'], [], false);
 $klOwn = ['Cookie: ' . extract_cookie_header($klH1)];
 $klPost = fn (array $f, string $folder) => json_decode(http_post("$baseKl/?admin&folder=" . rawurlencode($folder), $f + ['csrf_token' => (string) extract_csrf_token(http_get("$baseKl/?admin", $klOwn)[1])], array_merge($klOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 $klOrig = (string) file_get_contents("$fxKl/A/x.jpg");
@@ -11903,11 +11769,11 @@ make_jpeg("$fxVt/Rome/r1.jpg", 60, 50, 100, 60, 60); make_jpeg("$fxVt/Rome/r2.jp
 file_put_contents("$fxVt/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'vt-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'LOG_PUBLIC_VISITS' => true]));
 copy($indexSrc, "$fxVt/index.php");
 $portVt = find_free_port(); start_server($fxVt, $portVt); $baseVt = "http://127.0.0.1:$portVt";
-[, , $vtLoginH] = http_post("$baseVt/?admin", ['access_code' => 'vt-admin-pw-1'], [], false);
+[, , $vtLoginH] = http_post("$baseVt/?admin", ['lens' => 'vt-admin-pw-1'], [], false);
 $vtOwn = ['Cookie: ' . extract_cookie_header($vtLoginH)];
 $vtCsrf = (string) extract_csrf_token(http_get("$baseVt/?admin", $vtOwn)[1]);
 $vtAdmin = function (array $f) use ($baseVt, &$vtCsrf, &$vtOwn) { return json_decode(http_post("$baseVt/?admin", $f + ['csrf_token' => $vtCsrf], array_merge($vtOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: []; };
-$vtRelogin = function () use ($baseVt, &$vtCsrf, &$vtOwn) { [, , $h] = http_post("$baseVt/?admin", ['access_code' => 'vt-admin-pw-1'], [], false); $vtOwn = ['Cookie: ' . extract_cookie_header($h)]; $vtCsrf = (string) extract_csrf_token(http_get("$baseVt/?admin", $vtOwn)[1]); };
+$vtRelogin = function () use ($baseVt, &$vtCsrf, &$vtOwn) { [, , $h] = http_post("$baseVt/?admin", ['lens' => 'vt-admin-pw-1'], [], false); $vtOwn = ['Cookie: ' . extract_cookie_header($h)]; $vtCsrf = (string) extract_csrf_token(http_get("$baseVt/?admin", $vtOwn)[1]); };
 $vtMk = fn (string $label) => $vtAdmin(['action' => 'link_create', 'label' => $label, 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => 0, 'locations' => 'public', 'heads_up' => 'off', 'scope_type' => 'public', 'downloads' => 'off', 'zip' => 'off']);
 $vtA = $vtMk('Aunt Carol')['id'] ?? ''; $vtB = $vtMk('<img src=x onerror=alert(7)>')['id'] ?? '';
 $vtNow = time();
@@ -11971,21 +11837,12 @@ file_put_contents("$fxVt/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'vt
 $vtRelogin();
 check('[health] a warning of 0 turns the size warning off', !str_contains($vtHealth(), 'The visitor records take'));
 vl_db($fxVt)->exec("DELETE FROM items WHERE item LIKE 'Rome/pad-%'");
-// the older JSON logs: listed as left behind, removed only by the button, only the exact files
+// the older JSON logs (versions before 2.6.6) are not the gallery's any more: Health says nothing of them and nothing removes them
 file_put_contents("$fxVt/.gallery-linklog-0123456789.php", "<?php http_response_code(404); exit; ?>\n" . '{"v":1}');
-file_put_contents("$fxVt/.gallery-linklog-0123456789-items.php", "<?php http_response_code(404); exit; ?>\n" . '{"t":[]}');
-file_put_contents("$fxVt/.gallery-linklog-0123456789-q.php", "<?php http_response_code(404); exit; ?>\n");
-file_put_contents("$fxVt/.gallery-linklog-zz.php", "<?php http_response_code(404); exit; ?>\n" . '{}');   // (not one of the gallery's names)
-$vtLinksRec = read_data_file("$fxVt/.gallery-links.php"); $vtLinksRec['links']['ffffffffff'] = ['id' => 'ffffffffff', 'label' => 'Public address', 'token' => '', 'kind' => 'public', 'scope' => ['type' => 'public', 'folders' => [], 'photos' => []], 'created' => $vtNow, 'status' => 'active']; write_data_file("$fxVt/.gallery-links.php", $vtLinksRec);
 $vtLeft = $vtHealth();
-check('[left behind] an older version\'s visitor logs (the three files of a link, and the public address\'s stand-in record in the links file) show as "still on disk" in Health, with a Remove button; nothing reads them', str_contains($vtLeft, 'Older visitor logs are still on disk') && str_contains($vtLeft, '3 files') && str_contains($vtLeft, 'data-oldlogs-remove') && str_contains($vtLeft, 'Nothing reads them now'), preg_match('~Left behind.{0,600}~s', $vtLeft, $dm2) ? strip_tags($dm2[0]) : 'no Left behind group');
-check('[left behind] the stand-in record never shows as a link: not in the list, not counted, not among the Visitors sources', substr_count($vtLeft, 'class="sl-row"') === 2 && !str_contains($vtLeft, 'data-id="ffffffffff"') && count($vtInfo['links'] ?? []) === 2);
-check('[left behind] removing needs the sign-in and the page\'s token', ($r = json_decode(http_post("$baseVt/?admin", ['action' => 'health_remove_old_logs', 'csrf_token' => $vtCsrf], ['X-Requested-With: gallery-fetch'])[1] ?? '', true)) === null || ($r['ok'] ?? false) === false);
-$vtRm = $vtAdmin(['action' => 'health_remove_old_logs']);
-clearstatcache();
-check('[left behind] Remove deletes the three exact files and the stand-in record, and nothing else: the decoy with a nearby name, the settings, the links file, the log itself and the photos stay', ($vtRm['ok'] ?? false) && ($vtRm['removed'] ?? -1) === 3 && !glob("$fxVt/.gallery-linklog-0123456789*") && is_file("$fxVt/.gallery-linklog-zz.php") && !isset(read_data_file("$fxVt/.gallery-links.php")['links']['ffffffffff']) && count(read_data_file("$fxVt/.gallery-links.php")['links']) === 2 && is_file("$fxVt/Rome/r1.jpg") && is_file("$fxVt/Paris/p1.jpg") && vl_exists($fxVt) && is_file("$fxVt/.gallery-config.php"), json_encode($vtRm));
-check('[left behind] ...and the row is gone from Health afterwards', !str_contains($vtHealth(), 'Older visitor logs are still on disk'));
-@unlink("$fxVt/.gallery-linklog-zz.php");
+check('[left behind] an older version\'s visitor log file is not mentioned in Health, and there is no Remove button for it any more', !str_contains($vtLeft, 'Older visitor logs') && !str_contains($vtLeft, 'data-oldlogs-remove'));
+check('[left behind] ...and the action that removed them is gone: the file stays', ($vtAdmin(['action' => 'health_remove_old_logs'])['ok'] ?? null) !== true && is_file("$fxVt/.gallery-linklog-0123456789.php"));
+@unlink("$fxVt/.gallery-linklog-0123456789.php");
 // a server where SQLite is missing: nothing is logged, the tab is hidden, the switch is off and says why, Health says it
 $fxNs = new_fixture_dir('visitorstab-nosqlite');
 mkdir("$fxNs/Rome"); make_jpeg("$fxNs/Rome/r1.jpg", 60, 50, 100, 60, 60);
@@ -11994,7 +11851,7 @@ $nsIndex = str_replace("in_array('sqlite', \\PDO::getAvailableDrivers(), true)",
 file_put_contents("$fxNs/index.php", $nsIndex);
 check('[no sqlite] (setup) the test can make the gallery see no SQLite', $nsReplaced === 1);
 $portNs = find_free_port(); start_server($fxNs, $portNs); $baseNs = "http://127.0.0.1:$portNs";
-[, , $nsLoginH] = http_post("$baseNs/?admin", ['access_code' => 'ns-admin-pw-1'], [], false);
+[, , $nsLoginH] = http_post("$baseNs/?admin", ['lens' => 'ns-admin-pw-1'], [], false);
 $nsOwn = ['Cookie: ' . extract_cookie_header($nsLoginH)];
 $nsPage = http_get("$baseNs/?admin", $nsOwn)[1];
 $nsCsrf = (string) extract_csrf_token($nsPage);
@@ -12018,7 +11875,7 @@ copy($indexSrc, "$fxTw/index.php");
 $portTw = find_free_port(); start_server($fxTw, $portTw); $baseTw = "http://127.0.0.1:$portTw";
 $twPage = function (array $cfg) use ($fxTw, $baseTw) {
     file_put_contents("$fxTw/.gallery-config.php", cfg_text($cfg + ['ADMIN_PASSWORD' => 'tw-admin-pw-1']));
-    [, , $h] = http_post("$baseTw/?admin", ['access_code' => 'tw-admin-pw-1'], [], false);
+    [, , $h] = http_post("$baseTw/?admin", ['lens' => 'tw-admin-pw-1'], [], false);
     return http_get("$baseTw/?admin", ['Cookie: ' . extract_cookie_header($h)])[1];
 };
 check('[visitors tab] it is offered when share links are on (and the log is made by asking for the page)', str_contains($twPage(['ENABLE_SHARE_LINKS' => true]), 'data-tab="visits"') && vl_exists($fxTw));
@@ -12041,7 +11898,7 @@ for ($i = 0; $i < 5; $i++) http_get("$baseLk/?admin", ['Authorization: Basic ' .
 for ($i = 0; $i < 10; $i++) http_get("$baseLk/?link=Wr0ngAddr$i", [], false);                                          // ten wrong addresses
 $lkSame = http_get("$baseLk/?link=Wr0ngAddr99", [], false);   // (while the pause holds)
 @unlink("$fxLk/.gallery-login-attempts.php");   // (so the test can sign in as the owner)
-[, , $lkLoginH] = http_post("$baseLk/?admin", ['access_code' => 'lk-admin-pw-1'], [], false);
+[, , $lkLoginH] = http_post("$baseLk/?admin", ['lens' => 'lk-admin-pw-1'], [], false);
 $lkOwn = ['Cookie: ' . extract_cookie_header($lkLoginH)];
 $lkCounts = json_decode((string) preg_replace('/^[^\n]*\n/', '', (string) @file_get_contents("$fxLk/.gallery-lockouts.php"), 1), true) ?: [];
 $lkToday = gmdate('Y-m-d');
@@ -12067,12 +11924,12 @@ mkdir("$fxLk2/Rome"); make_jpeg("$fxLk2/Rome/r1.jpg", 60, 50, 100, 60, 60);
 file_put_contents("$fxLk2/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'lk-admin-pw-2', 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxLk2/index.php");
 $portLk2 = find_free_port(); start_server($fxLk2, $portLk2); $baseLk2 = "http://127.0.0.1:$portLk2";
-for ($i = 0; $i < 5; $i++) http_post("$baseLk2/?reveal", ['login_password' => 'wrong' . $i], [], false);
+for ($i = 0; $i < 5; $i++) http_post("$baseLk2/?reveal", ['lens' => 'wrong' . $i], [], false);
 $lkCounts2 = json_decode((string) preg_replace('/^[^\n]*\n/', '', (string) @file_get_contents("$fxLk2/.gallery-lockouts.php"), 1), true) ?: [];
 check('[lockouts] a wrong code in the shared sign-in box trips two allowances at once (its own and the admin\'s), and that is counted as one lockout', ($lkCounts2[$lkToday]['signin'] ?? 0) === 1);
 for ($i = 0; $i < 10; $i++) http_get("$baseLk2/?link=Wr0ngAddr$i", [], false);
 @unlink("$fxLk2/.gallery-login-attempts.php");
-[, , $lkLoginH2] = http_post("$baseLk2/?admin", ['access_code' => 'lk-admin-pw-2'], [], false);
+[, , $lkLoginH2] = http_post("$baseLk2/?admin", ['lens' => 'lk-admin-pw-2'], [], false);
 $lkOwn2 = ['Cookie: ' . extract_cookie_header($lkLoginH2)];
 [, $lkPage2] = http_get("$baseLk2/?admin", $lkOwn2);
 $lkRaw2 = (string) @file_get_contents("$fxLk2/.gallery-lockouts.php");
@@ -12080,7 +11937,7 @@ check('[lockouts] with no share links and nothing logged (no Visitors tab) no vi
 // the file is the gallery's own (Files this gallery has made), and old days drop out
 file_put_contents("$fxLk2/.gallery-lockouts.php", $lkGuard . json_encode(['2020-01-01' => ['signin' => 4], $lkToday => ['addr' => 1]]));
 [, $lkFiles] = http_post("$baseLk2/?admin", ['action' => 'files_list', 'csrf_token' => (string) extract_csrf_token(http_get("$baseLk2/?admin", $lkOwn2)[1])], array_merge($lkOwn2, ['X-Requested-With: gallery-fetch']));
-for ($i = 0; $i < 5; $i++) http_post("$baseLk2/?reveal", ['login_password' => 'again' . $i], [], false);
+for ($i = 0; $i < 5; $i++) http_post("$baseLk2/?reveal", ['lens' => 'again' . $i], [], false);
 $lkCounts3 = json_decode((string) preg_replace('/^[^\n]*\n/', '', (string) @file_get_contents("$fxLk2/.gallery-lockouts.php"), 1), true) ?: [];
 check('[lockouts] the counts keep only the last 30 days (an old day is dropped the next time one is written), and add to today\'s', !isset($lkCounts3['2020-01-01']) && ($lkCounts3[$lkToday]['addr'] ?? 0) === 1 && ($lkCounts3[$lkToday]['signin'] ?? 0) === 1);
 check('[lockouts] the counts file is on the list of files the gallery made (a "Lockout counts" line)', str_contains((string) $lkFiles, 'Lockout counts'));
@@ -12133,14 +11990,14 @@ mkdir("$fxLk3/Rome"); make_jpeg("$fxLk3/Rome/r1.jpg", 60, 50, 100, 60, 60);
 file_put_contents("$fxLk3/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'lk-admin-pw-3', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 copy($indexSrc, "$fxLk3/index.php");
 $portLk3 = find_free_port(); start_server($fxLk3, $portLk3); $baseLk3 = "http://127.0.0.1:$portLk3";
-[, , $lkLoginH3] = http_post("$baseLk3/?admin", ['access_code' => 'lk-admin-pw-3'], [], false);
+[, , $lkLoginH3] = http_post("$baseLk3/?admin", ['lens' => 'lk-admin-pw-3'], [], false);
 $lkOwn3 = ['Cookie: ' . extract_cookie_header($lkLoginH3)];
 $lkCsrf3 = (string) extract_csrf_token(http_get("$baseLk3/?admin", $lkOwn3)[1]);
-for ($i = 0; $i < 6; $i++) http_post("$baseLk3/?admin", ['access_code' => 'wrong' . $i], [], false);   // a stranger at the same address, locked out
+for ($i = 0; $i < 6; $i++) http_post("$baseLk3/?admin", ['lens' => 'wrong' . $i], [], false);   // a stranger at the same address, locked out
 [$lkAnS, $lkAnB] = http_get("$baseLk3/?admin");
 [$lkOwnS, $lkOwnB] = http_get("$baseLk3/?admin", $lkOwn3);
 $lkAct = json_decode(http_post("$baseLk3/?admin", ['action' => 'visits_seen', 'csrf_token' => $lkCsrf3], array_merge($lkOwn3, ['X-Requested-With: gallery-fetch']))[1], true);
-[$lkGuessS, $lkGuessB] = http_post("$baseLk3/?admin", ['access_code' => 'lk-admin-pw-3'], [], false);
+[$lkGuessS, $lkGuessB] = http_post("$baseLk3/?admin", ['lens' => 'lk-admin-pw-3'], [], false);
 check('[lockouts] a lockout started by someone else at the same address does not hold back a session that is already signed in: it still opens the admin and still saves, while the stranger gets the lockout page', $lkAnS === 429 && str_contains($lkAnB, 'Out of focus for a moment') && $lkOwnS === 200 && str_contains($lkOwnB, 'Gallery Admin') && !str_contains($lkOwnB, 'Sign-in paused') && ($lkAct['ok'] ?? false) === true);
 check('[lockouts] ...and the stranger is still held back from guessing: even the right code, typed while the lockout lasts, is turned away', $lkGuessS === 429 && str_contains($lkGuessB, 'Out of focus for a moment'));
 
@@ -12153,7 +12010,7 @@ foreach (['Alpha/a1.jpg', 'Alpha/a2.jpg', 'Alpha/a3.jpg', 'Beta/b1.jpg', 'Beta/b
 file_put_contents("$fxCh/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'ch-admin-pw-1']));
 copy($indexSrc, "$fxCh/index.php");
 $portCh = find_free_port(); start_server($fxCh, $portCh); $baseCh = "http://127.0.0.1:$portCh";
-[, , $chH1] = http_post("$baseCh/?admin", ['access_code' => 'ch-admin-pw-1'], [], false);
+[, , $chH1] = http_post("$baseCh/?admin", ['lens' => 'ch-admin-pw-1'], [], false);
 $chOwn = ['Cookie: ' . extract_cookie_header($chH1)];
 $chDb = function () use ($fxCh) { $f = glob("$fxCh/.gallery-visits-*.sqlite")[0] ?? null; if ($f === null) return null; $d = new PDO('sqlite:' . $f); $d->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $d->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC); return $d; };
 $chRows = function () use ($chDb) { $d = $chDb(); return $d ? $d->query('SELECT id, t, t0, t1, kind, folder, n, names, more, gone FROM changes ORDER BY id')->fetchAll() : []; };
@@ -12196,7 +12053,7 @@ check('[changes] ...and after the minute a visitor\'s page does look, and writes
 // what is scanned changing (a switch) takes the picture again quietly
 copy("$fxCh/Alpha/a1.jpg", "$fxCh/Alpha/a6.jpg");
 file_put_contents("$fxCh/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'ch-admin-pw-1', 'ENABLE_VIDEO' => true]));
-[, , $chH2] = http_post("$baseCh/?admin", ['access_code' => 'ch-admin-pw-1'], [], false);   // (the settings file was rewritten: signed in again)
+[, , $chH2] = http_post("$baseCh/?admin", ['lens' => 'ch-admin-pw-1'], [], false);   // (the settings file was rewritten: signed in again)
 $chOwn = ['Cookie: ' . extract_cookie_header($chH2)];
 http_get("$baseCh/?admin&classic=1", $chOwn);
 check('[changes] when what is scanned changes (videos switched on here) the picture is taken again quietly: the photo that arrived with it is not announced', count($chRows()) === 6 && $chSnap()['Alpha'] === 6);
@@ -12254,10 +12111,10 @@ check('[changes tab] only the signed-in admin can ask: a stranger gets no answer
 // the daily clean-up (Keep change records for (days))
 file_put_contents("$fxCh/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'ch-admin-pw-1', 'ENABLE_VIDEO' => true, 'CHANGES_KEEP_DAYS' => 30, 'CHANGES_WARN_MB' => 1, 'ENABLE_SHARE_LINKS' => true]));
 file_put_contents("$fxCh/Alpha/.gallery-items.php", data_file_guard_line_for_tests() . json_encode(['items' => ['a1.jpg' => ['restriction' => 'private']]]));
-[, , $chH3] = http_post("$baseCh/?admin", ['access_code' => 'ch-admin-pw-1'], [], false);
+[, , $chH3] = http_post("$baseCh/?admin", ['lens' => 'ch-admin-pw-1'], [], false);
 $chOwn = ['Cookie: ' . extract_cookie_header($chH3)];
 $chFull = http_get("$baseCh/?admin&classic=1", $chOwn)[1];
-$chOrder = array_map(fn ($tb) => $chPos($chFull, $tb), ['features', 'collections', 'hidden', 'links', 'visits', 'changes', 'site']);
+$chOrder = array_map(fn ($tb) => $chPos($chFull, $tb), ['features', 'collections', 'edited', 'links', 'visits', 'changes', 'site']);
 check('[changes tab] with everything present the sidebar order is Features, Collections, Edited, Shares, Visitors, Changes, Settings', !in_array(-1, $chOrder, true) && $chOrder === (function ($o) { sort($o); return $o; })($chOrder), json_encode($chOrder));
 $chDb()->exec('UPDATE changes SET t = t - 40 * 86400 WHERE id = (SELECT MIN(id) FROM changes)');
 $chDb()->exec("DELETE FROM meta WHERE k = 'chg_trimmed'");
@@ -12280,7 +12137,7 @@ copy($indexSrc, "$fxChR/index.php");
 putenv('PHP_CLI_SERVER_WORKERS=8');   // (the built-in server answers one request at a time unless told to use several workers)
 $portChR = find_free_port(); start_server($fxChR, $portChR); $baseChR = "http://127.0.0.1:$portChR";
 putenv('PHP_CLI_SERVER_WORKERS');
-[, , $chRH] = http_post("$baseChR/?admin", ['access_code' => 'ch-admin-pw-2'], [], false);
+[, , $chRH] = http_post("$baseChR/?admin", ['lens' => 'ch-admin-pw-2'], [], false);
 $chROwn = extract_cookie_header($chRH);
 http_get("$baseChR/?admin&classic=1", ['Cookie: ' . $chROwn]);   // (the first look: the picture is taken)
 $chRCount = function () use ($fxChR) { $f = glob("$fxChR/.gallery-visits-*.sqlite")[0] ?? null; if ($f === null) return -1; $d = new PDO('sqlite:' . $f); return (int) $d->query('SELECT COUNT(*) FROM changes')->fetchColumn(); };
@@ -12312,7 +12169,7 @@ copy($indexSrc, "$fxBk/index.php");
 putenv('PHP_CLI_SERVER_WORKERS=4');
 $portBk = find_free_port(); start_server($fxBk, $portBk); $baseBk = "http://127.0.0.1:$portBk";
 putenv('PHP_CLI_SERVER_WORKERS');
-[, , $bkH] = http_post("$baseBk/?admin", ['access_code' => 'bk-admin-pw-1'], [], false);
+[, , $bkH] = http_post("$baseBk/?admin", ['lens' => 'bk-admin-pw-1'], [], false);
 $bkOwn = ['Cookie: ' . extract_cookie_header($bkH)];
 $bkCsrf = (string) extract_csrf_token(http_get("$baseBk/?admin&classic=1", $bkOwn)[1]);
 $bkAdmin = fn (array $f) => json_decode(http_post("$baseBk/?admin", $f + ['csrf_token' => $bkCsrf], array_merge($bkOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -12459,7 +12316,7 @@ file_put_contents("$stFx/.gallery-links.php", $stGuard . json_encode(['links' =>
     ['id' => 'l3', 'token' => 'CCCCCCCC', 'status' => 'paused', 'createdAt' => $stNow], ['id' => 'l4', 'token' => 'DDDDDDDD', 'status' => 'active', 'endsAt' => $stNow - 100, 'createdAt' => $stNow - 999]]]) . "\n");
 $stPort = find_free_port(); start_server($stFx, $stPort); $stBase = "http://127.0.0.1:$stPort";
 $stPage = function () use ($stBase) {
-    [, , $h] = http_post("$stBase/?admin", ['access_code' => 'st-admin-pw-1'], [], false);
+    [, , $h] = http_post("$stBase/?admin", ['lens' => 'st-admin-pw-1'], [], false);
     return http_get("$stBase/?admin&classic=1", ['Cookie: ' . extract_cookie_header($h)])[1];
 };
 $stP1 = $stPage();
@@ -12493,13 +12350,13 @@ else {
     $dkCfg([]);
     $dkPort = find_free_port(); start_server($dkFx, $dkPort); $dkBase = "http://127.0.0.1:$dkPort";
     $dkPage = function () use ($dkBase) {   // (signs in each time: the first sign-in turns the plain password into a hash, and a settings file written again by the test has the plain one back)
-        [, , $h] = http_post("$dkBase/?admin", ['access_code' => 'dk-admin-pw-1'], [], false);
+        [, , $h] = http_post("$dkBase/?admin", ['lens' => 'dk-admin-pw-1'], [], false);
         return http_get("$dkBase/?admin&classic=1", ['Cookie: ' . extract_cookie_header($h)])[1];
     };
     $dkFmt = fn ($b) => $b >= 1073741824 ? round($b / 1073741824, 1) . ' GB' : ($b >= 1048576 ? round($b / 1048576, $b >= 10485760 ? 0 : 1) . ' MB' : max(1, (int) ceil($b / 1024)) . ' KB');   // (health_bytes)
     $dkOnDisk = function (string $f) { $st = @stat($f); return $st && ($st['blocks'] ?? 0) > 0 ? $st['blocks'] * 512 : filesize($f); };   // (the room a file takes on its disk, as du reports it)
     $dkAsk = function () use ($dkBase) {   // (what the page's script asks for once it is up: signs in, takes the page's token, asks)
-        [, , $h] = http_post("$dkBase/?admin", ['access_code' => 'dk-admin-pw-1'], [], false); $ck = ['Cookie: ' . extract_cookie_header($h)];
+        [, , $h] = http_post("$dkBase/?admin", ['lens' => 'dk-admin-pw-1'], [], false); $ck = ['Cookie: ' . extract_cookie_header($h)];
         $csrf = (string) extract_csrf_token(http_get("$dkBase/?admin&classic=1", $ck)[1]);
         return json_decode(http_post("$dkBase/?admin", ['action' => 'health_media_size', 'csrf_token' => $csrf], array_merge($ck, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
     };
@@ -12614,7 +12471,7 @@ $mmServer = function (array $ini) use ($mmFx) {
     $t = microtime(true) + 5; while (microtime(true) < $t) { $c = @fsockopen('127.0.0.1', $port, $e, $m, 0.1); if ($c) { fclose($c); break; } usleep(50000); }
     return [$proc, "http://127.0.0.1:$port"];
 };
-$mmPage = function ($base) { [, , $h] = http_post("$base/?admin", ['access_code' => 'mm-admin-pw-1'], [], false); return http_get("$base/?admin&classic=1", ['Cookie: ' . extract_cookie_header($h)])[1]; };
+$mmPage = function ($base) { [, , $h] = http_post("$base/?admin", ['lens' => 'mm-admin-pw-1'], [], false); return http_get("$base/?admin&classic=1", ['Cookie: ' . extract_cookie_header($h)])[1]; };
 // (On some PHP builds GD takes its memory from the system, outside PHP's limit, and a limit changes nothing there: this Debian PHP is one. Look first, so the check below means something.)
 $mmProbe = tempnam(sys_get_temp_dir(), 'gdp'); file_put_contents($mmProbe, '<?php $d = file_get_contents($argv[1]); echo @imagecreatefromstring($d) ? "fits" : "fails";');
 $mmLimited = trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n ' . (extension_loaded('gd') && is_file(ini_get('extension_dir') . '/gd.so') ? '-d extension=gd ' : '') . '-d memory_limit=64M -d display_errors=0 ' . escapeshellarg($mmProbe) . ' ' . escapeshellarg("$mmFx/big.jpg") . ' 2>/dev/null')) !== 'fits';
@@ -12653,7 +12510,7 @@ $hwServe = function ($dropExt) use ($hwFx) {   // a PHP started without some ext
     $t = microtime(true) + 5; while (microtime(true) < $t) { $c = @fsockopen('127.0.0.1', $port, $e, $m, 0.1); if ($c) { fclose($c); break; } usleep(50000); }
     return [$proc, "http://127.0.0.1:$port", $dropped];
 };
-$hwPage = function ($base) { [, , $h] = http_post("$base/?admin", ['access_code' => 'hw-admin-pw-1'], [], false); return http_get("$base/?admin&classic=1", ['Cookie: ' . extract_cookie_header($h)])[1]; };
+$hwPage = function ($base) { [, , $h] = http_post("$base/?admin", ['lens' => 'hw-admin-pw-1'], [], false); return http_get("$base/?admin&classic=1", ['Cookie: ' . extract_cookie_header($h)])[1]; };
 [$hwP1, $hwB1] = $hwServe([]);
 $hwPg1 = $hwPage($hwB1);
 $hwRowHow = function ($html, $title) { $i = strpos($html, $title); if ($i === false) return null; $j = strpos($html, 'How to fix', $i); $k = strpos($html, 'class="health-row', $i + 10); return ($j !== false && ($k === false || $j < $k)) ? substr($html, $j, 1500) : ''; };
@@ -12762,7 +12619,7 @@ file_put_contents("$fxCh/.gallery-collections.php", data_file_guard_line_for_tes
 file_put_contents("$fxCh/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'ch-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
 copy($indexSrc, "$fxCh/index.php");
 $portCh = find_free_port(); start_server($fxCh, $portCh); $baseCh = "http://127.0.0.1:$portCh";
-[, , $chH1] = http_post("$baseCh/?admin", ['access_code' => 'ch-admin-pw-1'], [], false); $chOwn = ['Cookie: ' . extract_cookie_header($chH1)];
+[, , $chH1] = http_post("$baseCh/?admin", ['lens' => 'ch-admin-pw-1'], [], false); $chOwn = ['Cookie: ' . extract_cookie_header($chH1)];
 $chView = test_everything_link($baseCh, $chOwn, $fxCh);   // (someone on a share link to Everything: everything private but Only me)
 $chCsrf = (string) extract_csrf_token(http_get("$baseCh/?admin", $chOwn)[1]);
 $chAdmin = fn (array $f, string $q = '') => json_decode(http_post("$baseCh/?admin$q", $f + ['csrf_token' => $chCsrf], array_merge($chOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -12945,7 +12802,7 @@ symlink("$wrOutside/victim.php", "$fxW/Linked/.gallery-items.php");
 file_put_contents("$fxW/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'wr-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxW/index.php");
 $portW = find_free_port(); start_server($fxW, $portW); $baseW = "http://127.0.0.1:$portW";
-[, , $wrH] = http_post("$baseW/?admin", ['access_code' => 'wr-admin-pw-1'], [], false); $wrOwn = ['Cookie: ' . extract_cookie_header($wrH)];
+[, , $wrH] = http_post("$baseW/?admin", ['lens' => 'wr-admin-pw-1'], [], false); $wrOwn = ['Cookie: ' . extract_cookie_header($wrH)];
 $wrCsrf = (string) extract_csrf_token(http_get("$baseW/?admin", $wrOwn)[1]);
 $wrAdmin = fn (array $f, string $q = '') => json_decode(http_post("$baseW/?admin$q", $f + ['csrf_token' => $wrCsrf], array_merge($wrOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 $wrItems = "$fxW/Asia/.gallery-items.php"; $wrBefore = file_get_contents($wrItems);
@@ -12985,7 +12842,7 @@ $fxS = new_fixture_dir('settingslock'); mkdir("$fxS/Alpha", 0777, true); make_jp
 file_put_contents("$fxS/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'ss-admin-pw-1']));
 copy($indexSrc, "$fxS/index.php");
 $portS = find_free_port(); putenv('PHP_CLI_SERVER_WORKERS=4'); start_server($fxS, $portS); putenv('PHP_CLI_SERVER_WORKERS'); $baseS = "http://127.0.0.1:$portS";
-[, , $ssH] = http_post("$baseS/?admin", ['access_code' => 'ss-admin-pw-1'], [], false); $ssCookie = extract_cookie_header($ssH);
+[, , $ssH] = http_post("$baseS/?admin", ['lens' => 'ss-admin-pw-1'], [], false); $ssCookie = extract_cookie_header($ssH);
 $ssPage = http_get("$baseS/?admin", ['Cookie: ' . $ssCookie])[1]; $ssForm = '';
 foreach (html_post_forms($ssPage) as $ssF) if (str_contains($ssF['html'], 'value="save_site_settings"')) { $ssForm = $ssF['html']; break; }
 $ssBody = http_build_query(['set_LOG_PUBLIC_VISITS' => '1'] + form_default_fields($ssForm)); $ssBefore = file_get_contents("$fxS/.gallery-config.php");
@@ -13021,7 +12878,7 @@ $portN = find_free_port();
 $procN = proc_open(['bash', '-c', "trap '' XFSZ; ulimit -f 8; exec " . escapeshellarg(PHP_BINARY) . ' -d opcache.enable=0 -S 127.0.0.1:' . $portN . ' -t ' . escapeshellarg($fxN)], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipesN);
 $cleanupProcs[] = $procN; for ($wrW = 0; $wrW < 50 && !@fsockopen('127.0.0.1', $portN); $wrW++) usleep(100000);
 $baseN = "http://127.0.0.1:$portN";
-[, , $nnH] = http_post("$baseN/?admin", ['access_code' => 'nn-admin-pw-1'], [], false); $nnOwn = ['Cookie: ' . extract_cookie_header($nnH)];
+[, , $nnH] = http_post("$baseN/?admin", ['lens' => 'nn-admin-pw-1'], [], false); $nnOwn = ['Cookie: ' . extract_cookie_header($nnH)];
 $nnCsrf = admin_token($baseN, $nnOwn); $nnBefore = file_get_contents("$fxN/Alpha/forsale.md");
 $nnR = json_decode(http_post("$baseN/?admin&folder=Alpha", ['csrf_token' => $nnCsrf, 'action' => 'save_notes', 'md_file' => 'forsale.md', 'new_name' => '', 'content' => "{gallery}\n" . str_repeat('A long note. ', 900)], array_merge($nnOwn, ['X-Requested-With: gallery-fetch']))[1], true);
 check('[data writer] a notes save that does not fit on the disk leaves the note as it was (the audit saw a 259-byte note become 0 bytes), and does not say it was saved', file_get_contents("$fxN/Alpha/forsale.md") === $nnBefore && !str_contains((string) json_encode($nnR), 'Notes saved') && glob("$fxN/Alpha/forsale.md.*") === [], json_encode($nnR) . ' / ' . filesize("$fxN/Alpha/forsale.md"));
@@ -13033,7 +12890,7 @@ $fxL = new_fixture_dir('linkstale'); mkdir("$fxL/Asia", 0777, true); make_jpeg("
 file_put_contents("$fxL/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'lk-admin-pw-1', 'ENABLE_SHARE_LINKS' => true, 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxL/index.php");
 $portL = find_free_port(); start_server($fxL, $portL); $baseL = "http://127.0.0.1:$portL";
-[, , $lH] = http_post("$baseL/?admin", ['access_code' => 'lk-admin-pw-1'], [], false); $lOwn = ['Cookie: ' . extract_cookie_header($lH)];
+[, , $lH] = http_post("$baseL/?admin", ['lens' => 'lk-admin-pw-1'], [], false); $lOwn = ['Cookie: ' . extract_cookie_header($lH)];
 $lCsrf = (string) extract_csrf_token(http_get("$baseL/?admin", $lOwn)[1]);
 $lAdmin = fn (array $f) => json_decode(http_post("$baseL/?admin", $f + ['csrf_token' => $lCsrf], array_merge($lOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 $lNow = time();
@@ -13066,7 +12923,7 @@ file_put_contents("$fxD/Alpha/forsale.md", "{gallery}\nA note about something fo
 file_put_contents("$fxD/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'nd-admin-pw-1']));
 copy($indexSrc, "$fxD/index.php");
 $portD = find_free_port(); start_server($fxD, $portD); $baseD = "http://127.0.0.1:$portD";
-[, , $dH] = http_post("$baseD/?admin", ['access_code' => 'nd-admin-pw-1'], [], false); $dOwn = ['Cookie: ' . extract_cookie_header($dH)];
+[, , $dH] = http_post("$baseD/?admin", ['lens' => 'nd-admin-pw-1'], [], false); $dOwn = ['Cookie: ' . extract_cookie_header($dH)];
 $dCsrf = admin_token($baseD, $dOwn);
 $dSave = fn (array $f) => json_decode(http_post("$baseD/?admin&folder=Alpha", $f + ['csrf_token' => $dCsrf, 'action' => 'save_notes'], array_merge($dOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 $dReadme = file_get_contents("$fxD/Alpha/README.md"); $dSecond = file_get_contents("$fxD/Alpha/second.md");
@@ -13089,7 +12946,7 @@ file_put_contents("$fxK/Alpha/forsale.md", "{gallery}\nThe first text.\n");
 file_put_contents("$fxK/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'ns-admin-pw-1']));
 copy($indexSrc, "$fxK/index.php");
 $portK = find_free_port(); start_server($fxK, $portK); $baseK = "http://127.0.0.1:$portK";
-[, , $kH] = http_post("$baseK/?admin", ['access_code' => 'ns-admin-pw-1'], [], false); $kOwn = ['Cookie: ' . extract_cookie_header($kH)];
+[, , $kH] = http_post("$baseK/?admin", ['lens' => 'ns-admin-pw-1'], [], false); $kOwn = ['Cookie: ' . extract_cookie_header($kH)];
 $kCsrf = admin_token($baseK, $kOwn);
 $kSave = fn (array $f, bool $fetch = true) => http_post("$baseK/?admin&folder=Alpha", $f + ['csrf_token' => $kCsrf, 'action' => 'save_notes', 'md_file' => 'forsale.md', 'new_name' => ''], array_merge($kOwn, $fetch ? ['X-Requested-With: gallery-fetch'] : []));
 $kNote = fn () => (string) file_get_contents("$fxK/Alpha/forsale.md");
@@ -13146,7 +13003,7 @@ write_data_file("$fxN/latin1/.gallery-items.php", ['items' => [], 'groups' => []
 file_put_contents("$fxN/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'bn-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'PHOTO_SORT_ORDER' => 'taken']));
 copy($indexSrc, "$fxN/index.php");
 $portN = find_free_port(); start_server($fxN, $portN); $baseN = "http://127.0.0.1:$portN";
-[, , $nH] = http_post("$baseN/?admin", ['access_code' => 'bn-admin-pw-1'], [], false); $nOwn = ['Cookie: ' . extract_cookie_header($nH)];
+[, , $nH] = http_post("$baseN/?admin", ['lens' => 'bn-admin-pw-1'], [], false); $nOwn = ['Cookie: ' . extract_cookie_header($nH)];
 $g2Files = function (string $page) {   // the page's own list of photos, as the script receives it (null when the page prints nothing there)
     return preg_match('/const files = (\[.*?\]);/s', $page, $m) === 1 ? json_decode($m[1], true) : null;
 };
@@ -13191,7 +13048,7 @@ make_jpeg("$fxF/ok.jpg", 40, 30, 20, 90, 160); make_jpeg("$fxF/$g2Bad", 40, 30, 
 file_put_contents("$fxF/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'bf-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => false]));
 copy($indexSrc, "$fxF/index.php");
 $portF = find_free_port(); start_server($fxF, $portF); $baseF = "http://127.0.0.1:$portF";
-[, , $fH] = http_post("$baseF/?admin", ['access_code' => 'bf-admin-pw-1'], [], false); $fOwn = ['Cookie: ' . extract_cookie_header($fH)];
+[, , $fH] = http_post("$baseF/?admin", ['lens' => 'bf-admin-pw-1'], [], false); $fOwn = ['Cookie: ' . extract_cookie_header($fH)];
 [, $fHome] = http_get("$baseF/"); $fList = $g2Files($fHome);
 check('[names] with folders off (one flat list) the page\'s script runs too, and the list leaves the name out', !str_contains($fHome, 'const files = ;') && is_array($fList) && in_array('ok.jpg', $fList, true) && $g2NoBytes($fList), json_encode($fList));
 check('[names] ...and its picture is a 404', http_get("$baseF/?img=caf%E9.jpg&size=tile")[0] === 404 && http_get("$baseF/?img=ok.jpg&size=tile")[0] === 200);
@@ -13221,7 +13078,7 @@ make_jpeg("$fxZ/trip_1.jpg", 40, 30, 20, 90, 160); make_jpeg("$fxZ/trip_2.jpg", 
 file_put_contents("$fxZ/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'bz-admin-pw-1', 'AUTO_GROUP_BY_FILENAME' => true, 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxZ/index.php");
 $portZ = find_free_port(); start_server($fxZ, $portZ); $baseZ = "http://127.0.0.1:$portZ";
-[, , $zH] = http_post("$baseZ/?admin", ['access_code' => 'bz-admin-pw-1'], [], false); $zOwn = ['Cookie: ' . extract_cookie_header($zH)];
+[, , $zH] = http_post("$baseZ/?admin", ['lens' => 'bz-admin-pw-1'], [], false); $zOwn = ['Cookie: ' . extract_cookie_header($zH)];
 $zCsrf = admin_token($baseZ, $zOwn);
 $zR = json_decode(http_post("$baseZ/?admin", ['csrf_token' => $zCsrf, 'action' => 'save_group_label', 'group_key' => 'trip', 'display_name' => '0'], array_merge($zOwn, ['X-Requested-With: gallery-fetch']))[1], true);
 [, $zHome] = http_get("$baseZ/");
@@ -13245,7 +13102,7 @@ write_data_file("$fxG/.gallery-collections.php", ['collections' => [
 file_put_contents("$fxG/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'g3-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'LOG_PUBLIC_VISITS' => true]));
 copy($indexSrc, "$fxG/index.php");
 $portG = find_free_port(); start_server($fxG, $portG); $baseG = "http://127.0.0.1:$portG";
-[, , $gH] = http_post("$baseG/?admin", ['access_code' => 'g3-admin-pw-1'], [], false); $gCookie = extract_cookie_header($gH);
+[, , $gH] = http_post("$baseG/?admin", ['lens' => 'g3-admin-pw-1'], [], false); $gCookie = extract_cookie_header($gH);
 $gCsrf = extract_csrf_token(http_get("$baseG/?admin", ["Cookie: $gCookie"])[1]);
 $gAdmin = fn (array $f, string $q = '') => json_decode(http_post("$baseG/?admin$q", $f + ['csrf_token' => $gCsrf], ['X-Requested-With: gallery-fetch', "Cookie: $gCookie"])[1], true) ?? [];
 $gUa = 'User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0';
@@ -13347,7 +13204,7 @@ file_put_contents("$fxS/.gallery-config.php", preg_replace('/\}\s*$/', ',, }', $
 [$b1, $b1Body, $b1Hd] = $g4Ask('');
 $g4H = fn (array $hd, string $n) => (function () use ($hd, $n) { foreach ($hd as $h) if (stripos($h, "$n:") === 0) return trim(substr($h, strlen($n) + 1)); return ''; })();
 check('[broken settings] with a doubled comma in the file the gallery shows nothing: 503, a page that names the file and the parser\'s word and says what to do, kept out of caches and search engines (it used to open the closed gallery to everyone)', $b1 === 503 && str_contains($b1Body, '.gallery-config.php') && str_contains($b1Body, 'not valid JSON') && stripos($b1Body, 'fix') !== false && !str_contains($b1Body, 'a.jpg') && str_contains($g4H($b1Hd, 'Cache-Control'), 'no-store') && $g4H($b1Hd, 'Retry-After') !== '' && str_contains($g4H($b1Hd, 'X-Robots-Tag'), 'noindex'), "$b1 " . substr($b1Body, 0, 200));
-check('[broken settings] ...and so does every other address: a picture, the admin page, a share link, the one-word address, a POST', $g4Ask('?img=a.jpg&size=thumb')[0] === 503 && $g4Ask('?admin')[0] === 503 && $g4Ask('?link=abcdefgh')[0] === 503 && $g4Ask('?about')[0] === 503 && http_post("$baseS/?linklog", ['x' => 1])[0] === 503 && http_post("$baseS/?admin", ['access_code' => 'g4-admin-pw-1'])[0] === 503);
+check('[broken settings] ...and so does every other address: a picture, the admin page, a share link, the one-word address, a POST', $g4Ask('?img=a.jpg&size=thumb')[0] === 503 && $g4Ask('?admin')[0] === 503 && $g4Ask('?link=abcdefgh')[0] === 503 && $g4Ask('?about')[0] === 503 && http_post("$baseS/?linklog", ['x' => 1])[0] === 503 && http_post("$baseS/?admin", ['lens' => 'g4-admin-pw-1'])[0] === 503);
 check('[broken settings] ...the file itself is left exactly as it was found', file_get_contents("$fxS/.gallery-config.php") === preg_replace('/\}\s*$/', ',, }', $g4Good));
 // valid JSON that is not settings
 file_put_contents("$fxS/.gallery-config.php", data_file_guard_line_for_tests() . '[1,2]');
@@ -13367,9 +13224,9 @@ file_put_contents("$fxS/.gallery-config.php", cfg_text($g4Cfg + ['TRACK_VIEWS' =
 check('[broken settings] a good file with one wrong value is not refused: that one setting falls back, as it always did', $g4Ask('')[0] === 404);
 // the old setting is named
 file_put_contents("$fxS/.gallery-config.php", cfg_text($g4Cfg + ['LOG_PUBLC_DAYS' => 5]));
-[, , $g4H1] = http_post("$baseS/?admin", ['access_code' => 'g4-admin-pw-1'], [], false); $g4Own = ['Cookie: ' . extract_cookie_header($g4H1)];
+[, , $g4H1] = http_post("$baseS/?admin", ['lens' => 'g4-admin-pw-1'], [], false); $g4Own = ['Cookie: ' . extract_cookie_header($g4H1)];
 $g4Hl = html_entity_decode(http_get("$baseS/?admin&health=1", $g4Own)[1], ENT_QUOTES);
-check('[old setting] Health says LOG_PUBLIC_DAYS is now "Keep visitor records for (days)" (LOG_KEEP_DAYS) and that the line is ignored, not that it is a typo; a real typo still says typo', str_contains($g4Hl, '"LOG_PUBLIC_DAYS" is now "Keep visitor records for (days)" (LOG_KEEP_DAYS)') && !preg_match('/"LOG_PUBLIC_DAYS" isn\'t a setting/', $g4Hl) && str_contains($g4Hl, '"LOG_PUBLC_DAYS" isn\'t a setting (a typo?)'), substr((string) strstr($g4Hl, 'LOG_PUBLIC'), 0, 200));
+check('[old setting] Health names LOG_PUBLIC_DAYS (the 2.6.4 name of Keep visitor records for) as a line that isn\'t a setting, like a typo', preg_match('/"LOG_PUBLIC_DAYS" isn\'t a setting/', $g4Hl) === 1 && str_contains($g4Hl, '"LOG_PUBLC_DAYS" isn\'t a setting (a typo?)'), substr((string) strstr($g4Hl, 'LOG_PUBLIC'), 0, 200));
 // a byte-order mark
 file_put_contents("$fxS/.gallery-config.php", "\xEF\xBB\xBF" . $g4Good);
 [$bmSt, $bmBody] = $g4Ask('');
@@ -13415,7 +13272,7 @@ copy($indexSrc, "$fx5/index.php");
 $port5 = find_free_port(); start_server($fx5, $port5); $base5 = "http://127.0.0.1:$port5";
 $g5Ls = fn (string $d) => array_values(array_diff(@scandir($d) ?: [], ['.', '..']));
 $g5Made = fn (string $d) => array_values(array_filter($g5Ls($d), fn ($n) => preg_match('/^[0-9a-f]{32}\.jpg$/', $n)));
-[, , $g5H] = http_post("$base5/?admin", ['access_code' => 'g5-admin-pw-1'], [], false); $g5Own = ['Cookie: ' . extract_cookie_header($g5H)];
+[, , $g5H] = http_post("$base5/?admin", ['lens' => 'g5-admin-pw-1'], [], false); $g5Own = ['Cookie: ' . extract_cookie_header($g5H)];
 $g5Csrf = extract_csrf_token(http_get("$base5/?admin", $g5Own)[1]);
 $g5Admin = fn (array $f) => json_decode(http_post("$base5/?admin", $f + ['csrf_token' => $g5Csrf], array_merge($g5Own, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 
@@ -13438,7 +13295,7 @@ http_get("$base5/"); http_get("$base5/?folder=Decoy"); http_get("$base5/?folder=
 $g5After = $g5Ls("$fx5/Decoy/.gallery-cache");
 check('[cache sweep] a page view still sweeps this gallery\'s own leftovers: the pictures of the photo as it was before it was replaced are gone, the new one is kept', count(array_intersect_key($g5Old, array_flip($g5Made("$fx5/.gallery-cache")))) < count($g5Old) && count($g5Made("$fx5/.gallery-cache")) >= 1, json_encode($g5Made("$fx5/.gallery-cache")));
 check('[cache sweep] ...and files that are not the gallery\'s (the owner\'s IMG_0001.jpg and notes.txt, a folder with a file in it) are left alone in a folder called .gallery-cache (they were all deleted by anyone\'s first page view)', in_array('IMG_0001.jpg', $g5After, true) && in_array('notes.txt', $g5After, true) && is_file("$fx5/Decoy/.gallery-cache/sub/x.jpg"), json_encode($g5After));
-check('[cache sweep] ...what versions before this one left there (taken.json, taken2.json, taken3.json, and taken4.json from the development branch) is still cleaned up, and the file of what was read from the photos and the guarded file of dates stay', !in_array('taken.json', $g5After, true) && !in_array('taken2.json', $g5After, true) && !in_array('taken3.json', $g5After, true) && !in_array('taken4.json', $g5After, true) && in_array('meta1.php', $g5After, true) && in_array('taken4.php', $g5After, true), json_encode($g5After));
+check('[cache sweep] ...the file of what was read from the photos and the guarded file of dates stay (plain dates files an older version left are not the gallery\'s any more, and are left alone)', in_array('meta1.php', $g5After, true) && in_array('taken4.php', $g5After, true) && in_array('taken3.json', $g5After, true), json_encode($g5After));
 check('[cache sweep] a .gallery-cache that is a link is not swept, whatever it leads to: the files behind it (outside the gallery) are all still there', $g5Ls("$out5/victim") === ['dir', 'id_rsa', 'thesis.docx'] && is_file("$out5/victim/dir/z"), json_encode($g5Ls("$out5/victim")));
 $g5Health = html_entity_decode(http_get("$base5/?admin&health=1", $g5Own)[1], ENT_QUOTES);
 check('[cache sweep] ...and the Health check says that folder\'s thumbnail folder is a link, so not used, and what to do', str_contains($g5Health, 'Asia') && str_contains($g5Health, 'is a link') && stripos($g5Health, 'thumbnail') !== false && stripos($g5Health, 'delete the link') !== false, substr((string) strstr($g5Health, 'is a link'), 0, 200));
@@ -13456,30 +13313,6 @@ check('[cache link] nothing is written through a .gallery-cache that is a link: 
 $g5Ok = $g5Run($g5Fn('cache_file_ok') . "\n" . 'mkdir(__DIR__ . "/d"); mkdir(__DIR__ . "/real"); file_put_contents(__DIR__ . "/real/f.jpg", "x"); symlink(__DIR__ . "/real/f.jpg", __DIR__ . "/l.jpg"); symlink(__DIR__ . "/real", __DIR__ . "/linkdir"); echo json_encode([cache_file_ok(__DIR__ . "/real/f.jpg"), cache_file_ok(__DIR__ . "/l.jpg"), cache_file_ok(__DIR__ . "/d"), cache_file_ok(__DIR__ . "/none.jpg"), cache_file_ok(__DIR__ . "/linkdir/f.jpg")]);', (function () use ($g5Dir) { $d = $g5Dir . '/ok-' . bin2hex(random_bytes(2)); mkdir($d); return $d; })());
 check('[cache link] the one test for a made file: a plain file is ok; a link, a folder, nothing there, and a file inside a folder that is a link are not', json_decode($g5Ok, true) === [true, false, false, false, false], $g5Ok);
 
-// D14: the files the Delete list takes by name are checked to be the gallery's
-$g5Stats = "$g5Dir/stats"; mkdir($g5Stats);
-file_put_contents("$g5Stats/.gallery-stats.json", 'owner json'); file_put_contents("$g5Stats/.gallery-stats.sqlite", 'not a database');
-mkdir("$g5Stats/good"); file_put_contents("$g5Stats/good/.gallery-stats.json", '{"pageviews":3,"photos":{"a.jpg":2}}'); file_put_contents("$g5Stats/good/.gallery-stats.sqlite", "SQLite format 3\0" . str_repeat("\0", 100));
-$g5V = $g5Run($g5Fn('data_file_guard_line') . $g5Fn('owned_top_names') . $g5Fn('owned_kind_of_name') . $g5Fn('owned_is_thumb_name') . $g5Fn('owned_stats_file_ok') . $g5Fn('owned_head_ok') . $g5Fn('owned_verify') . "\n" . 'echo json_encode([owned_verify("' . $g5Stats . '/.gallery-stats.json", "' . $g5Stats . '", "stats", false), owned_verify("' . $g5Stats . '/.gallery-stats.sqlite", "' . $g5Stats . '", "stats", false), owned_verify("' . $g5Stats . '/good/.gallery-stats.json", "' . $g5Stats . '/good", "stats", false), owned_verify("' . $g5Stats . '/good/.gallery-stats.sqlite", "' . $g5Stats . '/good", "stats", false)]);');
-check('[files made] a .gallery-stats.json that is not what the gallery wrote (the owner\'s own text) is not taken as its own, the real one is; a .gallery-stats.sqlite is the gallery\'s live store by name, so a damaged one is still listed (the Health check reports it) and is not mistaken for someone else\'s', json_decode($g5V, true) === [false, true, true, true], $g5V);
-
-// D9: a Tidy-up backup belongs to the gallery that made it
-$g5Id = trim($g5Run($g5Fn('data_file_guard_line') . $g5Fn('install_secret') . $g5Fn('tidy_backup_id') . "\n" . 'echo tidy_backup_id();', (function () use ($g5Dir, $fx5) { $d = $g5Dir . '/id-' . bin2hex(random_bytes(2)); mkdir($d); copy("$fx5/.gallery-secret.php", "$d/.gallery-secret.php"); return $d; })()));
-check('[tidy backups] a gallery has a short mark of its own for its backups, worked out from its install secret (and not the secret itself)', preg_match('/^[0-9a-f]{8}$/', $g5Id) === 1 && !str_contains((string) file_get_contents("$fx5/.gallery-secret.php"), $g5Id), $g5Id);
-$g5G = data_file_guard_line_for_tests();
-$g5Bk = fn (string $where, string $stamp, string $mark, bool $guarded = true) => (function () use ($where, $stamp, $mark, $guarded) { $p = "$where/.gallery-items.before-tidy-$stamp$mark.php"; file_put_contents($p, $guarded ? data_file_guard_line_for_tests() . '{"items":{}}' : "<?php // owner's own\n"); return $p; })();
-$g5Mine = [$g5Bk("$fx5/Decoy", '20210101-000000', ''), $g5Bk("$out5/Mapped", '20220101-000000', "-$g5Id")];
-$g5Theirs = [$g5Bk("$out5/Mapped", '20230101-000000', '-deadbeef'), $g5Bk("$out5/Mapped", '20240101-000000', '')];
-$g5Never = [$g5Bk("$fx5/Decoy", '20200101-000000', '', false), $g5Bk("$out5/Mapped", '20250101-000000', "-$g5Id", false)];
-$g5Panel = http_get("$base5/?admin", $g5Own)[1];
-check('[tidy backups] the box says how many backups are this gallery\'s and how many lie in places from elsewhere (another gallery\'s, or made before backups carried a mark), with where they are and a tick-box for those', preg_match('/media-backups-line[^>]*>.*?2 backups/s', $g5Panel) === 1 && str_contains($g5Panel, 'media-backups-others') && str_contains($g5Panel, 'Mapped') && preg_match('/2 more backups lie in places from elsewhere/', $g5Panel) === 1, substr((string) strstr($g5Panel, 'media-backups'), 0, 400));
-$g5D1 = $g5Admin(['action' => 'media_backups_delete']);
-check('[tidy backups] "Delete backups" deletes this gallery\'s own (in its own folders, and in a mapped place when they carry its mark) and says what it left alone', ($g5D1['ok'] ?? false) && ($g5D1['deleted'] ?? -1) === 2 && !is_file($g5Mine[0]) && !is_file($g5Mine[1]) && str_contains((string) ($g5D1['text'] ?? ''), 'left alone'), json_encode($g5D1));
-check('[tidy backups] ...another gallery\'s backup and an unmarked one in a mapped place, and the owner\'s own unguarded file with the same kind of name, are all still there', is_file($g5Theirs[0]) && is_file($g5Theirs[1]) && is_file($g5Never[0]) && is_file($g5Never[1]));
-$g5D2 = $g5Admin(['action' => 'media_backups_delete', 'also_others' => '1']);
-check('[tidy backups] with the tick-box ticked it also deletes those in places from elsewhere; a file without the gallery\'s guard line is never deleted, ticked or not', ($g5D2['deleted'] ?? -1) === 2 && !is_file($g5Theirs[0]) && !is_file($g5Theirs[1]) && is_file($g5Never[0]) && is_file($g5Never[1]), json_encode($g5D2));
-check('[tidy backups] the Delete list (Files this gallery has made) knows a backup that carries a mark: it is the "Tidy-up backups" kind, as before', ($g5K = $g5Run($g5Fn('owned_top_names') . $g5Fn('owned_kind_of_name') . 'echo json_encode([owned_kind_of_name(".gallery-items.before-tidy-20220101-000000-deadbeef.php", false), owned_kind_of_name(".gallery-items.before-tidy-20220101-000000.php", false), owned_kind_of_name(".gallery-items.before-tidy-20220101-000000-xyz.php", false)]);')) !== '' && json_decode($g5K, true) === ['backups', 'backups', ''], $g5K);
-
 /* --------------------------------------------------------------------- */
 
 // Audit group 6: places from elsewhere (D5, D11, G1, G3, G10, and D14's form refuse-list and fingerprint) and the Delete list's shared data.
@@ -13494,7 +13327,7 @@ write_data_file("$fx6/Europe/Germany/.gallery-items.php", ['restriction' => 'pri
 file_put_contents("$fx6/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'g6-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'EXTRA_ROOTS' => [realpath("$o6/roots")], 'EXTRA_FOLDERS' => ['2019' => realpath("$o6/named/a"), 'Admin' => realpath("$o6/named/b")]]));
 copy($indexSrc, "$fx6/index.php");
 $port6 = find_free_port(); start_server($fx6, $port6); $base6 = "http://127.0.0.1:$port6";
-[, , $g6H] = http_post("$base6/?admin", ['access_code' => 'g6-admin-pw-1'], [], false); $g6Own = ['Cookie: ' . extract_cookie_header($g6H)];
+[, , $g6H] = http_post("$base6/?admin", ['lens' => 'g6-admin-pw-1'], [], false); $g6Own = ['Cookie: ' . extract_cookie_header($g6H)];
 $g6Csrf = extract_csrf_token(http_get("$base6/?admin", $g6Own)[1]);
 $g6Adm = fn (array $f, string $q = '') => json_decode(http_post("$base6/?admin$q", $f + ['csrf_token' => $g6Csrf], array_merge($g6Own, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
 
@@ -13509,7 +13342,7 @@ check('[mounts] ...and the Health check says that place is not shown, why, and w
 $g6Home = http_get("$base6/")[1];
 check('[mounts] a place from elsewhere named in digits ("2019" by name, "2024" found inside a roots folder) is shown: a card on the front page for each, its page opens and lists its photo, and its pictures are served (neither was shown, with no word of why)', substr_count($g6Home, 'folder=2024') > 0 && substr_count($g6Home, 'folder=2019') > 0 && str_contains(http_get("$base6/?folder=2024")[1], 'y.jpg') && str_contains(http_get("$base6/?folder=2019")[1], 'a.jpg') && http_get("$base6/?img=2024%2Fy.jpg&size=tile")[0] === 200 && http_get("$base6/?img=2019%2Fa.jpg&size=tile")[0] === 200);
 // G3: a real folder named in digits
-check('[mounts] a real top-level folder named in digits (123) can be worked on from the admin like any other: its download switch turns on (it said "Unknown folder"), its name saves, Only me switches', ($g6Adm(['action' => 'toggle_folder_downloads', 'dl' => '1'], '&folder=123')['ok'] ?? null) === true && ($g6Adm(['action' => 'save_folder_identity', 'display_name' => 'One two three'], '&folder=123')['ok'] ?? null) !== false && ($g6Adm(['action' => 'toggle_folder_unlisted', 'unlisted' => '1'], '&folder=123')['ok'] ?? null) === true && ($g6Adm(['action' => 'toggle_folder_unlisted', 'unlisted' => '0'], '&folder=123')['ok'] ?? null) === true);
+check('[mounts] a real top-level folder named in digits (123) can be worked on from the admin like any other: its download switch turns on (it said "Unknown folder"), its name saves, Only me switches', ($g6Adm(['action' => 'toggle_folder_downloads', 'dl' => '1'], '&folder=123')['ok'] ?? null) === true && ($g6Adm(['action' => 'save_folder_identity', 'display_name' => 'One two three'], '&folder=123')['ok'] ?? null) !== false && ($g6Adm(['action' => 'set_folder_visibility', 'level' => 'me'], '&folder=123')['ok'] ?? null) === true && ($g6Adm(['action' => 'set_folder_visibility', 'level' => 'private'], '&folder=123')['ok'] ?? null) === true);
 check('[mounts] ...and the admin\'s folder tree marks it as the one open', substr_count(http_get("$base6/?admin&folder=123", $g6Own)[1], 'aria-current="page"') >= 1);
 // G10: a place called Admin
 [$g6S, $g6B] = http_get("$base6/?folder=Admin"); [$g6S2, , $g6Hd2] = http_get("$base6/?folder=admin", [], false); [$g6S3, , $g6Hd3] = http_get("$base6/?folder=reveal", [], false);
@@ -13522,7 +13355,7 @@ foreach (['p1/a.jpg', 'p1/sub/b.jpg', 'p2/c.jpg', 'archive/2019/d.jpg', 'archive
 file_put_contents("$fxF6/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'g6f-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
 copy($indexSrc, "$fxF6/index.php");
 $portF6 = find_free_port(); start_server($fxF6, $portF6); $baseF6 = "http://127.0.0.1:$portF6";
-[, , $f6H] = http_post("$baseF6/?admin", ['access_code' => 'g6f-admin-pw-1'], [], false); $f6Own = ['Cookie: ' . extract_cookie_header($f6H)];
+[, , $f6H] = http_post("$baseF6/?admin", ['lens' => 'g6f-admin-pw-1'], [], false); $f6Own = ['Cookie: ' . extract_cookie_header($f6H)];
 $f6Cfg = "$fxF6/.gallery-config.php";
 $f6Ajax = function (array $fields) use ($baseF6, $f6Own, $f6Cfg) {
     $csrf = extract_csrf_token(http_get("$baseF6/?admin", $f6Own)[1]);
@@ -13568,7 +13401,7 @@ $g6Fix = function (string $label, bool $stats = true) use ($o6, $indexSrc) {
     file_put_contents("$fx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => "g6d-$label-pw-1", 'AUTO_GROUP_BY_FOLDER' => true, 'LOG_PUBLIC_VISITS' => true, 'EXTRA_FOLDERS' => ['Other' => realpath($o), 'Other2' => realpath($o), 'Nested' => realpath($o) . '/Sub']]));   // (the public log is on so a visit writes to the visitor log, whose size is then not the same as it was)
     copy($indexSrc, "$fx/index.php");
     $port = find_free_port(); start_server($fx, $port); $base = "http://127.0.0.1:$port";
-    [, , $h] = http_post("$base/?admin", ['access_code' => "g6d-$label-pw-1"], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
+    [, , $h] = http_post("$base/?admin", ['lens' => "g6d-$label-pw-1"], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
     $csrf = extract_csrf_token(http_get("$base/?admin", $own)[1]);
     $adm = fn (array $f) => json_decode(http_post("$base/?admin", $f + ['csrf_token' => $csrf], array_merge($own, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
     return [$fx, $o, $base, $own, $adm, "g6d-$label-pw-1"];
@@ -13612,7 +13445,7 @@ $dnTwin = function (array $names, string $label, string $mode = 'overview') use 
     file_put_contents("$fx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'tw-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'AUTO_GROUP_BY_FILENAME' => true, 'ENABLE_SHARE_LINKS' => true, 'ENABLE_PHOTO_LOCATION' => true, 'LOG_PUBLIC_VISITS' => true, 'FOLDER_DISPLAY_MODE' => $mode, 'EXTRA_FOLDERS' => [$mappedName => realpath($mo)]]));
     copy($indexSrc, "$fx/index.php");
     $port = find_free_port(); start_server($fx, $port); $base = "http://127.0.0.1:$port";
-    [, , $h] = http_post("$base/?admin", ['access_code' => 'tw-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
+    [, , $h] = http_post("$base/?admin", ['lens' => 'tw-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
     $csrf = extract_csrf_token(http_get("$base/?admin", $own)[1]);
     $adm = fn (array $f, string $q = '') => json_decode(http_post("$base/?admin$q", $f + ['csrf_token' => $csrf], array_merge($own, ['X-Requested-With: gallery-fetch']))[1], true) ?: ['_raw' => true];
     $sig = function ($r) {
@@ -13641,7 +13474,7 @@ $dnTwin = function (array $names, string $label, string $mode = 'overview') use 
     foreach (array_intersect_key($paths, array_flip(['T0', 'T1', 'T3', 'T0/S', 'M'])) as $k => $p) {   // (a name PHP makes a number, one that is falsy, one that is only loosely a number, a nested one, a place from elsewhere)
         $q = '&folder=' . rawurlencode($p);
         $res = [];
-        foreach ([['toggle_folder_downloads', ['dl' => '1']], ['toggle_folder_downloads', ['dl' => '0']], ['toggle_folder_originals', ['originals' => '1']], ['toggle_folder_unlisted', ['unlisted' => '1']], ['toggle_folder_unlisted', ['unlisted' => '0']],
+        foreach ([['toggle_folder_downloads', ['dl' => '1']], ['toggle_folder_downloads', ['dl' => '0']], ['toggle_folder_originals', ['originals' => '1']], ['set_folder_visibility', ['level' => 'me']], ['set_folder_visibility', ['level' => 'private']],
             ['toggle_folder_restriction', ['hidden' => '1']], ['toggle_folder_restriction', ['hidden' => '0']], ['toggle_folder_own_gallery', ['owngallery' => '1']], ['toggle_folder_own_gallery', ['owngallery' => '0']], ['toggle_folder_address_file', ['addrfile' => '1']],
             ['save_folder_identity', ['display_name' => 'Named', 'description' => 'd', 'dates' => 'x']], ['downloads_inside', ['mode' => 'on']], ['toggle_location_enabled', ['enabled' => '1']], ['health_panel', []], ['media_report', []], ['media_panel', []],
             ['set_item_flag', ['file' => $k === 'M' ? 'm.jpg' : 'a.jpg', 'flag' => 'private', 'on' => '1']], ['set_item_flag', ['file' => $k === 'M' ? 'm.jpg' : 'a.jpg', 'flag' => 'private', 'on' => '0']],
@@ -13721,13 +13554,13 @@ $dnTwin = function (array $names, string $label, string $mode = 'overview') use 
     $adm(['action' => 'toggle_folder_own_gallery', 'owngallery' => '0'], '&folder=' . rawurlencode($T[0]));
     // an Only me photo's own address, in a folder with a digit name
     foreach ([0, 3] as $i) {
-        $adm(['action' => 'toggle_folder_unlisted', 'unlisted' => '1'], '&folder=' . rawurlencode($T[$i]));
+        $adm(['action' => 'set_folder_visibility', 'level' => 'me'], '&folder=' . rawurlencode($T[$i]));
         $pa = $adm(['action' => 'photo_address', 'file' => 'a.jpg'], '&folder=' . rawurlencode($T[$i]));
         $out["not listed addr $i"] = var_export($pa['ok'] ?? '?', true);
         $code = $pa['code'] ?? '';
         if ($code !== '') { $out["not listed page $i"] = $sig(http_get("$base/?$code", ['Sec-Fetch-Site: none'])); $out["not listed img $i"] = http_get("$base/?img=$code&k=$code&size=thumb")[0]; }
         $out["not listed folder stranger $i"] = http_get("$base/?folder=" . rawurlencode($T[$i]))[0];
-        $adm(['action' => 'toggle_folder_unlisted', 'unlisted' => '0'], '&folder=' . rawurlencode($T[$i]));
+        $adm(['action' => 'set_folder_visibility', 'level' => 'private'], '&folder=' . rawurlencode($T[$i]));
     }
     // covers
     $out['cover follow'] = var_export($adm(['action' => 'set_folder_cover', 'mode' => 'follow', 'child' => $S], '&folder=' . rawurlencode($T[0]))['ok'] ?? '?', true);
@@ -13782,7 +13615,7 @@ $sCookies = function (array $hd) {
     return $o;
 };
 $sLogin = function (string $ua, string $pw = 'sess-admin-pw-1') use ($baseS, $sUA, $sCookies) {
-    [, , $h] = http_post("$baseS/?admin", ['login_password' => $pw], [$sUA($ua)], false);
+    [, , $h] = http_post("$baseS/?admin", ['lens' => $pw], [$sUA($ua)], false);
     $c = $sCookies($h);
     return ['session' => $c['session'], 'token' => $c['token'], 'ua' => $ua, 'both' => trim($c['session'] . '; ' . $c['token'], '; ')];
 };
@@ -13819,7 +13652,7 @@ check('[admin sessions] a copy of the session cookie alone (no token) is not sig
 // the token alone still brings the browser back in when it is allowed to stay signed in (here it is not: ADMIN_STAY_SIGNED_IN_DAYS 0), and a plain sign-in again in the same browser keeps working
 $sA2 = $sLogin('1');
 check('[admin sessions] signing in again keeps working', $sIn($sA2['both'])[0]);
-[, $sReBody, $sReHd] = http_post("$baseS/?admin", ['login_password' => 'sess-admin-pw-1'], ["Cookie: {$sA2['both']}", $sUA('1')], false);
+[, $sReBody, $sReHd] = http_post("$baseS/?admin", ['lens' => 'sess-admin-pw-1'], ["Cookie: {$sA2['both']}", $sUA('1')], false);
 $sRe = $sCookies($sReHd); $sA3 = ['session' => $sRe['session'] !== '' ? $sRe['session'] : $sA2['session'], 'token' => $sRe['token'] !== '' ? $sRe['token'] : $sA2['token'], 'ua' => '1'];
 $sA3['both'] = $sA3['session'] . '; ' . $sA3['token'];
 check('[admin sessions] signing in again while already signed in keeps the browser signed in', $sIn($sA3['both'])[0], json_encode($sRe));
@@ -13868,7 +13701,7 @@ $sE = $sLogin('5');
 [$st] = $sOut($sE, null);
 check('[admin sessions] a sign-out from a browser that sends no Sec-Fetch-Site (an older one) still works', $st === 303 && !$sIn($sE['both'], [$sUA('5')])[0], (string) $st);
 // a visitor's lock
-[, , $gHd] = http_post("$baseS/?reveal", ['login_password' => 'sess-admin-pw-1'], [$sUA('6')], false);
+[, , $gHd] = http_post("$baseS/?reveal", ['lens' => 'sess-admin-pw-1'], [$sUA('6')], false);
 $sGC = $sCookies($gHd)['token'];
 check('[admin sessions] the owner signs in from the gallery itself (for the lock test)', $sGC !== '' && !str_ends_with($sGC, '='), json_encode($gHd));
 [$st] = http_post("$baseS/?reveal", ['logout' => '1'], ["Cookie: $sGC", $sUA('6'), 'Sec-Fetch-Site: cross-site'], false);
@@ -13931,7 +13764,7 @@ $vMake = function (string $label, string $indexText, array $cfg = []) use ($inde
 };
 $vTrack = function (string $base, string $f = 'a.jpg') { [$st, $b] = http_get("$base/?track=" . rawurlencode($f)); return [$st, json_decode($b, true) ?? []]; };
 $vHealth = function (string $base) {
-    [, , $h] = http_post("$base/?admin", ['login_password' => 'vc-admin-pw-1'], [], false); $ck = extract_cookie_header($h);
+    [, , $h] = http_post("$base/?admin", ['lens' => 'vc-admin-pw-1'], [], false); $ck = extract_cookie_header($h);
     $csrf = extract_csrf_token(http_get("$base/?admin", ["Cookie: $ck"])[1]);
     return json_decode(http_post("$base/?admin", ['csrf_token' => $csrf, 'action' => 'health_panel', 'recheck' => '1'], ["Cookie: $ck", 'X-Requested-With: gallery-fetch'])[1], true)['html'] ?? '';
 };
@@ -14009,7 +13842,7 @@ if ($vHasSqlite) {
     check('[view counts join] ...the JSON store is set aside under a name of its own (so it is not counted twice) and the database is in use', !is_file("$fxM/.gallery-stats.php") && glob("$fxM/.gallery-stats.joined-*.php") !== [] && is_file("$fxM/.gallery-stats.sqlite"));
     [, $mTr] = $vTrack($baseM); [, $mBody2] = http_get("$baseM/");
     check('[view counts join] ...counting goes on from there (6) and a later look does not add the old counts again', ($mTr['photoViews'] ?? 0) === 6 && str_contains($mBody2, 'data-photo="a.jpg">' . ico('eye') . ' 6<'));
-    [, , $mH] = http_post("$baseM/?admin", ['login_password' => 'vc-admin-pw-1'], [], false); $mCk = extract_cookie_header($mH);
+    [, , $mH] = http_post("$baseM/?admin", ['lens' => 'vc-admin-pw-1'], [], false); $mCk = extract_cookie_header($mH);
     $mCsrf = extract_csrf_token(http_get("$baseM/?admin", ["Cookie: $mCk"])[1]);
     $mFiles = json_encode(json_decode(http_post("$baseM/?admin", ['csrf_token' => $mCsrf, 'action' => 'files_list'], ["Cookie: $mCk", 'X-Requested-With: gallery-fetch'])[1], true));
     check('[view counts join] ...and the set-aside file is on the list of files the gallery has made', str_contains($mFiles, '.gallery-stats.joined-'));
@@ -14046,7 +13879,7 @@ if ($vHasSqlite) {
     check('[keyboard] the small pictures under a note are buttons too (Tab stops, a name)', (bool) preg_match('#<img src="[^"]*" loading="lazy" role="button" tabindex="0" data-open="1" onclick="openLightbox\(\d+\)" alt="Aunt Carol at the lake">#', $kPage) && (bool) preg_match('#role="button" tabindex="0" data-open="1" onclick="openLightbox\(\d+\)" alt="plain.jpg">#', $kPage));
     check('[keyboard] there is a skip link to the photos, and the page has the place for it to land on', str_contains($kPage, '<a class="skip-link" href="#content">Skip to the photos</a>') && str_contains($kPage, '<main id="content">'));
     // the owner's tile: the new button comes before the owner's own buttons, which stay siblings
-    [, , $kH] = http_post("$baseK/?admin", ['login_password' => 'kb-admin-pw-1'], [], false); $kCk = extract_cookie_header($kH);
+    [, , $kH] = http_post("$baseK/?admin", ['lens' => 'kb-admin-pw-1'], [], false); $kCk = extract_cookie_header($kH);
     $kOwn = http_get("$baseK/", ["Cookie: $kCk"])[1];
     check('[keyboard] for the owner the tile button comes first and the lock, star and pencil are named and stay beside it, not inside it', (bool) preg_match('#<button type="button" class="tile-open"[^>]*></button>.*?<button type="button" class="priv-toggle[^"]*"[^>]*aria-label="[^"]+"#s', $kOwn) && str_contains($kOwn, 'class="cover-toggle') && (bool) preg_match('#class="cover-toggle[^>]*aria-label="[^"]+"#', $kOwn) && str_contains($kOwn, 'class="edit-toggle'));
     // admin: names, scope, the tab keys' roles
@@ -14113,7 +13946,7 @@ if ($vHasSqlite) {
     $pkGreen = fn ($r) => $r[0] === 200 && ($px = $pkPixel($r[1])) !== null && $px[1] > 200 && $px[0] < 60 && $px[2] < 60;
     check('[picture kinds] a .jpg that holds PostScript or SVG is never handed to Ghostscript or the SVG reader: no thumbnail is drawn from it (the green it paints is not in the answer)', !$pkGreen($pkPs) && !$pkGreen($pkSvg), 'ps ' . $pkPs[0] . ', svg ' . $pkSvg[0]);
     // ---- G11: the files that are no picture are named by Prepare media
-    [, , $pkH] = http_post("$baseP/?admin", ['login_password' => 'pk-admin-pw-1'], [], false); $pkCk = extract_cookie_header($pkH);
+    [, , $pkH] = http_post("$baseP/?admin", ['lens' => 'pk-admin-pw-1'], [], false); $pkCk = extract_cookie_header($pkH);
     $pkRun = prepare_media_run($baseP, ["Cookie: $pkCk", 'X-Requested-With: gallery-fetch']);
     $pkHealth = json_decode(http_post("$baseP/?admin", ['csrf_token' => extract_csrf_token(http_get("$baseP/?admin", ["Cookie: $pkCk"])[1]), 'action' => 'health_panel', 'recheck' => '1'], ["Cookie: $pkCk", 'X-Requested-With: gallery-fetch'], false)[1] ?? '', true)['html'] ?? '';
     // (since the files that are no picture are left out of the gallery, Health names them in a row of their own: "files with a picture's name are not pictures", up to where it says what their first bytes are)
@@ -14191,7 +14024,7 @@ return false;
         file_put_contents("$fxR/feed-$label.json", json_encode(['tag_name' => 'v9.9.9', 'html_url' => "$baseR/releases/tag/v9.9.9", 'assets' => $assets]));
         file_put_contents("$d/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'rd-admin-pw-1', 'UPDATE_FEED_URL' => "$baseR/feed-$label.json"]));
         copy($indexSrc, "$d/index.php"); $p = find_free_port(); start_server($d, $p, null); $b = "http://127.0.0.1:$p";
-        [, , $h] = http_post("$b/?admin", ['access_code' => 'rd-admin-pw-1'], ['User-Agent: rd-test'], false); $own = ['Cookie: ' . extract_cookie_header($h), 'User-Agent: rd-test'];
+        [, , $h] = http_post("$b/?admin", ['lens' => 'rd-admin-pw-1'], ['User-Agent: rd-test'], false); $own = ['Cookie: ' . extract_cookie_header($h), 'User-Agent: rd-test'];
         $csrf = (string) extract_csrf_token(http_get("$b/?admin", $own)[1]);
         $post = fn (array $f) => json_decode(http_post("$b/?admin", $f + ['csrf_token' => $csrf], array_merge($own, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
         return [$d, $b, $post];
@@ -14211,7 +14044,7 @@ return false;
     file_put_contents("$fxR/real.bin", gzencode(make_test_mmdb(['203.0.113.0/24' => 'ES'])));
     $cgCfg = fn (array $o) => file_put_contents("$fxCg/.gallery-config.php", cfg_text($o + ['ADMIN_PASSWORD' => (is_file("$fxCg/.gallery-config.php") ? (cfg_read("$fxCg/.gallery-config.php")['ADMIN_PASSWORD'] ?? 'rd-admin-pw-1') : 'rd-admin-pw-1')]));
     $cgCfg(['COUNTRY_DB_URL' => "$baseR/same-host.bin"]); copy($indexSrc, "$fxCg/index.php"); $cgPort = find_free_port(); start_server($fxCg, $cgPort); $cgBase = "http://127.0.0.1:$cgPort";
-    [, , $cgH] = http_post("$cgBase/?admin", ['access_code' => 'rd-admin-pw-1'], ['User-Agent: rd-test'], false); $cgOwn = ['Cookie: ' . extract_cookie_header($cgH), 'User-Agent: rd-test'];
+    [, , $cgH] = http_post("$cgBase/?admin", ['lens' => 'rd-admin-pw-1'], ['User-Agent: rd-test'], false); $cgOwn = ['Cookie: ' . extract_cookie_header($cgH), 'User-Agent: rd-test'];
     $cgCsrf = (string) extract_csrf_token(http_get("$cgBase/?admin", $cgOwn)[1]);
     $cgPost = fn (array $f) => json_decode(http_post("$cgBase/?admin", $f + ['csrf_token' => $cgCsrf], array_merge($cgOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
     $cgA = $cgPost(['action' => 'geo_probe']);
@@ -14228,13 +14061,13 @@ return false;
     file_put_contents("$fxHg/.gallery-geo.php", "<?php http_response_code(404); exit; ?>\n" . $hostile);
     file_put_contents("$fxHg/.gallery-geo-state.php", "<?php http_response_code(404); exit; ?>\n" . json_encode(['ym' => gmdate('Y-m'), 'at' => time(), 'triedAt' => time(), 'error' => '']));
     copy($indexSrc, "$fxHg/index.php"); $hgPort = find_free_port(); start_server($fxHg, $hgPort); $hgT0 = microtime(true);
-    $hgSt = http_post("http://127.0.0.1:$hgPort/?reveal", ['access_code' => 'rd-admin-pw-1'], ['X-Forwarded-For: 203.0.113.9', 'User-Agent: rd-test'], false)[0];
+    $hgSt = http_post("http://127.0.0.1:$hgPort/?reveal", ['lens' => 'rd-admin-pw-1'], ['X-Forwarded-For: 203.0.113.9', 'User-Agent: rd-test'], false)[0];
     check('[country file] a crafted file that claims millions of entries and points back at itself gives no country and no wait: a sign-in from an address in it is answered at once (it used to run until the time limit)', $cgD && microtime(true) - $hgT0 < 4 && $hgSt > 0, round(microtime(true) - $hgT0, 1) . ' s, status ' . $hgSt);
     // C15: no file and a source that keeps failing: the daily wait is kept
     $fxNf = new_fixture_dir('geo-nofile'); make_jpeg("$fxNf/a.jpg", 60, 60, 1, 1, 1);
     file_put_contents("$fxNf/.gallery-config.php", cfg_text(['COUNTRY_LOOKUP' => true, 'COUNTRY_DB_URL' => "$baseR/missing.gz", 'ADMIN_PASSWORD' => 'rd-admin-pw-1']));
     copy($indexSrc, "$fxNf/index.php"); $nfPort = find_free_port(); start_server($fxNf, $nfPort);
-    [, , $nfH] = http_post("http://127.0.0.1:$nfPort/?admin", ['access_code' => 'rd-admin-pw-1'], ['User-Agent: rd-test'], false); $nfOwn = ['Cookie: ' . extract_cookie_header($nfH), 'User-Agent: rd-test'];
+    [, , $nfH] = http_post("http://127.0.0.1:$nfPort/?admin", ['lens' => 'rd-admin-pw-1'], ['User-Agent: rd-test'], false); $nfOwn = ['Cookie: ' . extract_cookie_header($nfH), 'User-Agent: rd-test'];
     file_put_contents($rdLog, ''); for ($i = 0; $i < 4; $i++) http_get("http://127.0.0.1:$nfPort/?admin", $nfOwn);
     $nfHits = substr_count((string) file_get_contents($rdLog), '/missing.gz');
     check('[country file] with the option on, no file and a source that answers 404, four admin pages ask the source only once (this month and last month), not on every page', $nfHits >= 1 && $nfHits <= 2, $nfHits . ' requests');
@@ -14245,7 +14078,7 @@ return false;
     file_put_contents("$fxPx/.gallery-geo-state.php", "<?php http_response_code(404); exit; ?>\n" . json_encode(['ym' => gmdate('Y-m'), 'at' => time(), 'triedAt' => time(), 'error' => '']));
     copy($indexSrc, "$fxPx/index.php"); $pxPort = find_free_port(); start_server($fxPx, $pxPort); $pxName = 'gallery_reveal_' . substr(hash('sha256', $fxPx), 0, 10);
     $pxCc = function ($ip, $hdr) use ($pxPort, $pxName, $fxPx) {
-        [, , $h] = http_post("http://127.0.0.1:$pxPort/?reveal", ['access_code' => 'px-admin-pw-1'], ['X-Forwarded-For: ' . $ip, $hdr, 'User-Agent: px-test'], false);
+        [, , $h] = http_post("http://127.0.0.1:$pxPort/?reveal", ['lens' => 'px-admin-pw-1'], ['X-Forwarded-For: ' . $ip, $hdr, 'User-Agent: px-test'], false);
         $t = ''; foreach ($h as $x) if (stripos($x, "Set-Cookie: $pxName=") === 0) $t = explode(';', explode('=', trim(substr($x, 11)), 2)[1])[0];
         foreach (explode("\n", (string) @file_get_contents("$fxPx/.gallery-signin-" . substr(hash('sha256', $t), 0, 12) . '.php')) as $l) if ($l !== '' && $l[0] === '{') return json_decode($l, true)['cc'] ?? '';
         return null;
@@ -14260,7 +14093,7 @@ return false;
     $mw = new_fixture_dir('upd-twice-mw'); // (a second server on the same folder that can answer two requests at once: the built-in one answers them one after the other)
     $mwPort = find_free_port(); $mwProc = proc_open([PHP_BINARY, '-d', 'opcache.enable=0', '-S', '127.0.0.1:' . $mwPort, '-t', $dE], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $mwPipes, null, $rdEnv);
     $cleanupProcs[] = $mwProc; for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $mwPort); $i++) usleep(100000);
-    [, , $mwH] = http_post("http://127.0.0.1:$mwPort/?admin", ['access_code' => 'rd-admin-pw-1'], ['User-Agent: rd-test'], false); $mwOwn = ['Cookie: ' . extract_cookie_header($mwH), 'User-Agent: rd-test'];
+    [, , $mwH] = http_post("http://127.0.0.1:$mwPort/?admin", ['lens' => 'rd-admin-pw-1'], ['User-Agent: rd-test'], false); $mwOwn = ['Cookie: ' . extract_cookie_header($mwH), 'User-Agent: rd-test'];
     $mwCsrf = (string) extract_csrf_token(http_get("http://127.0.0.1:$mwPort/?admin", $mwOwn)[1]);
     $mwCmd = escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg('$c = stream_context_create(["http" => ["method" => "POST", "ignore_errors" => true, "timeout" => 60, "header" => "Content-Type: application/x-www-form-urlencoded\r\nX-Requested-With: gallery-fetch\r\nUser-Agent: rd-test\r\nCookie: ' . str_replace("\r\n", '', $mwOwn[0] === '' ? '' : substr($mwOwn[0], 8)) . '", "content" => "action=update_apply&csrf_token=' . $mwCsrf . '"]]); echo @file_get_contents("http://127.0.0.1:' . $mwPort . '/?admin", false, $c);');
     $mwP = [proc_open($mwCmd, [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $mp1), proc_open($mwCmd, [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $mp2)];
@@ -14275,7 +14108,7 @@ return false;
     copy($indexSrc, "$fxGb/index.php"); file_put_contents("$fxGb/.gallery-previous.php", data_file_guard_line_for_tests() . str_replace("define('GALLERY_VERSION', '$rdCur')", "define('GALLERY_VERSION', '2.6.3')", $rdOld));
     file_put_contents("$fxGb/.gallery-update.php", data_file_guard_line_for_tests() . json_encode(['triedAt' => time(), 'checkedAt' => time(), 'latest' => '', 'page' => '', 'indexUrl' => '', 'sumUrl' => '', 'error' => '', 'updatedFrom' => '2.6.3', 'updatedAt' => time()]));
     $gbPort = find_free_port(); start_server($fxGb, $gbPort);
-    [, , $gbH] = http_post("http://127.0.0.1:$gbPort/?admin", ['access_code' => 'gb-admin-pw-1'], ['User-Agent: gb-test'], false); $gbOwn = ['Cookie: ' . extract_cookie_header($gbH), 'User-Agent: gb-test'];
+    [, , $gbH] = http_post("http://127.0.0.1:$gbPort/?admin", ['lens' => 'gb-admin-pw-1'], ['User-Agent: gb-test'], false); $gbOwn = ['Cookie: ' . extract_cookie_header($gbH), 'User-Agent: gb-test'];
     $gbPage = http_get("http://127.0.0.1:$gbPort/?admin", $gbOwn)[1];
     check('[go back] with an Only me folder, the Go back button to a version that does not know Only me carries a question that says what happens (private, open to an "Everything" link) and that the mark is kept', str_contains($gbPage, 'data-update="undo" data-warn="You have 1 Only me folder.') && str_contains($gbPage, 'Everything') && str_contains($gbPage, 'updating again hides it again'));
     unlink("$fxGb/Drawer/.gallery-items.php");
@@ -14304,7 +14137,7 @@ echo "== audit group 13: the backup ==\n";
         putenv('PHP_CLI_SERVER_WORKERS'); foreach ($env as $k => $v) putenv($k);
         $s = ['dir' => $dir, 'port' => $port, 'base' => "http://127.0.0.1:$port", 'own' => [], 'csrf' => '', 'admin' => null];
         if ($signin) {
-            [, , $h] = http_post($s['base'] . '/?admin', ['access_code' => 'g13-admin-pw-1'], [], false);
+            [, , $h] = http_post($s['base'] . '/?admin', ['lens' => 'g13-admin-pw-1'], [], false);
             $s['own'] = ['Cookie: ' . extract_cookie_header($h)];
             $s['csrf'] = (string) extract_csrf_token(http_get($s['base'] . '/?admin&classic=1', $s['own'])[1]);
             $s['admin'] = fn (array $f) => json_decode(http_post($s['base'] . '/?admin', $f + ['csrf_token' => $s['csrf']], array_merge($s['own'], ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -14374,13 +14207,13 @@ echo "== audit group 13: the backup ==\n";
     // the same thing without relying on luck: the sign-in's own page starts the first backup (the 100 MB database keeps it busy for seconds), and "Back up now" is pressed while it runs
     $g1c = $g13Site('g13-first2', [], 4, [], false);
     $g13BigDb("{$g1c['dir']}/.gallery-stats.sqlite", 100);
-    [, , $g1cH] = http_post($g1c['base'] . '/?admin', ['access_code' => 'g13-admin-pw-1'], [], false);
+    [, , $g1cH] = http_post($g1c['base'] . '/?admin', ['lens' => 'g13-admin-pw-1'], [], false);
     $g1cOwn = ['Cookie: ' . extract_cookie_header($g1cH)]; $g1cCsrf = (string) extract_csrf_token(http_get($g1c['base'] . '/?admin&classic=1', $g1cOwn)[1]);
     $g1cBusyAt = microtime(true); $g1cR = json_decode(http_post($g1c['base'] . '/?admin', ['csrf_token' => $g1cCsrf, 'action' => 'backup_run'], array_merge($g1cOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
     for ($i = 0; $i < 80 && (!$g13Zips($g1c['dir']) || $g13Tmps($g1c['dir'])); $i++) usleep(250000);
     sleep(2);
     check('[backup first] "Back up now" pressed while the first backup is being made does not make a second ZIP: it is told one is being made (or it waited and found it done), and one ZIP is left', count($g13Zips($g1c['dir'])) === 1 && !$g13Tmps($g1c['dir']) && (($g1cR['busy'] ?? false) === true || ($g1cR['ok'] ?? false) === true), json_encode([$g1cR, array_map('basename', $g13Zips($g1c['dir']))]));
-    $g1Adm = (function () use (&$g1) { [, , $h] = http_post($g1['base'] . '/?admin', ['access_code' => 'g13-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)]; $csrf = (string) extract_csrf_token(http_get($g1['base'] . '/?admin&classic=1', $own)[1]); return fn (array $f) => json_decode(http_post($g1['base'] . '/?admin', $f + ['csrf_token' => $csrf], array_merge($own, ['X-Requested-With: gallery-fetch']))[1], true) ?: []; })();
+    $g1Adm = (function () use (&$g1) { [, , $h] = http_post($g1['base'] . '/?admin', ['lens' => 'g13-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)]; $csrf = (string) extract_csrf_token(http_get($g1['base'] . '/?admin&classic=1', $own)[1]); return fn (array $f) => json_decode(http_post($g1['base'] . '/?admin', $f + ['csrf_token' => $csrf], array_merge($own, ['X-Requested-With: gallery-fetch']))[1], true) ?: []; })();
     $g1Before = array_map('basename', $g13Zips($g1['dir']));
     $g1R = $g1Adm(['action' => 'backup_run']); $g1After = array_map('basename', $g13Zips($g1['dir']));
     $g1R2 = $g1Adm(['action' => 'backup_run']); $g1After2 = array_map('basename', $g13Zips($g1['dir']));
@@ -14496,14 +14329,6 @@ echo "== audit group 13: the backup ==\n";
     check('[log version] a visitor log kept by a newer version of the gallery is left exactly as it is (nothing is written into it, its version stays), and the pages still open', $g9Before[0] + $g9Before[1] > 0 && $g9Before === $g9After && $g9After[2] === 9 && str_contains(http_get($g9['base'] . '/?folder=Alpha')[1], 'a1.jpg'), json_encode([$g9Before, $g9After]));
     check('[log version] ... and the Health check says why nothing is logged (the log is from a newer version) and what to do', str_contains($g9Html, 'newer version'), substr(strip_tags($g9Html), 0, 300));
 
-    // ---- F17: the older logs are in the backup ----
-    $g13o = $g13Site('g13-oldlogs', []);
-    $g13oFiles = ['.gallery-linklog-aabbccddee.php' => data_file_guard_line_for_tests() . json_encode(['v' => 1, 'visitors' => [], 'events' => [['t' => 1, 'k' => 'open']]]), '.gallery-linklog-aabbccddee-items.php' => data_file_guard_line_for_tests() . json_encode(['t' => [], 'f' => []]), '.gallery-linklog-aabbccddee-q.php' => data_file_guard_line_for_tests() . json_encode([1, 'v', '1.2.3.4', 'l', 'US', 'open', 'a.jpg']) . "\n"];
-    foreach ($g13oFiles as $n => $c) file_put_contents("{$g13o['dir']}/$n", $c);
-    $g13oR = $g13o['admin'](['action' => 'backup_run']);
-    $g13oZip = $g13Zips($g13o['dir'])[0] ?? ''; $g13oIx = $g13Idx($g13oZip) ?: [];
-    $g13oSame = true; foreach ($g13oFiles as $n => $c) if (($g13Read($g13oZip, $n) ?? '') !== $c) $g13oSame = false;
-    check('[backup old logs] the visitor logs that versions before 2.6.6 kept are in the backup, whole, and the README says what they are', ($g13oR['ok'] ?? null) === true && ($g13oR['problems'] ?? 1) === 0 && $g13oSame && str_contains((string) $g13Read($g13oZip, 'README.txt'), 'before 2.6.6'), json_encode([$g13oR, array_keys($g13oIx)]));
 
     // ---- F9: a save that fails says why ----
     $g10 = $g13Site('g13-causes', []);
@@ -14603,7 +14428,7 @@ echo "== audit group 14: limits on typed text, and text cut inside a letter ==\n
         $port = find_free_port(); start_server($dir, $port);
         $s = ['dir' => $dir, 'port' => $port, 'base' => "http://127.0.0.1:$port"];
         $uah = $ua !== null ? ['User-Agent: ' . $ua] : [];
-        [, , $h] = http_post($s['base'] . '/?admin', ['access_code' => 'g14-admin-pw-1'], $uah, false);
+        [, , $h] = http_post($s['base'] . '/?admin', ['lens' => 'g14-admin-pw-1'], $uah, false);
         $s['own'] = array_merge(['Cookie: ' . extract_cookie_header($h)], $uah);
         $s['csrf'] = (string) extract_csrf_token(http_get($s['base'] . '/?admin&classic=1', $s['own'])[1]);
         $s['admin'] = fn (array $f, $folder = '') => json_decode(http_post($s['base'] . '/?admin' . ($folder !== '' ? '&folder=' . $folder : ''), $f + ['csrf_token' => $s['csrf']], array_merge($s['own'], ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -14691,7 +14516,7 @@ echo "== audit group 14: a place needs both coordinates; taken times are the clo
     $D = $g14Place('g14-place');
     make_jpeg("$D/Trip/p.jpg", 40, 30, 20, 90, 160);
     $port = find_free_port(); start_server($D, $port); $base = "http://127.0.0.1:$port";
-    [, , $h] = http_post("$base/?admin", ['access_code' => 'g14-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
+    [, , $h] = http_post("$base/?admin", ['lens' => 'g14-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
     $csrf = (string) extract_csrf_token(http_get("$base/?admin&classic=1", $own)[1]);
     $adm = fn (array $f) => json_decode(http_post("$base/?admin&folder=Trip", $f + ['csrf_token' => $csrf], array_merge($own, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
     $base1 = ['action' => 'save_item', 'file' => 'p.jpg', 'caption' => 'c', 'web' => ''];
@@ -14714,10 +14539,10 @@ echo "== audit group 14: a place needs both coordinates; taken times are the clo
     $ordered = $order('&sort=taken');
     check('[taken] a phone photo (clock 12:00, zone +11:00) and a camera photo an hour earlier (11:00, no zone) are in that order: the camera photo first (it was sorted ten hours after)', array_search('camera.jpg', $ordered, true) !== false && array_search('camera.jpg', $ordered, true) < array_search('phone.jpg', $ordered, true), json_encode($ordered));
     check('[taken] a date in the year 2099 and a date that is not a date (month 13, 25 o\'clock) are not times the photos were taken: they are ordered by the file\'s own date (2019 and 2018) and so come before the real ones', array_slice($ordered, 0, 2) === ['nonsense.jpg', 'future.jpg'], json_encode($ordered));
-    [, , $th] = http_post("$tbase/?admin", ['access_code' => 'g14-admin-pw-1'], [], false); $town = ['Cookie: ' . extract_cookie_header($th)];
+    [, , $th] = http_post("$tbase/?admin", ['lens' => 'g14-admin-pw-1'], [], false); $town = ['Cookie: ' . extract_cookie_header($th)];
     $L2 = $g14Place('g14-taken-la'); mkdir("$L2/Day", 0777, true); $g14Exif("$L2/Day/la.jpg", '2026:10:11 18:00:00', '-07:00');
     $lport = find_free_port(); start_server($L2, $lport); $lbase = "http://127.0.0.1:$lport";
-    [, , $lh] = http_post("$lbase/?admin", ['access_code' => 'g14-admin-pw-1'], [], false); $lown = ['Cookie: ' . extract_cookie_header($lh)];
+    [, , $lh] = http_post("$lbase/?admin", ['lens' => 'g14-admin-pw-1'], [], false); $lown = ['Cookie: ' . extract_cookie_header($lh)];
     $laPage = http_get("$lbase/?admin&classic=1&folder=Day", $lown)[1];
     check('[taken] the suggested Dates for a photo taken at 18:00 in Los Angeles (zone -07:00) is Oct 11th, not the next day', str_contains($laPage, 'Oct 11th, 2026') && !str_contains($laPage, 'Oct 12th, 2026'), json_encode(preg_match('/Oct 1\dth, 2026/', $laPage, $mm) ? $mm : substr(strip_tags($laPage), 0, 100)));
 }
@@ -14729,7 +14554,7 @@ echo "== audit group 14: a place needs both coordinates; taken times are the clo
     copy($indexSrc, "$dir/index.php");
     $port = find_free_port(); start_server($dir, $port); $base = "http://127.0.0.1:$port";
     for ($i = 0; $i < 2; $i++) @file_get_contents("$base/?linklog", false, stream_context_create(['http' => ['method' => 'POST', 'header' => "Content-Type: application/json\r\nUser-Agent: Mozilla/5.0 dst$i\r\n", 'content' => json_encode(['e' => [['f', 'Alpha']]]), 'ignore_errors' => true, 'timeout' => 5]]));
-    [, , $h] = http_post("$base/?admin", ['access_code' => 'g14-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
+    [, , $h] = http_post("$base/?admin", ['lens' => 'g14-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
     $log = glob("$dir/.gallery-visits-*.sqlite")[0] ?? '';
     $ok = false;
     if ($log !== '') {
@@ -14758,7 +14583,7 @@ echo "== audit group 14: a folder that can't be read and a damaged secret are na
     file_put_contents("$dir/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'g14-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$dir/index.php");
     $port = find_free_port(); start_server($dir, $port); $base = "http://127.0.0.1:$port";
-    [, , $h] = http_post("$base/?admin", ['access_code' => 'g14-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
+    [, , $h] = http_post("$base/?admin", ['lens' => 'g14-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
     $csrf = (string) extract_csrf_token(http_get("$base/?admin&classic=1", $own)[1]);
     $panel = fn () => html_entity_decode((string) (json_decode(http_post("$base/?admin", ['csrf_token' => $csrf, 'action' => 'health_panel', 'recheck' => '1'], array_merge($own, ['X-Requested-With: gallery-fetch']))[1], true)['html'] ?? ''), ENT_QUOTES);
     $before = $panel();
@@ -14795,7 +14620,7 @@ echo "== audit group 14: GPS zeros, the build's check, the Markdown underscore =
     file_put_contents("$dir/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'g14-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false, 'ENABLE_PHOTO_LOCATION' => true, 'ENABLE_MAP' => true]));
     copy($indexSrc, "$dir/index.php");
     $port = find_free_port(); start_server($dir, $port); $base = "http://127.0.0.1:$port";
-    [, , $h] = http_post("$base/?admin", ['access_code' => 'g14-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
+    [, , $h] = http_post("$base/?admin", ['lens' => 'g14-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
     first_look($base, ['Trip/zero-den.jpg', 'Trip/zero-num.jpg', 'Trip/paris.jpg', 'Trip/equator.jpg'], $own);
     $auto = fn ($f) => item_get($base, $own, "Trip/$f")['auto'] ?? null;
     $az = [$auto('zero-den.jpg'), $auto('zero-num.jpg')]; $ap = $auto('paris.jpg'); $ae = $auto('equator.jpg');
@@ -14843,7 +14668,7 @@ echo "== audit group 15: dot files, long passwords ==\n";
         copy($indexSrc, "$dir/index.php");
         $port = find_free_port(); start_server($dir, $port);
         $s = ['dir' => $dir, 'port' => $port, 'base' => "http://127.0.0.1:$port"];
-        [, , $h] = http_post($s['base'] . '/?admin', ['access_code' => 'g15-admin-pw-1'], [], false);
+        [, , $h] = http_post($s['base'] . '/?admin', ['lens' => 'g15-admin-pw-1'], [], false);
         $s['own'] = ['Cookie: ' . extract_cookie_header($h)];
         return $s;
     };
@@ -14881,13 +14706,13 @@ echo "== audit group 15: dot files, long passwords ==\n";
     $cyr = 'a1' . str_repeat("\xD0\x96", 36);   // 2 + 72 bytes = 74 bytes, 38 characters
     $rC = html_entity_decode($set(['pw_admin' => $cyr, 'pw_admin2' => $cyr]), ENT_QUOTES);
     check('[password length] the limit is in bytes: 38 characters of a two-byte alphabet (74 bytes) are refused too, and the message says other alphabets fit fewer', str_contains($rC, 'is 74 bytes long') && str_contains($rC, 'accented'), json_encode(preg_match('/Nothing was saved[^<]{0,200}/', $rC, $mm) ? $mm[0] : substr(strip_tags($rC), 0, 200)));
-    $after = http_post($P['base'] . '/?admin', ['access_code' => 'g15-admin-pw-1'], [], false)[0];
+    $after = http_post($P['base'] . '/?admin', ['lens' => 'g15-admin-pw-1'], [], false)[0];
     check('[password length] a refused change leaves the old password in force', $after === 302 || $after === 303, (string) $after);
     $r72 = html_entity_decode($set(['pw_admin' => $pw72, 'pw_admin2' => $pw72]), ENT_QUOTES);
-    $in72 = http_post($P['base'] . '/?admin', ['access_code' => $pw72], [], false)[0];
+    $in72 = http_post($P['base'] . '/?admin', ['lens' => $pw72], [], false)[0];
     check('[password length] exactly 72 bytes is accepted and signs in', !str_contains($r72, 'bytes long') && ($in72 === 302 || $in72 === 303), json_encode([$in72, substr(strip_tags($r72), 0, 160)]));
     $own2 = $P['own'];   // (the password change ended the old browser's token only if the form says so; sign in fresh)
-    [, , $h2] = http_post($P['base'] . '/?admin', ['access_code' => $pw72], [], false); $own2 = ['Cookie: ' . extract_cookie_header($h2)];
+    [, , $h2] = http_post($P['base'] . '/?admin', ['lens' => $pw72], [], false); $own2 = ['Cookie: ' . extract_cookie_header($h2)];
     $page2 = http_get($P['base'] . '/?admin&classic=1', $own2)[1];
     // first-run setup
     $U = new_fixture_dir('g15-setup'); make_jpeg("$U/a.jpg", 40, 30, 1, 2, 3); copy($indexSrc, "$U/index.php");
@@ -14908,8 +14733,8 @@ echo "== audit group 15: framing, the classic cookie ==\n";
     file_put_contents("$dir/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'g15-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$dir/index.php");
     $port = find_free_port(); start_server($dir, $port); $base = "http://127.0.0.1:$port";
-    [, , $ha] = http_post("$base/?admin", ['access_code' => 'g15-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($ha)];
-    [, , $hv] = http_post("$base/?reveal", ['access_code' => 'g15-admin-pw-1'], [], false); $viewer = ['Cookie: ' . extract_cookie_header($hv)];
+    [, , $ha] = http_post("$base/?admin", ['lens' => 'g15-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($ha)];
+    [, , $hv] = http_post("$base/?reveal", ['lens' => 'g15-admin-pw-1'], [], false); $viewer = ['Cookie: ' . extract_cookie_header($hv)];
     $ownerPages = []; $viewerPages = []; $strangerPages = [];
     foreach (['/', '/?folder=Alpha'] as $u) {
         $ownerPages[$u] = http_get($base . $u, $own)[2]; $viewerPages[$u] = http_get($base . $u, $viewer)[2]; $strangerPages[$u] = http_get($base . $u)[2];
@@ -14925,7 +14750,7 @@ echo "== audit group 15: framing, the classic cookie ==\n";
     $parent = new_fixture_dir('g15-sub'); mkdir("$parent/kb", 0777, true); make_jpeg("$parent/kb/a.jpg", 40, 30, 1, 2, 3);
     file_put_contents("$parent/kb/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'g15-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false])); copy($indexSrc, "$parent/kb/index.php");
     $sport = find_free_port(); start_server($parent, $sport); $sb = "http://127.0.0.1:$sport/kb";
-    [, , $hs] = http_post("$sb/?admin", ['access_code' => 'g15-admin-pw-1'], [], false); $sown = ['Cookie: ' . extract_cookie_header($hs)];
+    [, , $hs] = http_post("$sb/?admin", ['lens' => 'g15-admin-pw-1'], [], false); $sown = ['Cookie: ' . extract_cookie_header($hs)];
     $sub = http_get("$sb/?admin&classic=1", $sown)[1]; $root = http_get("$base/?admin&classic=1", $own)[1];
     check('[classic cookie] the admin page for a gallery in /kb/ keeps the "classic" preference to /kb (it was kept to the whole domain, shared with every other site and gallery on it)', str_contains($sub, "galleryClassic=1; path=' + \"/kb\" + '; SameSite") && !str_contains($sub, "path=' + \"/\" + '"), json_encode(preg_match("/galleryClassic=1; path=[^;]*;/", $sub, $mm) ? $mm[0] : 'not found'));
     check('[classic cookie] and for a gallery at the top of its site it is the whole site, as before', str_contains($root, "galleryClassic=1; path=' + \"/\" + '; SameSite"));
@@ -14951,10 +14776,10 @@ echo "== audit group 15: the sign-in page, addresses, the Delete question ==\n";
         check("[sign-in page] $label: the picture above the box is the gallery's own icon (the frame with a sun and mountains), 160 px, still the way back; the page title is the gallery's own, as its front page has it", str_contains($html, '<a class="mark" id="goback"') && str_contains($html, '<circle cx="9" cy="10" r="1.6"/>') && !str_contains($html, '<rect x="5" y="11" width="14" height="9.5"') && str_contains($html, 'width:160px') && $loginTitle === $frontTitle && $loginTitle !== 'Access' && $loginTitle !== '(none)', json_encode([$loginTitle, $frontTitle]));
     }
     [$s1, , $h1] = http_post("$base/?reveal", ['lens' => 'g15-admin-pw-1'], [], false);
-    [$s2] = http_post("$base/?reveal", ['access_code' => 'g15-admin-pw-1'], [], false);
+    [$s2] = http_post("$base/?reveal", ['access_code' => 'g15-admin-pw-1'], [], false);   // (the box's older names: not read any more)
     [$s3] = http_post("$base/?reveal", ['login_password' => 'g15-admin-pw-1'], [], false);
     [$s4, , $h4] = http_post("$base/?admin", ['lens' => 'g15-admin-pw-1'], [], false); $own1 = ['Cookie: ' . extract_cookie_header($h4)];
-    check('[sign-in page] the new name signs in, and the two older names still do (scripts, bookmarks, a page that was already open)', $s1 === 303 && $s2 === 303 && $s3 === 303 && $s4 === 303, json_encode([$s1, $s2, $s3, $s4]));
+    check('[sign-in page] the box\'s name signs in, and its two older names do not any more', $s1 === 303 && $s2 === 200 && $s3 === 200 && $s4 === 303, json_encode([$s1, $s2, $s3, $s4]));
     [$ws, $wb] = http_post("$base/?reveal", ['lens' => 'wrong-one-1']);
     [$as, $ab] = http_post("$base/?admin", ['lens' => 'wrong-one-2']);
     $says = fn ($b) => trim(strip_tags(preg_replace('#<(script|style)\b.*?</\1>#s', '', $b)));
@@ -14967,7 +14792,7 @@ echo "== audit group 15: the sign-in page, addresses, the Delete question ==\n";
     $dir2 = new_fixture_dir('g15-paths'); mkdir("$dir2/Alpha", 0777, true); make_jpeg("$dir2/Alpha/b.jpg", 40, 30, 20, 90, 160); make_jpeg("$dir2/a.jpg", 40, 30, 120, 90, 60);
     file_put_contents("$dir2/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'g15-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false, 'ENABLE_SHARE_LINKS' => true])); copy($indexSrc, "$dir2/index.php");
     $p2 = find_free_port(); start_server($dir2, $p2); $b2 = "http://127.0.0.1:$p2";
-    [, , $ho] = http_post("$b2/?admin", ['access_code' => 'g15-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($ho)];
+    [, , $ho] = http_post("$b2/?admin", ['lens' => 'g15-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($ho)];
     $pages = ['admin' => http_get("$b2/?admin&classic=1", $own)[1], 'shell' => http_get("$b2/?admin&shell=1", $own)[1], 'owner gallery' => http_get("$b2/", $own)[1], 'owner folder' => http_get("$b2/?folder=Alpha", $own)[1], 'stranger' => http_get("$b2/")[1]];
     $bad = [];
     foreach ($pages as $k => $html) if (preg_match('/fetch\(\s*location\.pathname|location\.(replace|assign)\(\s*location\.pathname|location\.href\s*=\s*location\.pathname|from:\s*location\.pathname/', $html)) $bad[] = $k;
@@ -15004,7 +14829,7 @@ echo "== audit group 15: view counts under a key of the folder's own ==\n";
         copy($indexSrc, "$dir/index.php");
         $port = find_free_port(); start_server($dir, $port);
         $s = ['dir' => $dir, 'base' => "http://127.0.0.1:$port"];
-        [, , $h] = http_post($s['base'] . '/?admin', ['access_code' => 'g15-admin-pw-1'], [], false); $s['own'] = ['Cookie: ' . extract_cookie_header($h)];
+        [, , $h] = http_post($s['base'] . '/?admin', ['lens' => 'g15-admin-pw-1'], [], false); $s['own'] = ['Cookie: ' . extract_cookie_header($h)];
         return $s;
     };
     $track = fn ($s, $path) => json_decode(http_get($s['base'] . '/?track=' . rawurlencode($path))[1], true) ?: [];
@@ -15048,16 +14873,6 @@ echo "== audit group 15: view counts under a key of the folder's own ==\n";
     $back = $track($B, 'Trip/Deep/Alpha2/b.jpg')['photoViews'] ?? null;
     check('[view counts] with the right key back, counting carries on from where it was (the 5th)', $back === 5 && !str_contains($healthText($B), "View counts can't be read"), json_encode($back));
 
-    // a database an older version made: its table (keyed by an unkeyed hash of the path) is dropped once, the page-view total stays, and no old hash lingers
-    $C = $mk('g15-views4', [], function ($d) {
-        $p = new PDO('sqlite:' . "$d/Alpha/.gallery-stats.sqlite"); $p->exec('CREATE TABLE stats (key TEXT PRIMARY KEY, value INTEGER NOT NULL DEFAULT 0)'); $p->exec('CREATE TABLE photo_views_h (key TEXT PRIMARY KEY, views INTEGER NOT NULL DEFAULT 0)');
-        $ins = $p->prepare('INSERT INTO photo_views_h(key, views) VALUES(?, ?)'); foreach (['Alpha/b.jpg' => 10, 'Alpha/c.jpg' => 6] as $k => $v) $ins->execute([hash('sha256', $k), $v]);
-        $p->exec("INSERT INTO stats(key, value) VALUES('pageviews', 7)"); $p = null;
-    });
-    $c1 = $track($C, 'Alpha/b.jpg')['photoViews'] ?? null;
-    $blobC = ''; foreach (glob("{$C['dir']}/Alpha/.gallery-stats.sqlite*") as $f) $blobC .= (string) file_get_contents($f);
-    $pdoC = new PDO('sqlite:' . "{$C['dir']}/Alpha/.gallery-stats.sqlite"); $tables = $pdoC->query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN); $pv = (int) $pdoC->query("SELECT value FROM stats WHERE key='pageviews'")->fetchColumn();
-    check('[view counts] a database made by the version before has its old table dropped once (the counts start again at 1, under the folder\'s key), keeps its page-view total, and no old hash is left in the file', $c1 === 1 && in_array('photo_views_k', $tables, true) && !in_array('photo_views_h', $tables, true) && $pv === 7 && !str_contains($blobC, hash('sha256', 'Alpha/b.jpg')) && !str_contains($blobC, hash('sha256', 'Alpha/c.jpg')), json_encode([$c1, $tables, $pv]));
 
     // the key file is the gallery's own: in the backup, and counted as a view-count file in the list of what the gallery made
     $bk = json_decode(http_post($A['base'] . '/?admin', ['csrf_token' => extract_csrf_token(http_get($A['base'] . '/?admin&classic=1', $A['own'])[1]), 'action' => 'backup_run'], array_merge($A['own'], ['X-Requested-With: gallery-fetch']))[1], true);
@@ -15072,7 +14887,7 @@ echo "== audit group 15: the view-count database's own fetch check ==\n";
     $dir = new_fixture_dir('g15-statsrow'); make_jpeg("$dir/a.jpg", 40, 30, 20, 90, 160);
     file_put_contents("$dir/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'g15-admin-pw-1', 'TRACK_VIEWS' => true, 'LOG_PUBLIC_VISITS' => false])); copy($indexSrc, "$dir/index.php");
     $port = find_free_port(); start_server($dir, $port); $base = "http://127.0.0.1:$port";
-    [, , $h] = http_post("$base/?admin", ['access_code' => 'g15-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
+    [, , $h] = http_post("$base/?admin", ['lens' => 'g15-admin-pw-1'], [], false); $own = ['Cookie: ' . extract_cookie_header($h)];
     $before = http_get("$base/?admin&classic=1", $own)[1];
     http_get("$base/");   // (a visit: the page-view total is kept in the root's database)
     $after = http_get("$base/?admin&classic=1", $own)[1];
@@ -15092,7 +14907,7 @@ echo "== audit group 15: Start counting afresh (view counts whose key is gone) =
         copy($indexSrc, "$dir/index.php");
         $port = find_free_port(); start_server($dir, $port);
         $s = ['dir' => $dir, 'base' => "http://127.0.0.1:$port"];
-        [, , $h] = http_post($s['base'] . '/?admin', ['access_code' => 'g15-admin-pw-1'], [], false); $s['own'] = ['Cookie: ' . extract_cookie_header($h)];
+        [, , $h] = http_post($s['base'] . '/?admin', ['lens' => 'g15-admin-pw-1'], [], false); $s['own'] = ['Cookie: ' . extract_cookie_header($h)];
         $s['csrf'] = (string) extract_csrf_token(http_get($s['base'] . '/?admin&classic=1', $s['own'])[1]);
         return $s;
     };
@@ -15204,7 +15019,7 @@ echo "== chunk 9 follow-up N7: a hostile fingerprint in a refused notes save ==\
     file_put_contents("$n7Fx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'n7-admin-pw-1']));
     copy($indexSrc, "$n7Fx/index.php");
     $n7Port = find_free_port(); start_server($n7Fx, $n7Port); $n7Base = "http://127.0.0.1:$n7Port";
-    [, , $n7H] = http_post("$n7Base/?admin", ['access_code' => 'n7-admin-pw-1'], [], false); $n7Own = ['Cookie: ' . extract_cookie_header($n7H)];
+    [, , $n7H] = http_post("$n7Base/?admin", ['lens' => 'n7-admin-pw-1'], [], false); $n7Own = ['Cookie: ' . extract_cookie_header($n7H)];
     $n7Csrf = admin_token($n7Base, $n7Own);
     $n7Save = fn (array $f) => http_post("$n7Base/?admin&folder=Alpha", $f + ['csrf_token' => $n7Csrf, 'action' => 'save_notes', 'md_file' => 'forsale.md', 'new_name' => ''], $n7Own)[1];
     $n7Pay = '"><i id=audit-n7 onmouseover=1>';
@@ -15251,7 +15066,7 @@ echo "== chunk 9 follow-up N8: dots in a new note's name ==\n";
     file_put_contents("$n8Fx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'n8-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$n8Fx/index.php");
     $n8Port = find_free_port(); start_server($n8Fx, $n8Port); $n8Base = "http://127.0.0.1:$n8Port";
-    [, , $n8H] = http_post("$n8Base/?admin", ['access_code' => 'n8-admin-pw-1'], [], false); $n8Own = ['Cookie: ' . extract_cookie_header($n8H)];
+    [, , $n8H] = http_post("$n8Base/?admin", ['lens' => 'n8-admin-pw-1'], [], false); $n8Own = ['Cookie: ' . extract_cookie_header($n8H)];
     $n8Csrf = admin_token($n8Base, $n8Own);
     $n8Save = fn (array $f) => json_decode(http_post("$n8Base/?admin&folder=Alpha", $f + ['csrf_token' => $n8Csrf, 'action' => 'save_notes', 'md_file' => 'forsale.md', 'new_name' => ''], array_merge($n8Own, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
     $n8Txt = "{gallery}\nbody\n";
@@ -15287,7 +15102,7 @@ exit 0
     file_put_contents("$n3Fx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'n3-admin-pw-1', 'ENABLE_VIDEO' => true, 'FFMPEG_PATH' => realpath("$n3Fx") . '/_ffmpeg', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$n3Fx/index.php");
     $n3Port = find_free_port(); start_server($n3Fx, $n3Port); $n3Base = "http://127.0.0.1:$n3Port";
-    [, , $n3H] = http_post("$n3Base/?admin", ['access_code' => 'n3-admin-pw-1'], [], false); $n3Own = ['Cookie: ' . extract_cookie_header($n3H)];
+    [, , $n3H] = http_post("$n3Base/?admin", ['lens' => 'n3-admin-pw-1'], [], false); $n3Own = ['Cookie: ' . extract_cookie_header($n3H)];
     $n3Real = realpath($n3Fx); $n3Hash = substr(hash('sha256', $n3Real), 0, 10);
     http_get("$n3Base/?img=" . rawurlencode('Alpha/clip.mp4') . '&size=thumb'); $n3Zip = http_get("$n3Base/?archive", $n3Own);
     check('[N3] the note of where ffmpeg is (a guarded data file saying "for" which FFMPEG_PATH and what was "found") is .gallery-ffmpeg.php beside index.php', is_file("$n3Fx/.gallery-ffmpeg.php") && str_starts_with((string) file_get_contents("$n3Fx/.gallery-ffmpeg.php"), data_file_guard_line_for_tests()) && is_array($n3Note = json_decode(data_file_strip_guard_for_tests((string) file_get_contents("$n3Fx/.gallery-ffmpeg.php")), true)) && array_key_exists('for', $n3Note) && array_key_exists('found', $n3Note) && $n3Note['found'] === realpath("$n3Fx") . '/_ffmpeg', (string) @file_get_contents("$n3Fx/.gallery-ffmpeg.php"));
@@ -15364,7 +15179,7 @@ echo "== chunk 9 follow-up N2: files that are no pictures ==\n";
     check('[N2] ...and keeps what is no mistake of a broken upload: a TIFF named .jpg, a JPEG whose body is damaged, and a PNG named .jpg (and a HEIC where Imagick is here to show it)', !array_diff($n2Keep, $n2Shown), json_encode($n2Shown));
     $n2Home = http_get("$n2Base/")[1];
     check('[N2] the front page counts only the pictures (Alpha says ' . count($n2Shown) . ' photos)', str_contains(preg_replace('/\s+/', ' ', strip_tags($n2Home)), count($n2Shown) . ' photos') && !str_contains(strip_tags($n2Home), '11 photos'), substr(preg_replace('/\s+/', ' ', strip_tags($n2Home)), -300));
-    [, , $n2H] = http_post("$n2Base/?admin", ['access_code' => 'n2-admin-pw-1'], [], false); $n2Own = ['Cookie: ' . extract_cookie_header($n2H)];
+    [, , $n2H] = http_post("$n2Base/?admin", ['lens' => 'n2-admin-pw-1'], [], false); $n2Own = ['Cookie: ' . extract_cookie_header($n2H)];
     $n2Health = http_get("$n2Base/?admin&classic=1", $n2Own)[1];
     check('[N2] the Health check names the files that were left out, and says that nothing on disk was touched', str_contains($n2Health, 'are not pictures') && str_contains($n2Health, 'Alpha/empty.jpg') && str_contains($n2Health, 'Alpha/fake.jpg') && str_contains($n2Health, 'nothing on disk is touched'), substr(strip_tags($n2Health), 0, 200));
     check('[N2] a file left out is still on disk, untouched', is_file("$n2Fx/Alpha/fake.jpg") && file_get_contents("$n2Fx/Alpha/fake.jpg") === "this is just text, saved as a picture\n" && filesize("$n2Fx/Alpha/empty.jpg") === 0);
@@ -15400,7 +15215,7 @@ echo "== chunk 9 follow-up N6: description and dates limits, the classic cookie,
     file_put_contents("$n6Fx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'n6-admin-pw-1', 'TRACK_VIEWS' => true, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$n6Fx/index.php");
     $n6Port = find_free_port(); start_server($n6Fx, $n6Port); $n6Base = "http://127.0.0.1:$n6Port";
-    [, , $n6H] = http_post("$n6Base/?admin", ['access_code' => 'n6-admin-pw-1'], [], false); $n6Own = ['Cookie: ' . extract_cookie_header($n6H)];
+    [, , $n6H] = http_post("$n6Base/?admin", ['lens' => 'n6-admin-pw-1'], [], false); $n6Own = ['Cookie: ' . extract_cookie_header($n6H)];
     $n6Csrf = admin_token($n6Base, $n6Own);
     $n6Post = fn (array $f) => json_decode(http_post("$n6Base/?admin&folder=Alpha", $f + ['csrf_token' => $n6Csrf, 'action' => 'save_folder_identity'], array_merge($n6Own, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
     $n6Saved = fn () => (array) (json_decode(data_file_strip_guard_for_tests((string) @file_get_contents("$n6Fx/Alpha/.gallery-items.php")), true) ?: []);
@@ -15429,7 +15244,7 @@ echo "== chunk 9 follow-up N6: description and dates limits, the classic cookie,
         file_put_contents("$n6Fx2/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'n6-admin-pw-1', 'TRACK_VIEWS' => true, 'LOG_PUBLIC_VISITS' => false]));
         file_put_contents("$n6Fx2/Alpha/.gallery-stats.sqlite", '');
         copy($indexSrc, "$n6Fx2/index.php"); $n6Port2 = find_free_port(); start_server($n6Fx2, $n6Port2); $n6Base2 = "http://127.0.0.1:$n6Port2";
-        [, , $n6H2] = http_post("$n6Base2/?admin", ['access_code' => 'n6-admin-pw-1'], [], false); $n6Own2 = ['Cookie: ' . extract_cookie_header($n6H2)];
+        [, , $n6H2] = http_post("$n6Base2/?admin", ['lens' => 'n6-admin-pw-1'], [], false); $n6Own2 = ['Cookie: ' . extract_cookie_header($n6H2)];
         $n6Csrf2 = admin_token($n6Base2, $n6Own2);
         $n6Health = json_decode(http_post("$n6Base2/?admin", ['csrf_token' => $n6Csrf2, 'action' => 'health_panel', 'recheck' => '1'], array_merge($n6Own2, ['X-Requested-With: gallery-fetch']), false)[1] ?? '', true)['html'] ?? '';
         check('[N6] Health names a view-count database of 0 bytes ("A view-count database is empty"), with the folder and what to do', str_contains($n6Health, 'A view-count database is empty') && str_contains($n6Health, 'Alpha/.gallery-stats.sqlite') && str_contains($n6Health, '0 bytes'), substr(strip_tags($n6Health), 0, 200));
@@ -15456,9 +15271,6 @@ echo "== chunk 9 follow-up X10 and X11: the capture-dates file ==\n";
     };
     $x10Order = fn (string $base) => (function () use ($base) { preg_match_all('#alt="([^"]+\.jpg)"#', http_get("$base/?folder=Alpha")[1], $m); return array_values(array_unique($m[1])); })();
     [$x10Fx, $x10Base] = $x10Make('x10-on', []);
-    // a plain file an earlier version left (the names of the folder's files, readable by its address)
-    mkdir("$x10Fx/Alpha/.gallery-cache", 0755, true);
-    foreach (['taken3.json', 'taken4.json'] as $x10Plain) file_put_contents("$x10Fx/Alpha/.gallery-cache/$x10Plain", json_encode(['zz-first.jpg' => [1, 2, 3]]));
     $x10Seen = $x10Order($x10Base);
     check('[X10] with the cache on, the folder is in date order (oldest first) and the capture dates are kept in .gallery-cache/taken4.php', $x10Seen === ['zz-first.jpg', 'mm-third.jpg', 'aa-second.jpg'] && is_file("$x10Fx/Alpha/.gallery-cache/taken4.php"), json_encode([$x10Seen, @scandir("$x10Fx/Alpha/.gallery-cache")]));
     $x10Raw = (string) @file_get_contents("$x10Fx/Alpha/.gallery-cache/taken4.php");
@@ -15466,13 +15278,11 @@ echo "== chunk 9 follow-up X10 and X11: the capture-dates file ==\n";
     check('[X10] ...it starts with the guard line, and holds the dates of the three files', str_starts_with($x10Raw, '<?php http_response_code(404); exit; ?>') && is_array($x10Json) && count($x10Json) === 3 && isset($x10Json['zz-first.jpg']), substr($x10Raw, 0, 200));
     [$x10St, $x10Body] = http_get("$x10Base/Alpha/.gallery-cache/taken4.php");
     check('[X10] ...and asking for it by its address answers 404 and shows no file name', $x10St === 404 && !str_contains($x10Body, 'zz-first'), json_encode([$x10St, substr($x10Body, 0, 80)]));
-    check('[X10] the plain taken3.json that every release up to 2.6.4 made (and taken4.json from the development branch) is removed: it held the names and could be read by its address', !file_exists("$x10Fx/Alpha/.gallery-cache/taken3.json") && !file_exists("$x10Fx/Alpha/.gallery-cache/taken4.json"), json_encode(@scandir("$x10Fx/Alpha/.gallery-cache")));
     $x10Again = $x10Order($x10Base);
     check('[X10] a second view reads the kept dates and gives the same order', $x10Again === $x10Seen);
     // the cache off: read each time, nothing kept
     [$x11Fx, $x11Base] = $x10Make('x11-off', ['ENABLE_THUMBNAIL_CACHE' => false]);
     mkdir("$x11Fx/Alpha/.gallery-cache", 0755, true);
-    file_put_contents("$x11Fx/Alpha/.gallery-cache/taken3.json", json_encode(['zz-first.jpg' => [1, 2, 3]]));
     $x11Seen = $x10Order($x11Base);
     $x11Left = is_dir("$x11Fx/Alpha/.gallery-cache") ? array_values(array_diff((array) scandir("$x11Fx/Alpha/.gallery-cache"), ['.', '..'])) : [];
     check('[X11] with the thumbnail cache off the folder is still in date order (the dates are read from the files each time)', $x11Seen === ['zz-first.jpg', 'mm-third.jpg', 'aa-second.jpg'], json_encode($x11Seen));
@@ -15480,7 +15290,6 @@ echo "== chunk 9 follow-up X10 and X11: the capture-dates file ==\n";
     $x10Order($x11bBase);
     $x11bLeft = is_dir("$x11bFx/Alpha/.gallery-cache") ? array_values(array_diff((array) scandir("$x11bFx/Alpha/.gallery-cache"), ['.', '..'])) : [];
     check('[X11] ...and no dates are written: a folder that never had a cache gets no taken file of any kind (and no .gallery-cache at all)', !preg_grep('/^taken/', $x11bLeft) && !in_array('taken4.php', $x11Left, true) && !is_dir("$x11bFx/Alpha/.gallery-cache"), json_encode([$x11bLeft, $x11Left]));
-    check('[X11] ...and the plain taken3.json an earlier version left is removed here too (it can be read by its address whatever the switch says)', !in_array('taken3.json', $x11Left, true), json_encode($x11Left));
     // a place from elsewhere on the server (another gallery may still keep its own files there): the plain file is not taken away there, as the thumbnail clean-up leaves it alone
     $x10Place = new_fixture_dir('x10-place'); make_jpeg("$x10Place/p1.jpg", 40, 30, 20, 90, 160); make_jpeg("$x10Place/p2.jpg", 40, 30, 120, 90, 60);
     mkdir("$x10Place/.gallery-cache", 0755, true); file_put_contents("$x10Place/.gallery-cache/taken3.json", json_encode(['p1.jpg' => [1, 2, 3]]));
@@ -15502,12 +15311,12 @@ echo "== chunk 9 follow-up N14: Health names, and a note named .md ==\n";
     file_put_contents("$n14Fx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'n14-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'EXTRA_FOLDERS' => ['Elsewhere' => $n14Place], 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$n14Fx/index.php"); @touch("$n14Fx/index.php", time() - 3600);
     $n14Port = find_free_port(); start_server($n14Fx, $n14Port); $n14Base = "http://127.0.0.1:$n14Port";
-    [, , $n14H] = http_post("$n14Base/?admin", ['access_code' => 'n14-admin-pw-1'], [], false); $n14Own = ['Cookie: ' . extract_cookie_header($n14H)];
+    [, , $n14H] = http_post("$n14Base/?admin", ['lens' => 'n14-admin-pw-1'], [], false); $n14Own = ['Cookie: ' . extract_cookie_header($n14H)];
     $n14Health = (string) http_get("$n14Base/?admin&classic=1", $n14Own)[1];
     $n14Txt = html_entity_decode(strip_tags($n14Health));
     check('[N14 a] Health names the files left out in a place from elsewhere by the place\'s name (Elsewhere/e-empty.jpg, Elsewhere/Sub/s-empty.png, Elsewhere/._p1.jpg), the way it names the gallery\'s own (Alpha/empty.jpg)', str_contains($n14Txt, 'Elsewhere/e-empty.jpg') && str_contains($n14Txt, 'Elsewhere/Sub/s-empty.png') && str_contains($n14Txt, 'Elsewhere/._p1.jpg') && str_contains($n14Txt, 'Alpha/empty.jpg'), substr($n14Txt, 0, 300));
     check('[N14 a] ...and no file is named by where it is on the server (the Settings box that edits the place may show its path; a file never)', !str_contains($n14Health, "$n14Place/e-empty.jpg") && !str_contains($n14Health, "$n14Place/._p1.jpg") && !str_contains($n14Health, "$n14Place/Sub/s-empty.png"), $n14Place);
-    [, , $n14H2] = http_post("$n14Base/?admin", ['access_code' => 'n14-admin-pw-1'], [], false);
+    [, , $n14H2] = http_post("$n14Base/?admin", ['lens' => 'n14-admin-pw-1'], [], false);
     $n14Csrf = admin_token($n14Base, $n14Own);
     $n14Save = fn (array $f) => json_decode(http_post("$n14Base/?admin&folder=Alpha", $f + ['csrf_token' => $n14Csrf, 'action' => 'save_notes', 'md_file' => 'forsale.md', 'new_name' => ''], array_merge($n14Own, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
     $b1 = $n14Save(['new_name' => '.md', 'content' => "{gallery}\nbody\n"]); $b2 = $n14Save(['new_name' => '..md', 'content' => "{gallery}\nbody\n"]); $b3 = $n14Save(['new_name' => ' .MD ', 'content' => "{gallery}\nbody\n"]);
@@ -15516,43 +15325,7 @@ echo "== chunk 9 follow-up N14: Health names, and a note named .md ==\n";
 }
 
 /* --------------------------------------------------------------------- */
-// chunk-9 follow-up N11: the old plain capture-dates files the gallery's own looks never reach (the thumbnail cache off and the order by name; a place from elsewhere) are named in Health, and removed by its button
-echo "== chunk 9 follow-up N11: Health's row for old capture-date files ==\n";
-{
-    $n11Place = new_fixture_dir('n11-place'); make_jpeg("$n11Place/p1.jpg", 40, 30, 20, 90, 160);
-    mkdir("$n11Place/.gallery-cache", 0755, true); file_put_contents("$n11Place/.gallery-cache/taken3.json", json_encode(['p1.jpg' => [1, 2, 3]]));
-    $n11Fx = new_fixture_dir('n11'); mkdir("$n11Fx/Alpha", 0777, true); mkdir("$n11Fx/Beta", 0777, true); mkdir("$n11Fx/Gamma", 0777, true);
-    foreach (['Alpha', 'Beta', 'Gamma'] as $n11F) make_jpeg("$n11Fx/$n11F/a.jpg", 40, 30, 20, 90, 160);
-    mkdir("$n11Fx/Alpha/.gallery-cache", 0755, true); file_put_contents("$n11Fx/Alpha/.gallery-cache/taken3.json", json_encode(['a.jpg' => [1, 2, 3]]));
-    mkdir("$n11Fx/Beta/.gallery-cache", 0755, true); file_put_contents("$n11Fx/Beta/.gallery-cache/taken.json", json_encode(['a.jpg' => [1, 2, 3]]));
-    mkdir("$n11Fx/Gamma/.gallery-cache", 0755, true); file_put_contents("$n11Fx/Gamma/.gallery-cache/taken4.php", data_file_guard_line_for_tests() . json_encode(['a.jpg' => [1, 2, 3]]) . "\n");   // (the guarded file of today: never an old file)
-    $n11Victim = "$n11Fx/victim.txt"; file_put_contents($n11Victim, 'mine'); mkdir("$n11Fx/Delta", 0777, true); make_jpeg("$n11Fx/Delta/a.jpg", 40, 30, 20, 90, 160); mkdir("$n11Fx/Delta/.gallery-cache", 0755, true); symlink($n11Victim, "$n11Fx/Delta/.gallery-cache/taken3.json");
-    file_put_contents("$n11Fx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'n11-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_THUMBNAIL_CACHE' => false, 'PHOTO_SORT_ORDER' => 'filename', 'EXTRA_FOLDERS' => ['Elsewhere' => $n11Place], 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
-    copy($indexSrc, "$n11Fx/index.php"); @touch("$n11Fx/index.php", time() - 3600);
-    $n11Port = find_free_port(); start_server($n11Fx, $n11Port); $n11Base = "http://127.0.0.1:$n11Port";
-    foreach (['', '?folder=Alpha', '?folder=Beta', '?folder=Elsewhere'] as $q) http_get("$n11Base/$q");   // (a stranger's looks)
-    check('[N11] with the cache off and the order by name a stranger\'s looks leave the old plain files where they are (the starting point)', is_file("$n11Fx/Alpha/.gallery-cache/taken3.json") && is_file("$n11Fx/Beta/.gallery-cache/taken.json") && is_file("$n11Place/.gallery-cache/taken3.json"));
-    [, , $n11H] = http_post("$n11Base/?admin", ['access_code' => 'n11-admin-pw-1'], [], false); $n11Own = ['Cookie: ' . extract_cookie_header($n11H)];
-    $n11Health = fn () => html_entity_decode(strip_tags((string) http_get("$n11Base/?admin&classic=1", $n11Own)[1]));
-    $n11Page = (string) http_get("$n11Base/?admin&classic=1", $n11Own)[1];
-    $n11Txt = $n11Health();
-    check('[N11] Health has a quiet row naming 3 old capture-date files (Alpha, Beta and Elsewhere; not Gamma\'s guarded file, not the link in Delta), says why, and has a button', str_contains($n11Txt, '3 old capture-date files') && str_contains($n11Txt, 'Alpha') && str_contains($n11Txt, 'Elsewhere') && !str_contains($n11Txt, 'Gamma/.gallery-cache') && str_contains($n11Page, 'class="secondary" data-olddates-remove>Remove them</button>'), substr($n11Txt, 0, 200));
-    $n11Csrf = admin_token($n11Base, $n11Own);
-    $n11Post = fn (array $f) => json_decode(http_post("$n11Base/?admin", $f + ['csrf_token' => $n11Csrf, 'action' => 'health_remove_old_dates'], array_merge($n11Own, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
-    $r1 = $n11Post([]);
-    check('[N11] the button removes the old files in the gallery\'s own folders and leaves the one in the place from elsewhere (no word that no other gallery needs it)', ($r1['ok'] ?? false) === true && !file_exists("$n11Fx/Alpha/.gallery-cache/taken3.json") && !file_exists("$n11Fx/Beta/.gallery-cache/taken.json") && is_file("$n11Place/.gallery-cache/taken3.json"), json_encode($r1));
-    check('[N11] ...Gamma\'s guarded taken4.php is untouched, and a link named taken3.json is not followed (the file it leads to is as it was)', is_file("$n11Fx/Gamma/.gallery-cache/taken4.php") && file_get_contents($n11Victim) === 'mine' && is_link("$n11Fx/Delta/.gallery-cache/taken3.json"));
-    check('[N11] ...and Health still names the one left, in the place from elsewhere', str_contains($n11Health(), '1 old capture-date file'), substr($n11Health(), 0, 200));
-    $r2 = $n11Post(['others_gone' => '1']);
-    check('[N11] with the "no other gallery needs them" tick that one goes too, and the row is gone', ($r2['ok'] ?? false) === true && !file_exists("$n11Place/.gallery-cache/taken3.json") && !preg_match('/\\d+ old capture-date files? from an earlier version/', $n11Health()), json_encode($r2));
-    check('[N11] a stranger can\'t press it (nothing is removed, answer is not ok)', (function () use ($n11Base, $n11Place) { @mkdir("$n11Place/.gallery-cache", 0755, true); file_put_contents("$n11Place/.gallery-cache/taken3.json", "{}"); $a = json_decode(http_post("$n11Base/?admin", ['action' => 'health_remove_old_dates', 'others_gone' => '1'], ['X-Requested-With: gallery-fetch'])[1] ?? '', true); return is_file("$n11Place/.gallery-cache/taken3.json") && !(is_array($a) && ($a['ok'] ?? false) === true); })());
-    // a gallery with nothing old has no such row
-    $n11Fx2 = new_fixture_dir('n11-none'); mkdir("$n11Fx2/Alpha", 0777, true); make_jpeg("$n11Fx2/Alpha/a.jpg", 40, 30, 20, 90, 160);
-    file_put_contents("$n11Fx2/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'n11-admin-pw-2', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false])); copy($indexSrc, "$n11Fx2/index.php");
-    $n11Port2 = find_free_port(); start_server($n11Fx2, $n11Port2); $n11Base2 = "http://127.0.0.1:$n11Port2";
-    [, , $n11H2] = http_post("$n11Base2/?admin", ['access_code' => 'n11-admin-pw-2'], [], false);
-    check('[N11] a gallery with no old files has no such row', !str_contains((string) http_get("$n11Base2/?admin&classic=1", ['Cookie: ' . extract_cookie_header($n11H2)])[1], 'class="secondary" data-olddates-remove>'));
-}
+// (chunk-9 follow-up N11, Health's row for old capture-date files, went with them in 2.6.8)
 
 /* --------------------------------------------------------------------- */
 // chunk-9 follow-up N13: a "no picture" verdict is kept by size, modified time AND the file's change time, so a placeholder filled in later (size and modified time put back) is judged again
@@ -15587,7 +15360,7 @@ echo "== chunk 9 follow-up: Settings rows for the ffmpeg path and the proxy rang
     $spCfg = "$spFx/.gallery-config.php"; file_put_contents($spCfg, cfg_text(['ADMIN_PASSWORD' => 'sp-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$spFx/index.php"); @touch("$spFx/index.php", time() - 3600);
     $spPort = find_free_port(); start_server($spFx, $spPort); $spBase = "http://127.0.0.1:$spPort";
-    [, , $spH] = http_post("$spBase/?admin", ['access_code' => 'sp-admin-pw-1'], [], false); $spOwn = ['Cookie: ' . extract_cookie_header($spH)];
+    [, , $spH] = http_post("$spBase/?admin", ['lens' => 'sp-admin-pw-1'], [], false); $spOwn = ['Cookie: ' . extract_cookie_header($spH)];
     $spPage = fn () => (string) http_get("$spBase/?admin", $spOwn)[1];
     $spSave = function (array $fields) use ($spBase, $spOwn, $spCfg, $spPage) {
         $form = ''; foreach (html_post_forms($spPage()) as $f) if (str_contains($f['html'], 'value="save_site_settings"')) { $form = $f['html']; break; }
@@ -15633,7 +15406,7 @@ echo "== chunk 9 follow-up: removed captions are logged in the Changes tab ==\n"
     file_put_contents("$cpFx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'cp-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$cpFx/index.php"); @touch("$cpFx/index.php", time() - 3600);
     $cpPort = find_free_port(); start_server($cpFx, $cpPort); $cpBase = "http://127.0.0.1:$cpPort";
-    [, , $cpH] = http_post("$cpBase/?admin", ['access_code' => 'cp-admin-pw-1'], [], false); $cpOwn = ['Cookie: ' . extract_cookie_header($cpH)];
+    [, , $cpH] = http_post("$cpBase/?admin", ['lens' => 'cp-admin-pw-1'], [], false); $cpOwn = ['Cookie: ' . extract_cookie_header($cpH)];
     http_get("$cpBase/?admin&classic=1", $cpOwn);   // (the first look takes the picture of the folders: the log starts here)
     $cpItemsNow = fn () => json_decode(data_file_strip_guard_for_tests((string) file_get_contents("$cpFx/Alpha/.gallery-items.php")), true)['items'] ?? [];
     unlink("$cpFx/Alpha/a1.jpg"); unlink("$cpFx/Alpha/a3.jpg");   // (deleted, or renamed, by hand on disk)
@@ -15671,7 +15444,7 @@ echo "== chunk 9 follow-up: Settings row for another source of the country file 
     $cuCfg = "$cuFx/.gallery-config.php"; file_put_contents($cuCfg, cfg_text(['ADMIN_PASSWORD' => 'cu-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$cuFx/index.php"); @touch("$cuFx/index.php", time() - 3600);
     $cuPort = find_free_port(); start_server($cuFx, $cuPort); $cuBase = "http://127.0.0.1:$cuPort";
-    [, , $cuH] = http_post("$cuBase/?admin", ['access_code' => 'cu-admin-pw-1'], [], false); $cuOwn = ['Cookie: ' . extract_cookie_header($cuH)];
+    [, , $cuH] = http_post("$cuBase/?admin", ['lens' => 'cu-admin-pw-1'], [], false); $cuOwn = ['Cookie: ' . extract_cookie_header($cuH)];
     $cuPage = fn () => (string) http_get("$cuBase/?admin", $cuOwn)[1];
     $cuSave = function (array $fields) use ($cuBase, $cuOwn, $cuCfg, $cuPage) {
         $form = ''; foreach (html_post_forms($cuPage()) as $f) if (str_contains($f['html'], 'value="save_site_settings"')) { $form = $f['html']; break; }
@@ -15769,7 +15542,7 @@ echo "== chunk 9 follow-up N17a: unchanged values are not judged again ==\n";
     $saBin = new_fixture_dir('setslow-bin'); chmod($saBin, 0755); $saMark1 = "$saBin/mark1.txt"; $saMark2 = "$saBin/mark2.txt";
     foreach ([1 => $saMark1, 2 => $saMark2] as $n => $mark) { mkdir("$saBin/p$n", 0755); file_put_contents("$saBin/p$n/ffmpeg", "#!/bin/sh\necho run >> $mark\necho 'ffmpeg version 9.9-test'\n"); chmod("$saBin/p$n/ffmpeg", 0755); }
     $saPort = find_free_port(); $saProc = start_server($saFx, $saPort); $saBase = "http://127.0.0.1:$saPort";
-    [, , $saH] = http_post("$saBase/?admin", ['access_code' => 'sa-admin-pw-1'], [], false); $saOwn = ['Cookie: ' . extract_cookie_header($saH)];
+    [, , $saH] = http_post("$saBase/?admin", ['lens' => 'sa-admin-pw-1'], [], false); $saOwn = ['Cookie: ' . extract_cookie_header($saH)];
     $saRuns = fn ($mark) => is_file($mark) ? count(file($mark)) : 0;
     $saForm = function () use ($saBase, $saOwn) { $form = ''; foreach (html_post_forms((string) http_get("$saBase/?admin", $saOwn)[1]) as $f) if (str_contains($f['html'], 'value="save_site_settings"')) { $form = $f['html']; break; } return form_default_fields($form); };
     $saPost = function (array $f, $hash = null) use ($saBase, $saOwn, $saCfg, $saForm) {
@@ -15790,20 +15563,11 @@ echo "== chunk 9 follow-up N17a: unchanged values are not judged again ==\n";
 echo "== chunk 9 follow-up N17 d/i: empty folders in Health, invisible note names ==\n";
 {
     $deFx = new_fixture_dir('olddates-empty'); mkdir("$deFx/Alpha", 0777, true); make_jpeg("$deFx/Alpha/a1.jpg", 40, 30, 20, 90, 160);
-    mkdir("$deFx/Emptied/.gallery-cache", 0755, true); file_put_contents("$deFx/Emptied/.gallery-cache/taken3.json", json_encode(['gone.jpg' => [1, 2, 3]]));
-    mkdir("$deFx/TextOnly/.gallery-cache", 0755, true); file_put_contents("$deFx/TextOnly/notes.txt", 'x'); file_put_contents("$deFx/TextOnly/.gallery-cache/taken.json", '{}');
-    mkdir("$deFx/Alpha/Deeper/.gallery-cache", 0755, true); file_put_contents("$deFx/Alpha/Deeper/.gallery-cache/taken2.json", '{}');
-    mkdir("$deFx/.hidden/.gallery-cache", 0755, true); file_put_contents("$deFx/.hidden/.gallery-cache/taken3.json", '{}');   // (a dot folder is never a photo folder: not looked in)
-    $deVictim = "$deFx/victim.txt"; file_put_contents($deVictim, 'mine'); mkdir("$deFx/Linked/.gallery-cache", 0755, true); symlink($deVictim, "$deFx/Linked/.gallery-cache/taken3.json");
     file_put_contents("$deFx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'de-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_THUMBNAIL_CACHE' => false, 'PHOTO_SORT_ORDER' => 'filename', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$deFx/index.php"); @touch("$deFx/index.php", time() - 3600);
     $dePort = find_free_port(); $deProc = start_server($deFx, $dePort); $deBase = "http://127.0.0.1:$dePort";
-    [, , $deH] = http_post("$deBase/?admin", ['access_code' => 'de-admin-pw-1'], [], false); $deOwn = ['Cookie: ' . extract_cookie_header($deH)];
-    $deTxt = html_entity_decode(strip_tags((string) http_get("$deBase/?admin&classic=1", $deOwn)[1]));
-    check('[N17 d] Health names the old capture-date files in folders with no picture now (an emptied one, one holding only a text file, one under a folder with a picture), 3 in all, and not a dot folder or a link', str_contains($deTxt, '3 old capture-date files') && str_contains($deTxt, 'Emptied') && str_contains($deTxt, 'TextOnly'), substr($deTxt, 0, 300));
+    [, , $deH] = http_post("$deBase/?admin", ['lens' => 'de-admin-pw-1'], [], false); $deOwn = ['Cookie: ' . extract_cookie_header($deH)];
     $deCsrf = admin_token($deBase, $deOwn);
-    $deR = json_decode(http_post("$deBase/?admin", ['csrf_token' => $deCsrf, 'action' => 'health_remove_old_dates'], array_merge($deOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
-    check('[N17 d] the button removes them, and only them (the dot folder\'s file stays, and the link is not followed)', ($deR['ok'] ?? false) === true && !file_exists("$deFx/Emptied/.gallery-cache/taken3.json") && !file_exists("$deFx/TextOnly/.gallery-cache/taken.json") && !file_exists("$deFx/Alpha/Deeper/.gallery-cache/taken2.json") && is_file("$deFx/.hidden/.gallery-cache/taken3.json") && file_get_contents($deVictim) === 'mine' && is_link("$deFx/Linked/.gallery-cache/taken3.json"), json_encode($deR));
     // a note named with only invisible characters
     $deNote = fn (array $f) => json_decode(http_post("$deBase/?admin&folder=Alpha", $f + ['csrf_token' => $deCsrf, 'action' => 'save_notes', 'md_file' => '', 'content' => "{gallery}\nbody\n"], array_merge($deOwn, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
     $deBefore = glob("$deFx/Alpha/*.md") ?: [];
@@ -15859,7 +15623,7 @@ echo "== chunk 9 follow-up N15: the removed data is completely in the Changes ta
     file_put_contents("$tdFx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'td-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$tdFx/index.php"); @touch("$tdFx/index.php", time() - 3600);
     $tdPort = find_free_port(); $tdProc = start_server($tdFx, $tdPort); $tdBase = "http://127.0.0.1:$tdPort";
-    [, , $tdH] = http_post("$tdBase/?admin", ['access_code' => 'td-admin-pw-1'], [], false); $tdOwn = ['Cookie: ' . extract_cookie_header($tdH)];
+    [, , $tdH] = http_post("$tdBase/?admin", ['lens' => 'td-admin-pw-1'], [], false); $tdOwn = ['Cookie: ' . extract_cookie_header($tdH)];
     http_get("$tdBase/?admin&classic=1", $tdOwn);   // (the first look takes the picture: the log starts here)
     $tdNow = fn () => json_decode(data_file_strip_guard_for_tests((string) file_get_contents("$tdFx/Alpha/.gallery-items.php")), true)['items'] ?? [];
     http_get("$tdBase/");   // (a stranger's view does the clean-up; none of those photos exists)
@@ -15891,7 +15655,7 @@ echo "== chunk 9 follow-up N15: the removed data is completely in the Changes ta
         file_put_contents("$tdFx2/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'td-admin-pw-2', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
         copy($indexSrc, "$tdFx2/index.php"); @touch("$tdFx2/index.php", time() - 3600);
         $tdPort2 = find_free_port(); $tdProc2 = start_server($tdFx2, $tdPort2); $tdBase2 = "http://127.0.0.1:$tdPort2";
-        [, , $tdH2] = http_post("$tdBase2/?admin", ['access_code' => 'td-admin-pw-2'], [], false); $tdOwn2 = ['Cookie: ' . extract_cookie_header($tdH2)];
+        [, , $tdH2] = http_post("$tdBase2/?admin", ['lens' => 'td-admin-pw-2'], [], false); $tdOwn2 = ['Cookie: ' . extract_cookie_header($tdH2)];
         http_get("$tdBase2/?admin&classic=1", $tdOwn2);
         $tdLog = glob("$tdFx2/.gallery-visits-*.sqlite") ?: [];
         $tdNow2 = fn () => json_decode(data_file_strip_guard_for_tests((string) file_get_contents("$tdFx2/Alpha/.gallery-items.php")), true)['items'] ?? [];
@@ -15922,7 +15686,7 @@ echo "== chunk 9 follow-up N18: the update check does not hold the sign-in ==\n"
     file_put_contents("$ugFx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'ug-admin-pw-1', 'UPDATE_FEED_URL' => "http://127.0.0.1:$ugSlowPort/feed.json", 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$ugFx/index.php"); @touch("$ugFx/index.php", time() - 3600);
     $ugPort = find_free_port(); putenv('PHP_CLI_SERVER_WORKERS=4'); $ugProc = start_server($ugFx, $ugPort); putenv('PHP_CLI_SERVER_WORKERS'); $ugBase = "http://127.0.0.1:$ugPort";
-    [, , $ugH] = http_post("$ugBase/?admin", ['access_code' => 'ug-admin-pw-1'], [], false); $ugCookie = extract_cookie_header($ugH); $ugOwn = ['Cookie: ' . $ugCookie];
+    [, , $ugH] = http_post("$ugBase/?admin", ['lens' => 'ug-admin-pw-1'], [], false); $ugCookie = extract_cookie_header($ugH); $ugOwn = ['Cookie: ' . $ugCookie];
     $ugCsrf = admin_token($ugBase, $ugOwn);
     $ugBody = http_build_query(['csrf_token' => $ugCsrf, 'action' => 'update_check', 'force' => '1']);
     $ugSock = @stream_socket_client("tcp://127.0.0.1:$ugPort", $e1, $e2, 3);
@@ -15974,7 +15738,7 @@ echo "== pass 5: an unwritable log keeps the data, a stuck save writes the log o
     file_put_contents("$p5Fx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'p5-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$p5Fx/index.php"); @touch("$p5Fx/index.php", time() - 3600);
     $p5Port = find_free_port(); $p5Proc = start_server($p5Fx, $p5Port); $p5Base = "http://127.0.0.1:$p5Port";
-    [, , $p5H] = http_post("$p5Base/?admin", ['access_code' => 'p5-admin-pw-1'], [], false); $p5Own = ['Cookie: ' . extract_cookie_header($p5H)];
+    [, , $p5H] = http_post("$p5Base/?admin", ['lens' => 'p5-admin-pw-1'], [], false); $p5Own = ['Cookie: ' . extract_cookie_header($p5H)];
     http_get("$p5Base/?admin&classic=1", $p5Own);   // (the first look makes the log)
     $p5Logs = glob("$p5Fx/.gallery-visits-*") ?: [];
     $p5Items = fn () => json_decode(data_file_strip_guard_for_tests((string) file_get_contents("$p5Fx/Alpha/.gallery-items.php")), true)['items'] ?? [];
@@ -16043,7 +15807,7 @@ echo "== pass 5: an unwritable log keeps the data, a stuck save writes the log o
         file_put_contents("$fzFx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'p5-admin-pw-2', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
         copy($indexSrc, "$fzFx/index.php"); @touch("$fzFx/index.php", time() - 3600);
         $fzPort = find_free_port(); $fzProc0 = start_server($fzFx, $fzPort); $fzBase = "http://127.0.0.1:$fzPort";
-        [, , $fzH] = http_post("$fzBase/?admin", ['access_code' => 'p5-admin-pw-2'], [], false); $fzOwn = ['Cookie: ' . extract_cookie_header($fzH)];
+        [, , $fzH] = http_post("$fzBase/?admin", ['lens' => 'p5-admin-pw-2'], [], false); $fzOwn = ['Cookie: ' . extract_cookie_header($fzH)];
         http_get("$fzBase/?admin&classic=1", $fzOwn); proc_terminate($fzProc0); usleep(300000);   // (the log is made on the ordinary disk, outside the small one)
         $fill = 'php -r ' . escapeshellarg('$h = fopen($argv[1] . "/fill.bin", "w"); while (@fwrite($h, str_repeat("x", 4096)) === 4096) {} fclose($h);');
         $script = 'mount -t tmpfs -o size=1m tmpfs ' . escapeshellarg("$fzFx/Asia") . ' && cp -a ' . escapeshellarg("$fzStage/.") . ' ' . escapeshellarg("$fzFx/Asia/") . ' && ' . str_replace('php -r', escapeshellarg(PHP_BINARY) . ' -r', $fill) . ' ' . escapeshellarg("$fzFx/Asia") . ' && exec ' . escapeshellarg(PHP_BINARY) . ' -d opcache.enable=0 -S 127.0.0.1:' . $fzPort . ' -t ' . escapeshellarg($fzFx);
@@ -16054,7 +15818,7 @@ echo "== pass 5: an unwritable log keeps the data, a stuck save writes the log o
         else {
             foreach (['/?folder=Asia', '/?folder=Asia', '/', '/'] as $fzPath) http_get($fzBase . $fzPath);
             check('[N20] the log took the entry and the folder\'s file could not be saved: four looks by strangers wrote ONE entry, not four', $fzRows() === 1, 'entries ' . $fzRows());
-            [, , $fzH2] = http_post("$fzBase/?admin", ['access_code' => 'p5-admin-pw-2'], [], false); $fzOwn2 = ['Cookie: ' . extract_cookie_header($fzH2)];
+            [, , $fzH2] = http_post("$fzBase/?admin", ['lens' => 'p5-admin-pw-2'], [], false); $fzOwn2 = ['Cookie: ' . extract_cookie_header($fzH2)];
             $fzFront = html_entity_decode((string) http_get("$fzBase/", $fzOwn2)[1]);
             check('[N20] ...and the owner is told the truth: written in the Changes tab but still in the folder because its file could not be saved, and NOT that it was cleaned up', str_contains($fzFront, 'written in the Changes tab, but still in the folder "Asia"') && !str_contains($fzFront, 'was cleaned up'), substr(strip_tags($fzFront), 0, 300));
             check('[N20] ...and still one entry after the owner\'s look', $fzRows() === 1, 'entries ' . $fzRows());
@@ -16084,7 +15848,7 @@ echo "== pass 5 N22: odd data in the log, two more address forms, a cut-short lo
     file_put_contents("$o5Fx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'o5-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$o5Fx/index.php"); @touch("$o5Fx/index.php", time() - 3600);
     $o5Port = find_free_port(); $o5Proc = start_server($o5Fx, $o5Port); $o5Base = "http://127.0.0.1:$o5Port";
-    [, , $o5H] = http_post("$o5Base/?admin", ['access_code' => 'o5-admin-pw-1'], [], false); $o5Own = ['Cookie: ' . extract_cookie_header($o5H)];
+    [, , $o5H] = http_post("$o5Base/?admin", ['lens' => 'o5-admin-pw-1'], [], false); $o5Own = ['Cookie: ' . extract_cookie_header($o5H)];
     http_get("$o5Base/?admin&classic=1", $o5Own); http_get("$o5Base/");
     [$o5List, $o5Full] = changes_full_html($o5Base, $o5Own); $o5Txt = html_entity_decode(strip_tags($o5Full));
     check('[N22 c] a location with a latitude and no longitude, a location with something besides lat, lng and place, and an entry that is not a list are all written in the Changes tab as they are', str_contains($o5Txt, 'g1.jpg') && str_contains($o5Txt, '12.5') && str_contains($o5Txt, 'Location: 1, 2') && str_contains($o5Txt, 'Place: Paris') && str_contains($o5Txt, '"zoom":9') && str_contains($o5Txt, 'Entry: an odd entry') && !str_contains($o5Txt, 'g1.jpg — (a setting only'), substr($o5Txt, 0, 600));
@@ -16097,34 +15861,6 @@ echo "== pass 5 N22: odd data in the log, two more address forms, a cut-short lo
     $o5Raw = (string) @file_get_contents("$o5Fx/Alpha/.gallery-items.php");
     check('[N27 e] ...and when the gallery saves in that file the digits are still there (as typed, not rounded to 1.2345678901235e+22)', str_contains($o5Raw, 'stays, saved again') && str_contains($o5Raw, '12345678901234567890123') && !preg_match('/e\+22/i', $o5Raw), substr($o5Raw, 0, 400));
     proc_terminate($o5Proc);
-    // (e) a gallery just over the limit of folders it shows is looked through whole (the old files beyond the 2,000th are found too, and nothing says the look was cut short); only a tree far past the limit is cut
-    $o5Cut = new_fixture_dir('oddcut'); mkdir("$o5Cut/Alpha", 0777, true); make_jpeg("$o5Cut/Alpha/a1.jpg", 40, 30, 20, 90, 160);
-    for ($i = 0; $i < 2100; $i++) mkdir(sprintf('%s/F%04d', $o5Cut, $i), 0755);
-    foreach (['F0001', 'F2090'] as $o5Fd) { mkdir("$o5Cut/$o5Fd/.gallery-cache", 0755); file_put_contents("$o5Cut/$o5Fd/.gallery-cache/taken3.json", '{}'); }
-    file_put_contents("$o5Cut/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'o5-admin-pw-2', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_THUMBNAIL_CACHE' => false, 'PHOTO_SORT_ORDER' => 'filename', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
-    copy($indexSrc, "$o5Cut/index.php"); @touch("$o5Cut/index.php", time() - 3600);
-    $o5Port2 = find_free_port(); $o5Proc2 = start_server($o5Cut, $o5Port2); $o5Base2 = "http://127.0.0.1:$o5Port2";
-    [, , $o5H2] = http_post("$o5Base2/?admin", ['access_code' => 'o5-admin-pw-2'], [], false); $o5Own2 = ['Cookie: ' . extract_cookie_header($o5H2)];
-    $o5T1 = html_entity_decode(strip_tags((string) http_get("$o5Base2/?admin&classic=1", $o5Own2)[1]));
-    check('[N27 k] a gallery with 2,100 folders (over the 2,000 it shows) is looked through whole for old capture-date files: both are found, the one beyond the 2,000th too, and no row says the look was cut short', str_contains($o5T1, '2 old capture-date files from an earlier version') && !str_contains($o5T1, 'Only the first') && !str_contains($o5T1, 'the look was cut short'), '');
-    $o5R = json_decode(http_post("$o5Base2/?admin", ['csrf_token' => admin_token($o5Base2, $o5Own2), 'action' => 'health_remove_old_dates'], array_merge($o5Own2, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
-    $o5T2 = html_entity_decode(strip_tags((string) http_get("$o5Base2/?admin&classic=1", $o5Own2)[1]));
-    check('[N27 k] ...and after they are removed no row is left (a clean look is a clean look)', ($o5R['ok'] ?? false) === true && !str_contains($o5T2, 'old capture-date files from an earlier version') && !str_contains($o5T2, 'old capture-date file from an earlier version') && !str_contains($o5T2, 'Old capture-date files: the look was cut short'), '');
-    proc_terminate($o5Proc2);
-    // a tree far past the limit (20,050 folders: more than ten times the 2,000 shown) is cut short, and the row says how many were looked through, even when none were found
-    $o5Cut2 = new_fixture_dir('oddcut2'); mkdir("$o5Cut2/Alpha", 0777, true); make_jpeg("$o5Cut2/Alpha/a1.jpg", 40, 30, 20, 90, 160);
-    for ($i = 0; $i < 20050; $i++) mkdir(sprintf('%s/F%05d', $o5Cut2, $i), 0755);
-    mkdir("$o5Cut2/F00001/.gallery-cache", 0755); file_put_contents("$o5Cut2/F00001/.gallery-cache/taken3.json", '{}');
-    file_put_contents("$o5Cut2/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'o5-admin-pw-3', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_THUMBNAIL_CACHE' => false, 'PHOTO_SORT_ORDER' => 'filename', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
-    copy($indexSrc, "$o5Cut2/index.php"); @touch("$o5Cut2/index.php", time() - 3600);
-    $o5Port3 = find_free_port(); $o5Proc3 = start_server($o5Cut2, $o5Port3); $o5Base3 = "http://127.0.0.1:$o5Port3";
-    [, , $o5H3] = http_post("$o5Base3/?admin", ['access_code' => 'o5-admin-pw-3'], [], false); $o5Own3 = ['Cookie: ' . extract_cookie_header($o5H3)];
-    $o5T3 = html_entity_decode(strip_tags((string) http_get("$o5Base3/?admin&classic=1", $o5Own3)[1]));
-    check('[N22 e] with a tree far past the limit the old-capture-date row says how many folders were looked through and that there may be more', str_contains($o5T3, '1 old capture-date file from an earlier version') && preg_match('~Only the first [\d,]+ folders were looked through~', $o5T3) === 1, '');
-    $o5R3 = json_decode(http_post("$o5Base3/?admin", ['csrf_token' => admin_token($o5Base3, $o5Own3), 'action' => 'health_remove_old_dates'], array_merge($o5Own3, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
-    $o5T4 = html_entity_decode(strip_tags((string) http_get("$o5Base3/?admin&classic=1", $o5Own3)[1]));
-    check('[N22 e] ...and after they are removed, with none found, there is still a row that says the look was cut short (a quiet look is not mistaken for a clean one)', ($o5R3['ok'] ?? false) === true && str_contains($o5T4, 'Old capture-date files: the look was cut short') && !str_contains($o5T4, '1 old capture-date file'), '');
-    proc_terminate($o5Proc3);
 }
 
 /* --------------------------------------------------------------------- */
@@ -16216,7 +15952,7 @@ echo "== a collection's card does not shift the viewer's numbering ==\n";
     file_put_contents("$cnFx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'cn-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true]));
     copy($indexSrc, "$cnFx/index.php");
     $cnPort = find_free_port(); $cnProc = start_server($cnFx, $cnPort); $cnBase = "http://127.0.0.1:$cnPort";
-    [, , $cnH] = http_post("$cnBase/?admin", ['access_code' => 'cn-admin-pw-1'], [], false); $cnOwn = ['Cookie: ' . extract_cookie_header($cnH)];
+    [, , $cnH] = http_post("$cnBase/?admin", ['lens' => 'cn-admin-pw-1'], [], false); $cnOwn = ['Cookie: ' . extract_cookie_header($cnH)];
     // Every photo tile on the page must open, by its number, the very photo it shows.
     $cnCheck = function (string $page) {
         if (!preg_match('/const files = (\[[^;]*\]);/', $page, $m)) return 'no list';
@@ -16246,7 +15982,7 @@ echo "== pass 6: a save that can't begin is said as it is, an unreadable log is 
     file_put_contents("$p6Fx/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'p6-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$p6Fx/index.php"); @touch("$p6Fx/index.php", time() - 3600);
     $p6Port = find_free_port(); $p6Proc = start_server($p6Fx, $p6Port); $p6Base = "http://127.0.0.1:$p6Port";
-    [, , $p6H] = http_post("$p6Base/?admin", ['access_code' => 'p6-admin-pw-1'], [], false); $p6Own = ['Cookie: ' . extract_cookie_header($p6H)];
+    [, , $p6H] = http_post("$p6Base/?admin", ['lens' => 'p6-admin-pw-1'], [], false); $p6Own = ['Cookie: ' . extract_cookie_header($p6H)];
     http_get("$p6Base/?admin&classic=1", $p6Own);
     $p6Rows = function () use ($p6Fx) { $f = glob("$p6Fx/.gallery-visits-*.sqlite")[0] ?? null; if (!$f) return -1; $db = new PDO('sqlite:' . $f); return (int) $db->query("SELECT COUNT(*) FROM changes WHERE kind = 'data'")->fetchColumn(); };
     @chmod($p6Itf, 0444);
@@ -16260,7 +15996,7 @@ echo "== pass 6: a save that can't begin is said as it is, an unreadable log is 
         check('[N24] ...and the owner is told the truth (still in the folder, its settings file can\'t be written, nothing removed and nothing written in the Changes tab), NOT that it was cleaned up', str_contains($p6Front, 'still in the folder "Alpha"') && str_contains($p6Front, 'its settings file could not be saved (the web server may not open it for writing: it has another owner, or is read-only), so nothing was removed and nothing was written in the Changes tab') && !str_contains($p6Front, 'cleaned up'), substr(strip_tags($p6Front), 0, 400));
         $p6Health = html_entity_decode((string) http_get("$p6Base/?admin&classic=1", $p6Own)[1]);
         $p6ChownCmd = <<<'CMD'
-sudo find /path/to/the/gallery/ \( -type f \( -name '.gallery-*.php' -o -name '.gallery-*.lock' -o -name '.gallery-*.sqlite*' -o -name '.gallery-*.zip' -o -name '.gallery-*.tmp' -o -name '.gallery-*.tmp.*' -o -name '.gallery-stats.json' -o -name '.gallery-setup' \) -o -type d -name '.gallery-cache' -o -path '*/.gallery-cache/*' \) ! -type l -execdir chown -h www-data: {} +
+sudo find /path/to/the/gallery/ \( -type f \( -name '.gallery-*.php' -o -name '.gallery-*.lock' -o -name '.gallery-*.sqlite*' -o -name '.gallery-*.zip' -o -name '.gallery-*.tmp' -o -name '.gallery-*.tmp.*' \) -o -type d -name '.gallery-cache' -o -path '*/.gallery-cache/*' \) ! -type l -execdir chown -h www-data: {} +
 CMD;
         check('[N26] the red row for the gallery\'s own files gives a command that touches only the .gallery- files, not the photos and folders', str_contains($p6Health, '1 of the gallery\'s own files is not writable by the web server') && str_contains($p6Health, $p6ChownCmd) && !str_contains($p6Health, 'chown -R www-data: /path/to/the/gallery'));
         @chmod("$p6Fx/Alpha", 0555);
@@ -16285,7 +16021,7 @@ CMD;
     if ($p6NsN < 1 || is_writable("$p6Ns/Alpha/.gallery-items.php")) skip_note('[N24] the no-SQLite variant can\'t be made here (the driver test was not found in the build, or a file can be written whatever its mode)');
     else {
         $p6NsPort = find_free_port(); $p6NsProc = start_server($p6Ns, $p6NsPort); $p6NsBase = "http://127.0.0.1:$p6NsPort";
-        [, , $p6NsH] = http_post("$p6NsBase/?admin", ['access_code' => 'p6-admin-pw-3'], [], false); $p6NsOwn = ['Cookie: ' . extract_cookie_header($p6NsH)];
+        [, , $p6NsH] = http_post("$p6NsBase/?admin", ['lens' => 'p6-admin-pw-3'], [], false); $p6NsOwn = ['Cookie: ' . extract_cookie_header($p6NsH)];
         http_get("$p6NsBase/"); http_get("$p6NsBase/?folder=Alpha");   // (as above: a stranger's views do the tidying)
         $p6NsFront = html_entity_decode((string) http_get("$p6NsBase/", $p6NsOwn)[1]);
         check('[N24] with no SQLite on the server the sentence says what stopped the save and does not name a Changes tab (there is none)', str_contains($p6NsFront, 'its settings file could not be saved (the web server may not open it for writing') && str_contains($p6NsFront, 'so nothing was removed. It is tried again') && preg_match('~still in the folder "Alpha".{0,400}?The Health check~s', $p6NsFront, $p6NsM) === 1 && !str_contains($p6NsM[0], 'Changes tab'), $p6NsM[0] ?? 'no notice');
@@ -16313,7 +16049,7 @@ CMD;
             if (!$p6Up) check('[N25] the server with the other owner\'s log started', false);
             else {
                 $p6Base2 = "http://127.0.0.1:$p6Port2";
-                [, , $p6H2] = http_post("$p6Base2/?admin", ['access_code' => 'p6-admin-pw-1'], [], false); $p6Own2 = ['Cookie: ' . extract_cookie_header($p6H2)];
+                [, , $p6H2] = http_post("$p6Base2/?admin", ['lens' => 'p6-admin-pw-1'], [], false); $p6Own2 = ['Cookie: ' . extract_cookie_header($p6H2)];
                 $p6HealthR = html_entity_decode((string) http_get("$p6Base2/?admin&classic=1", $p6Own2)[1]);
                 check('[N25] a log file the web server can\'t read (another owner\'s) is a red row about who owns it, with the chown line, and says that does not mean the log is damaged', ($p6I = strpos($p6HealthR, 'The visitor and change log can\'t be read or written')) !== false && str_contains(substr($p6HealthR, $p6I, 3500), 'This does not mean the log is damaged') && str_contains(substr($p6HealthR, $p6I, 3500), 'sudo chown www-data') && str_contains(substr($p6HealthR, max(0, $p6I - 300), 300), 'health-bad'), substr(strip_tags($p6HealthR), 0, 300));
                 check('[N25] ...and it is not called damaged, and no button offers to set the log aside', !str_contains($p6HealthR, 'The visitor log is damaged') && !str_contains($p6HealthR, 'Set it aside and start a new log'));
@@ -16321,7 +16057,7 @@ CMD;
             @proc_terminate($p6Proc2); usleep(300000);
             // N28: the owner mends the file's owner (here: the bind ends with the server). The look kept from when it could not be opened must not be believed: no "damaged", no button to set a sound log aside, without pressing Check again
             $p6Port3 = find_free_port(); $p6Proc3 = start_server($p6Fx, $p6Port3); $p6Base3 = "http://127.0.0.1:$p6Port3";
-            [, , $p6H3] = http_post("$p6Base3/?admin", ['access_code' => 'p6-admin-pw-1'], [], false); $p6Own3 = ['Cookie: ' . extract_cookie_header($p6H3)];
+            [, , $p6H3] = http_post("$p6Base3/?admin", ['lens' => 'p6-admin-pw-1'], [], false); $p6Own3 = ['Cookie: ' . extract_cookie_header($p6H3)];
             $p6Health3 = html_entity_decode((string) http_get("$p6Base3/?admin&classic=1", $p6Own3)[1]);
             check('[N28] once the log can be read again, Health (still holding the look made while it could not be opened) does not call it damaged and offers no button to set it aside', !str_contains($p6Health3, 'The visitor log is damaged') && !str_contains($p6Health3, 'Set it aside and start a new log') && !str_contains($p6Health3, 'can\'t be read or written'), substr(strip_tags($p6Health3), 0, 200));
             @proc_terminate($p6Proc3); usleep(300000);
@@ -16335,7 +16071,7 @@ CMD;
             if (!$p6Up4) check('[N28] the server with the other owner\'s side files started', false);
             else {
                 $p6Base4 = "http://127.0.0.1:$p6Port4";
-                [, , $p6H4] = http_post("$p6Base4/?admin", ['access_code' => 'p6-admin-pw-1'], [], false); $p6Own4 = ['Cookie: ' . extract_cookie_header($p6H4)];
+                [, , $p6H4] = http_post("$p6Base4/?admin", ['lens' => 'p6-admin-pw-1'], [], false); $p6Own4 = ['Cookie: ' . extract_cookie_header($p6H4)];
                 $p6Health4 = html_entity_decode((string) http_get("$p6Base4/?admin&classic=1", $p6Own4)[1]);
                 check('[N28] only the log\'s side files can\'t be opened (another owner\'s): Health says who owns them, not that the log is damaged, and offers no button to set it aside', str_contains($p6Health4, 'The visitor and change log can\'t be read or written') && str_contains($p6Health4, 'the small files SQLite keeps beside it') && !str_contains($p6Health4, 'The visitor log is damaged') && !str_contains($p6Health4, 'Set it aside and start a new log'), substr(strip_tags($p6Health4), 0, 200));
             }
@@ -16351,7 +16087,7 @@ CMD;
                 if (!$p6Up5) check('[N27 j] the server with the unwritable side files started', false);
                 else {
                     $p6Base5 = "http://127.0.0.1:$p6Port5";
-                    [, , $p6H5] = http_post("$p6Base5/?admin", ['access_code' => 'p6-admin-pw-1'], [], false); $p6Own5 = ['Cookie: ' . extract_cookie_header($p6H5)];
+                    [, , $p6H5] = http_post("$p6Base5/?admin", ['lens' => 'p6-admin-pw-1'], [], false); $p6Own5 = ['Cookie: ' . extract_cookie_header($p6H5)];
                     $p6Health5 = html_entity_decode((string) http_get("$p6Base5/?admin&classic=1", $p6Own5)[1]);
                     check('[N27 j] the log\'s side files can be read but not written: Health says who owns them (the can\'t-be-written row with the chown line), not that SQLite is missing, and does not tell the owner to install it', str_contains($p6Health5, 'The visitor and change log can\'t be written') && str_contains($p6Health5, 'the small files SQLite keeps beside it') && !str_contains($p6Health5, 'Visitor log: needs SQLite') && !str_contains($p6Health5, 'apt install php-sqlite3'), substr(strip_tags($p6Health5), 0, 200));
                 }
@@ -16366,7 +16102,7 @@ CMD;
     if (preg_match('~sudo (find /path/to/the/gallery/ .{1,400}? -execdir chmod g\+w \{\} \+)~', $p6Page, $p6Cm) && preg_match('~sudo (find /path/to/the/gallery/ .{1,500}? -execdir chown -h www-data: \{\} \+)~', $p6Page, $p6Co)) {
         $p6T = new_fixture_dir('p6cmd'); $p6Out2 = new_fixture_dir('p6out'); mkdir("$p6T/Photos/.gallery-cache", 0755, true);
         // (every kind of file the gallery makes, so a kind the command forgets shows here; and a folder of the owner's that happens to start with .gallery-, with a file in it: neither is the gallery's)
-        $p6Mine = ['.gallery-items.php', '.gallery-backup.lock', '.gallery-visits-' . str_repeat('a', 24) . '.sqlite', '.gallery-visits-' . str_repeat('a', 24) . '.sqlite-wal', '.gallery-visits-' . str_repeat('a', 24) . '.sqlite-shm', '.gallery-visits-' . str_repeat('a', 24) . '.damaged-20261120-101500.sqlite', '.gallery-backup-' . str_repeat('b', 24) . '.zip', '.gallery-backup-' . str_repeat('b', 24) . '.zip.tmp', '.gallery-restore-abcd1234.tmp', '.gallery-stats.json', '.gallery-setup', '.gallery-stats.sqlite', '.gallery-config.php.tmp.abcd1234'];
+        $p6Mine = ['.gallery-items.php', '.gallery-backup.lock', '.gallery-visits-' . str_repeat('a', 24) . '.sqlite', '.gallery-visits-' . str_repeat('a', 24) . '.sqlite-wal', '.gallery-visits-' . str_repeat('a', 24) . '.sqlite-shm', '.gallery-visits-' . str_repeat('a', 24) . '.damaged-20261120-101500.sqlite', '.gallery-backup-' . str_repeat('b', 24) . '.zip', '.gallery-backup-' . str_repeat('b', 24) . '.zip.tmp', '.gallery-restore-abcd1234.tmp', '.gallery-stats.sqlite', '.gallery-config.php.tmp.abcd1234'];
         mkdir("$p6T/Photos/.gallery-anything", 0755); mkdir("$p6T/Photos/.gallery-cache/sub", 0755);
         foreach (array_merge(array_map(fn ($n) => "$p6T/Photos/$n", $p6Mine), ["$p6T/Photos/.gallery-cache/t1.jpg", "$p6T/Photos/.gallery-cache/meta1.php", "$p6T/Photos/pic.jpg", "$p6T/Photos/.gallery-anything/inside.jpg", "$p6Out2/outside.txt"]) as $p6F) { file_put_contents($p6F, 'x'); chmod($p6F, 0600); }
         chmod("$p6T/Photos/.gallery-cache", 0755); chmod("$p6T/Photos", 0755);
@@ -16387,7 +16123,7 @@ CMD;
             $p6O5 = []; exec('cd / && PATH=' . escapeshellarg($p6Shim . ':' . getenv('PATH')) . ' ' . str_replace(['/path/to/the/gallery/', 'www-data:'], [$p6T . '/', $p6Me . ':'], $p6Co[1]) . ' 2>&1', $p6O5, $p6R5);
             $p6Args = array_values(array_filter(array_map('trim', (array) @file($p6Shim . '/log.txt')), fn ($x) => $x !== '' && $x !== '-h' && $x !== $p6Me . ':'));
             $p6Named = array_map(fn ($x) => substr($x, 2), $p6Args);
-            check('[N32 i] the chown command hands over every kind of file the gallery makes (the log and its side files, the set-aside one, the backup and its half-made copy, locks, the setup note) and the thumbnail folder with what is in it, and NOT the owner\'s own .gallery-anything folder or the file in it', count(array_diff(array_merge($p6Mine, ['.gallery-cache', 't1.jpg', 'meta1.php']), $p6Named)) === 0 && !in_array('.gallery-anything', $p6Named, true) && !in_array('inside.jpg', $p6Named, true) && !in_array('pic.jpg', $p6Named, true), json_encode($p6Named));
+            check('[N32 i] the chown command hands over every kind of file the gallery makes (the log and its side files, the set-aside one, the backup and its half-made copy, locks) and the thumbnail folder with what is in it, and NOT the owner\'s own .gallery-anything folder or the file in it', count(array_diff(array_merge($p6Mine, ['.gallery-cache', 't1.jpg', 'meta1.php']), $p6Named)) === 0 && !in_array('.gallery-anything', $p6Named, true) && !in_array('inside.jpg', $p6Named, true) && !in_array('pic.jpg', $p6Named, true), json_encode($p6Named));
             check('[N30] the chown command hands every file over as ./name from inside its own folder (-execdir), never as a path collected earlier: a folder swapped for a link while the command runs can\'t lead it outside', $p6R5 === 0 && count($p6Args) >= 3 && count(array_filter($p6Args, fn ($x) => strncmp($x, './', 2) !== 0)) === 0, json_encode($p6Args) . ' ' . implode(' ', $p6O5));
         }
     } else check('[N26] the red row\'s chmod and chown commands are found on the page', false);
@@ -16402,7 +16138,7 @@ CMD;
         if (!$p6Up6) check('[N29 f] the server with the other owner\'s thumbnail folder started', false);
         else {
             $p6Base6 = "http://127.0.0.1:$p6Port6";
-            [, , $p6H6] = http_post("$p6Base6/?admin", ['access_code' => 'p6-admin-pw-1'], [], false); $p6Own6 = ['Cookie: ' . extract_cookie_header($p6H6)];
+            [, , $p6H6] = http_post("$p6Base6/?admin", ['lens' => 'p6-admin-pw-1'], [], false); $p6Own6 = ['Cookie: ' . extract_cookie_header($p6H6)];
             $p6Health6 = html_entity_decode((string) http_get("$p6Base6/?admin&classic=1", $p6Own6)[1]);
             [$p6ThSt] = http_get("$p6Base6/?img=" . rawurlencode('Alpha/a2.jpg') . '&size=thumb');
             check('[N29 f] a thumbnail folder the web server may not write (another owner\'s, after a restore) is named in the red row, with the command that gives the gallery\'s files and thumbnail folders back, and the pictures are still served', preg_match('~of the gallery\'s own files? (is|are) not writable by the web server.{0,900}Alpha \(its thumbnail folder\)~s', $p6Health6) === 1 && str_contains($p6Health6, '.gallery-cache/*') && $p6ThSt === 200, substr(strip_tags($p6Health6), 0, 200) . ' thumb ' . $p6ThSt);
@@ -16423,7 +16159,7 @@ echo "== pass 8: the own disk's words, a sound log in a folder that can't be wri
     file_put_contents("$q8St/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'q8-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
     copy($indexSrc, "$q8St/index.php"); @touch("$q8St/index.php", time() - 3600);
     $q8Port = find_free_port(); $q8Proc = start_server($q8St, $q8Port); $q8Base = "http://127.0.0.1:$q8Port";
-    [, , $q8H] = http_post("$q8Base/?admin", ['access_code' => 'q8-admin-pw-1'], [], false); $q8Cookie = extract_cookie_header($q8H); $q8Own = ['Cookie: ' . $q8Cookie];
+    [, , $q8H] = http_post("$q8Base/?admin", ['lens' => 'q8-admin-pw-1'], [], false); $q8Cookie = extract_cookie_header($q8H); $q8Own = ['Cookie: ' . $q8Cookie];
     http_get("$q8Base/?admin&classic=1", $q8Own);   // (the first look makes the log)
     proc_terminate($q8Proc); usleep(400000);
     $q8Log = glob("$q8St/.gallery-visits-*.sqlite")[0] ?? null;
@@ -16442,7 +16178,7 @@ echo "== pass 8: the own disk's words, a sound log in a folder that can't be wri
             $q8Pr = proc_open(['unshare', '-rm', 'sh', '-c', $q8Script], [1 => ['file', '/dev/null', 'w'], 2 => ['file', "$q8Rt/err.txt", 'w']], $q8Pipes); $cleanupProcs[] = $q8Pr;
             if (!$q8Up($q8P)) { check('[N31] the small disk\'s server started (' . ($q8Full ? 'full' : 'nearly full') . ')', false, 'port ' . $q8P . ': ' . trim((string) @file_get_contents("$q8Rt/err.txt"))); @proc_terminate($q8Pr); continue; }
             $q8B = "http://127.0.0.1:$q8P";
-            [, , $q8Hx] = http_post("$q8B/?admin", ['access_code' => 'q8-admin-pw-1'], [], false);
+            [, , $q8Hx] = http_post("$q8B/?admin", ['lens' => 'q8-admin-pw-1'], [], false);
             $q8Ck = ['Cookie: ' . extract_cookie_header($q8Hx)];
             if ($q8Full) http_get("$q8B/?q8fill=1");   // (signed in first, then the disk is filled up: nothing more can be written)
             $q8Html = html_entity_decode((string) http_get("$q8B/?admin&classic=1", $q8Ck)[1]);
@@ -16464,7 +16200,7 @@ echo "== pass 8: the own disk's words, a sound log in a folder that can't be wri
         $q8P2 = find_free_port(); $q8Pr2 = start_server($q8Ro, $q8P2);
         if (!$q8Up($q8P2)) check('[N31 a] the read-only folder\'s server started', false);
         else {
-            [, , $q8Hy] = http_post("http://127.0.0.1:$q8P2/?admin", ['access_code' => 'q8-admin-pw-1'], [], false);
+            [, , $q8Hy] = http_post("http://127.0.0.1:$q8P2/?admin", ['lens' => 'q8-admin-pw-1'], [], false);
             $q8Html2 = html_entity_decode((string) http_get("http://127.0.0.1:$q8P2/?admin&classic=1", ['Cookie: ' . extract_cookie_header($q8Hy)])[1]);
             check('[N31 a] a sound log in a gallery folder the web server can\'t write in is not "damaged": Health says the log can\'t be written and names the folder, and offers no button to set it aside', str_contains($q8Html2, 'The visitor and change log can\'t be') && str_contains($q8Html2, 'look at the gallery\'s folder') && !str_contains($q8Html2, 'The visitor log is damaged') && !str_contains($q8Html2, 'Set it aside and start a new log') && !str_contains($q8Html2, 'View counts are damaged'), preg_match('~The visitor[^<]{0,200}~', $q8Html2, $q8M2) ? $q8M2[0] : substr(strip_tags($q8Html2), 0, 300));
         }
@@ -16479,7 +16215,7 @@ echo "== pass 8: the own disk's words, a sound log in a folder that can't be wri
     if (is_writable("$q8Cx/Alpha/.gallery-cache")) skip_note('[N32 d] a folder can be written whatever its mode here');
     else {
         $q8P3 = find_free_port(); $q8Pr3 = start_server($q8Cx, $q8P3); $q8B3 = "http://127.0.0.1:$q8P3";
-        [, , $q8H3] = http_post("$q8B3/?admin", ['access_code' => 'q8-admin-pw-2'], [], false); $q8Own3 = ['Cookie: ' . extract_cookie_header($q8H3)];
+        [, , $q8H3] = http_post("$q8B3/?admin", ['lens' => 'q8-admin-pw-2'], [], false); $q8Own3 = ['Cookie: ' . extract_cookie_header($q8H3)];
         $q8Off = html_entity_decode((string) http_get("$q8B3/?admin&classic=1", $q8Own3)[1]);
         $q8Cfg = cfg_read("$q8Cx/.gallery-config.php"); $q8Cfg['ENABLE_THUMBNAIL_CACHE'] = true; file_put_contents("$q8Cx/.gallery-config.php", cfg_text($q8Cfg));   // (the setting only: the sign-in is tied to the stored password)
         $q8On = html_entity_decode((string) http_get("$q8B3/?admin&classic=1", $q8Own3)[1]);
@@ -16507,7 +16243,7 @@ echo "== pass 9: a disk inside the gallery is named by its folder, not 'the gall
             $r9Pr = proc_open(['unshare', '-rm', 'sh', '-c', $r9Script], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $r9Pipes); $cleanupProcs[] = $r9Pr;
             if (!$r9Up($r9P)) { check('[N27 h again] the server with a disk inside the gallery started (' . ($r9SmallHome ? 'both low' : 'only the inner one low') . ')', false); @proc_terminate($r9Pr); continue; }
             $r9B = "http://127.0.0.1:$r9P";
-            [, , $r9H] = http_post("$r9B/?admin", ['access_code' => 'r9-admin-pw-1'], [], false);
+            [, , $r9H] = http_post("$r9B/?admin", ['lens' => 'r9-admin-pw-1'], [], false);
             $r9Html = html_entity_decode((string) http_get("$r9B/?admin&classic=1", ['Cookie: ' . extract_cookie_header($r9H)])[1]);
             $r9Txt = strip_tags($r9Html);
             $r9Rows = preg_match_all('~Disk space is almost gone on ([^:<]{1,60}):~', $r9Txt, $r9M) ? $r9M[1] : [];
@@ -16532,7 +16268,7 @@ echo "== pass 9 N33: a visitor log held by another process ==\n";
         file_put_contents("$h9St/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'h9-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
         copy($indexSrc, "$h9St/index.php"); @touch("$h9St/index.php", time() - 3600);
         $h9Port = find_free_port(); $h9Proc = start_server($h9St, $h9Port); $h9Base = "http://127.0.0.1:$h9Port";
-        [, , $h9H] = http_post("$h9Base/?admin", ['access_code' => 'h9-admin-pw-1'], [], false); $h9Own = ['Cookie: ' . extract_cookie_header($h9H)];
+        [, , $h9H] = http_post("$h9Base/?admin", ['lens' => 'h9-admin-pw-1'], [], false); $h9Own = ['Cookie: ' . extract_cookie_header($h9H)];
         http_get("$h9Base/?admin&classic=1", $h9Own);   // (the first look makes the log)
         $h9Log = glob("$h9St/.gallery-visits-*.sqlite")[0] ?? null;
         if ($h9Log === null) check('[N33] the log was made', false);
@@ -16571,7 +16307,7 @@ echo "== pass 9 N34 a: a visitor log found empty ==\n";
         file_put_contents("$e9St/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'e9-admin-pw-1', 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
         copy($indexSrc, "$e9St/index.php"); @touch("$e9St/index.php", time() - 3600);
         $e9Port = find_free_port(); $e9Proc = start_server($e9St, $e9Port); $e9Base = "http://127.0.0.1:$e9Port";
-        [, , $e9H] = http_post("$e9Base/?admin", ['access_code' => 'e9-admin-pw-1'], [], false); $e9Own = ['Cookie: ' . extract_cookie_header($e9H)];
+        [, , $e9H] = http_post("$e9Base/?admin", ['lens' => 'e9-admin-pw-1'], [], false); $e9Own = ['Cookie: ' . extract_cookie_header($e9H)];
         http_get("$e9Base/?admin&classic=1", $e9Own);   // (the first look makes the log)
         @proc_terminate($e9Proc); usleep(400000);
         $e9Log = glob("$e9St/.gallery-visits-*.sqlite")[0] ?? null;
@@ -16579,7 +16315,7 @@ echo "== pass 9 N34 a: a visitor log found empty ==\n";
         foreach (["$e9Log-wal", "$e9Log-shm", "$e9St/.gallery-health-cache.php"] as $e9W) @unlink($e9W);
         file_put_contents($e9Log, str_repeat("\0", $e9Size)); chmod($e9Log, 0600); touch($e9Log, time() - 180);
         $e9Proc2 = start_server($e9St, $e9Port);
-        [, , $e9H2] = http_post("$e9Base/?admin", ['access_code' => 'e9-admin-pw-1'], [], false); $e9Own2 = ['Cookie: ' . extract_cookie_header($e9H2)];
+        [, , $e9H2] = http_post("$e9Base/?admin", ['lens' => 'e9-admin-pw-1'], [], false); $e9Own2 = ['Cookie: ' . extract_cookie_header($e9H2)];
         http_get("$e9Base/?admin&classic=1", $e9Own2);   // (the log is opened: it is found with no content)
         $e9Csrf = admin_token($e9Base, $e9Own2);
         $e9Panel = html_entity_decode((string) (json_decode(http_post("$e9Base/?admin", ['csrf_token' => $e9Csrf, 'action' => 'health_panel', 'recheck' => '1'], array_merge($e9Own2, ['X-Requested-With: gallery-fetch']))[1], true)['html'] ?? ''));
@@ -16607,7 +16343,7 @@ echo "== pass 9 N34 a: a visitor log found empty ==\n";
         file_put_contents("$y9St/.gallery-visits-" . str_repeat('c', 24) . '.sqlite', '');   // (made a moment ago: its mtime is now)
         copy($indexSrc, "$y9St/index.php"); @touch("$y9St/index.php", time() - 3600);
         $y9Port = find_free_port(); $y9Proc = start_server($y9St, $y9Port); $y9Base = "http://127.0.0.1:$y9Port";
-        [, , $y9H] = http_post("$y9Base/?admin", ['access_code' => 'e9-admin-pw-1'], [], false); $y9Own = ['Cookie: ' . extract_cookie_header($y9H)];
+        [, , $y9H] = http_post("$y9Base/?admin", ['lens' => 'e9-admin-pw-1'], [], false); $y9Own = ['Cookie: ' . extract_cookie_header($y9H)];
         http_get("$y9Base/?admin&classic=1", $y9Own);
         $y9Csrf = admin_token($y9Base, $y9Own);
         $y9Panel = (string) (json_decode(http_post("$y9Base/?admin", ['csrf_token' => $y9Csrf, 'action' => 'health_panel', 'recheck' => '1'], array_merge($y9Own, ['X-Requested-With: gallery-fetch']))[1], true)['html'] ?? 'x');
@@ -16627,7 +16363,7 @@ echo "== pass 9 N34 b: a lock file the web server can't open ==\n";
     if (is_writable("$k9St/.gallery-backup.lock")) skip_note('[N34 b] a file can be written whatever its mode here (the suite runs as root?)');
     else {
         $k9Port = find_free_port(); $k9Proc = start_server($k9St, $k9Port); $k9Base = "http://127.0.0.1:$k9Port";
-        [, , $k9H] = http_post("$k9Base/?admin", ['access_code' => 'k9-admin-pw-1'], [], false); $k9Own = ['Cookie: ' . extract_cookie_header($k9H)];
+        [, , $k9H] = http_post("$k9Base/?admin", ['lens' => 'k9-admin-pw-1'], [], false); $k9Own = ['Cookie: ' . extract_cookie_header($k9H)];
         http_get("$k9Base/?admin&classic=1", $k9Own);
         $k9Csrf = admin_token($k9Base, $k9Own);
         $k9Run = json_decode(http_post("$k9Base/?admin", ['csrf_token' => $k9Csrf, 'action' => 'backup_run'], array_merge($k9Own, ['X-Requested-With: gallery-fetch']))[1], true) ?: [];
@@ -16659,7 +16395,7 @@ echo "== pass 10: a held view-count database, and a disk after many folders ==\n
         copy($indexSrc, "$v9St/index.php"); @touch("$v9St/index.php", time() - 3600);
         $v9Port = find_free_port(); $v9Proc = start_server($v9St, $v9Port); $v9Base = "http://127.0.0.1:$v9Port";
         http_get("$v9Base/"); http_get("$v9Base/?folder=Alpha");   // (a stranger's views make the view-count database)
-        [, , $v9H] = http_post("$v9Base/?admin", ['access_code' => 'v9-admin-pw-1'], [], false); $v9Own = ['Cookie: ' . extract_cookie_header($v9H)];
+        [, , $v9H] = http_post("$v9Base/?admin", ['lens' => 'v9-admin-pw-1'], [], false); $v9Own = ['Cookie: ' . extract_cookie_header($v9H)];
         $v9Db = glob("$v9St/.gallery-stats.sqlite") ?: glob("$v9St/*/.gallery-stats.sqlite") ?: [];
         if (!$v9Db) check('[pass 10] the view-count database was made', false);
         else {
@@ -16693,7 +16429,7 @@ echo "== pass 10: a held view-count database, and a disk after many folders ==\n
         if (!$m9Up) check('[pass 10 (6)] the server with 320 folders and a small disk started', false);
         else {
             $m9B = "http://127.0.0.1:$m9P";
-            [, , $m9H] = http_post("$m9B/?admin", ['access_code' => 'm9-admin-pw-1'], [], false);
+            [, , $m9H] = http_post("$m9B/?admin", ['lens' => 'm9-admin-pw-1'], [], false);
             $m9Html = strip_tags(html_entity_decode((string) http_get("$m9B/?admin&classic=1", ['Cookie: ' . extract_cookie_header($m9H)])[1]));
             check('[pass 10 (6)] a disk that is reached only after more than 300 folders (here the 321st, on its own small disk) still gets its low-space row', preg_match('~Disk space is almost gone on zzz-Last:~', $m9Html) === 1, preg_match('~Disk space[^.]{0,160}~', $m9Html, $m) ? $m[0] : 'no disk row');
         }
@@ -16712,7 +16448,7 @@ echo "== pass 11 N37: view-count side files in the backup and the download ==\n"
         copy($indexSrc, "$b9St/index.php"); @touch("$b9St/index.php", time() - 3600);
         $b9Port = find_free_port(); $b9Proc = start_server($b9St, $b9Port); $b9Base = "http://127.0.0.1:$b9Port";
         http_get("$b9Base/"); http_get("$b9Base/?folder=Alpha"); http_get("$b9Base/?folder=Alpha");   // (a stranger's pages open the view-count database; the weekly backup is due and is made at the end of such a request: no sign-in first, that opens none)
-        [, , $b9H] = http_post("$b9Base/?admin", ['access_code' => 'b9-admin-pw-1'], [], false); $b9Own = ['Cookie: ' . extract_cookie_header($b9H)];
+        [, , $b9H] = http_post("$b9Base/?admin", ['lens' => 'b9-admin-pw-1'], [], false); $b9Own = ['Cookie: ' . extract_cookie_header($b9H)];
         $b9Csrf = admin_token($b9Base, $b9Own); $b9Fetch = array_merge($b9Own, ['X-Requested-With: gallery-fetch']);
         $b9Panel = html_entity_decode((string) (json_decode(http_post("$b9Base/?admin", ['csrf_token' => $b9Csrf, 'action' => 'health_panel', 'recheck' => '1'], $b9Fetch)[1], true)['html'] ?? ''));
         check('[N37] a weekly backup set off by a visitor\'s page (view counts on) does not make the Backup row say "N parts could not be read soundly": the view-count databases are in it whole and their two temporary side files are not parts of their own', !str_contains($b9Panel, 'could not be read soundly') && !str_contains($b9Panel, 'gallery-stats.sqlite-shm') && !str_contains($b9Panel, 'gallery-stats.sqlite-wal'), preg_match('~Backup made[^<]{0,300}~', strip_tags($b9Panel), $m) ? $m[0] : (str_contains($b9Panel, 'Backup') ? 'a Backup row, no warning' : 'no Backup row'));

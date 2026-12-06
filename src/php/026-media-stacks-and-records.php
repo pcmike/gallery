@@ -45,7 +45,7 @@ function media_sort_apply($files, $dir) {
     if (count($files) < 2) return $files;
     $byFolder = [];
     foreach ($files as $f) $byFolder[containing_folder_real_path($dir, $f)][] = $f;
-    $scanned = PHOTO_SORT_ORDER === 'mtime' ? 'modified' : 'name';   // the order the scan already produced
+    $scanned = 'name';   // the order the scan already produced
     $revealed = is_admin_browser();
     $result = [];
     foreach ($byFolder as $folderReal => $list) {
@@ -210,7 +210,7 @@ function media_meta_ensure($dir, $file) {
 function media_folder_summary($dir, $folderReal, $looseFiles) {
     $items = items_read($folderReal)['items'] ?? [];
     $recs = media_meta_load($folderReal);
-    $out = ['files' => 0, 'found' => 0, 'none' => 0, 'unreadable' => 0, 'unread' => 0, 'na' => 0, 'dated' => 0, 'undated' => 0, 'own' => 0, 'cleared' => 0, 'legacy' => 0, 'fromFile' => 0, 'bad' => []];
+    $out = ['files' => 0, 'found' => 0, 'none' => 0, 'unreadable' => 0, 'unread' => 0, 'na' => 0, 'dated' => 0, 'undated' => 0, 'own' => 0, 'cleared' => 0, 'fromFile' => 0, 'bad' => []];
     foreach ($looseFiles as $f) {
         $bare = basename($f);
         $real = $folderReal . '/' . $bare;
@@ -218,7 +218,6 @@ function media_folder_summary($dir, $folderReal, $looseFiles) {
         $out['files']++;
         if (!empty($entry['location'])) $out['own']++;
         elseif (!empty($entry['locationCleared'])) $out['cleared']++;
-        elseif (!empty($entry['gpsChecked'])) $out['legacy']++;
         $rec = $recs[$bare] ?? null;
         if (!media_meta_fresh($rec, $real)) { $out['unread']++; continue; }
         $gs = (string) ($rec['gs'] ?? 'na');
@@ -233,107 +232,11 @@ function media_folder_summary($dir, $folderReal, $looseFiles) {
 }
 
 /** The saved-location shape for a photo that has no location of its own but whose file has one: what the gallery shows (when the
- *  gates are open) instead. Null when the owner has a say: a location typed in (it stands), one cleared on purpose, or, for
- *  entries made before the records existed, a photo marked as read with no location (which can't be told from one the owner
- *  cleared, so it is left alone; Prepare media's "Read everything again" reads those too). */
+ *  gates are open) instead. Null when the owner has a say: a location typed in (it stands), or one cleared on purpose. */
 function media_file_location($entry, $rec) {
-    if (!empty($entry['location']) || !empty($entry['locationCleared']) || !empty($entry['gpsChecked'])) return null;
+    if (!empty($entry['location']) || !empty($entry['locationCleared'])) return null;
     if (!is_array($rec) || !is_array($rec['g'] ?? null) || ($rec['gs'] ?? '') !== 'ok') return null;
     return ['lat' => (float) $rec['g'][0], 'lng' => (float) $rec['g'][1], 'label' => ''];
-}
-
-/** Tidy up: what a folder's saved data holds that the files already say. Older versions copied each photo's location from its file into the
- *  folder's data (and marked the photo "checked"); the files, read once into the cache, are now the only place that belongs. This goes through
- *  $names (bare file names of one folder) in $items (the folder's saved item data, changed in place) and takes out the copies and the redundant
- *  marks, and nothing else: captions, links, private flags and every other field are never touched.
- *   - a saved location equal to the file's (to about 10 m) with no label is a copy: removed;
- *   - one that differs from the file's with no label: kept and listed, or with $refresh (the owner typed none) removed so the file's shows;
- *   - one with a label (the owner's words): always kept, and listed;
- *   - one the file can't confirm (it has none, couldn't be read, or hasn't been read yet): kept, and listed;
- *   - "checked" marks: removed where redundant (a location is saved, the file has none, a location was cleared on purpose) and, with $refresh,
- *     where the file has a location; otherwise left, and listed, because they may mean the owner removed the location.
- *  Returns counts (n) and capped lists of what was kept. */
-function media_tidy_items(array &$items, array $recs, $folderReal, array $names, $refresh) {
-    $n = ['copies' => 0, 'refreshed' => 0, 'marks' => 0, 'edited' => 0, 'labelled' => 0, 'noFile' => 0, 'ambiguous' => 0, 'unread' => 0, 'changed' => 0];
-    $lists = ['edited' => [], 'labelled' => [], 'noFile' => [], 'ambiguous' => []];
-    $note = function ($kind, $name, $saved, $file) use (&$lists) { if (count($lists[$kind]) < 60) $lists[$kind][] = ['name' => $name, 'saved' => $saved, 'file' => $file]; };
-    foreach ($names as $bare) {
-        if (!isset($items[$bare]) || !is_array($items[$bare])) continue;
-        $e = $items[$bare]; $new = $e;
-        $rec = $recs[$bare] ?? null;
-        $fresh = media_meta_fresh($rec, $folderReal . '/' . $bare);
-        $fileLoc = ($fresh && ($rec['gs'] ?? '') === 'ok' && is_array($rec['g'] ?? null)) ? [(float) $rec['g'][0], (float) $rec['g'][1]] : null;
-        $fileNone = $fresh && in_array($rec['gs'] ?? '', ['none', 'na'], true);
-        if (!empty($e['location']) && is_array($e['location'])) {
-            $saved = [(float) ($e['location']['lat'] ?? 0), (float) ($e['location']['lng'] ?? 0)];
-            $label = trim((string) ($e['location']['label'] ?? ''));
-            if ($fileLoc === null) {
-                if (!$fresh) $n['unread']++;
-                $n['noFile']++; $note('noFile', $bare, $saved, null);
-            } elseif ($label !== '') {
-                $n['labelled']++; $note('labelled', $bare, $saved, $fileLoc);
-            } elseif (abs($saved[0] - $fileLoc[0]) < 0.0001 && abs($saved[1] - $fileLoc[1]) < 0.0001) {
-                $n['copies']++; unset($new['location']);
-            } elseif ($refresh) {
-                $n['refreshed']++; unset($new['location']);
-            } else {
-                $n['edited']++; $note('edited', $bare, $saved, $fileLoc);
-            }
-            unset($new['gpsChecked']);   // (a photo with a location of its own needs no mark)
-        } elseif (!empty($e['gpsChecked'])) {
-            if (!empty($e['locationCleared']) || $fileNone || ($fileLoc !== null && $refresh)) unset($new['gpsChecked']);
-            elseif ($fileLoc !== null) { $n['ambiguous']++; $note('ambiguous', $bare, null, $fileLoc); }
-            elseif (!$fresh) $n['unread']++;
-        }
-        if (array_key_exists('gpsChecked', $e) && !array_key_exists('gpsChecked', $new)) $n['marks']++;
-        if ($new !== $e) {
-            $n['changed']++;
-            if ($new === []) unset($items[$bare]); else $items[$bare] = $new;
-        }
-    }
-    return ['n' => $n, 'lists' => $lists];
-}
-
-/** Tidy up across the whole gallery: a preview ($apply false: nothing is written) or the real thing. Each folder that will change is copied
- *  first to .gallery-items.before-tidy-<date>.php (guarded like the original); a folder whose backup can't be made is left alone and reported. */
-function media_tidy_run($dir, $files, $refresh, $apply) {
-    $byFolder = [];
-    foreach ($files as $file) {
-        $real = containing_folder_real_path($dir, $file);
-        $byFolder[$real]['names'][] = basename($file);
-        $byFolder[$real]['folder'] = ($slash = strrpos($file, '/')) === false ? '' : substr($file, 0, $slash);
-    }
-    $rows = []; $errors = []; $backups = 0; $stamp = date('Ymd-His');
-    foreach ($byFolder as $folderReal => $info) {
-        $recs = media_meta_load($folderReal);
-        $items = items_read($folderReal)['items'] ?? [];
-        if (!is_array($items)) continue;
-        $res = media_tidy_items($items, $recs, $folderReal, $info['names'], $refresh);
-        $row = ['folder' => $info['folder']] + $res;
-        if ($apply && $res['n']['changed'] > 0) {
-            $src = items_path($folderReal);
-            $backup = $folderReal . '/.gallery-items.before-tidy-' . $stamp . (($mark = tidy_backup_id()) !== '' ? '-' . $mark : '') . '.php';   // (the mark says which gallery made it: a folder from elsewhere may be shown by another one)
-            if (!@copy($src, $backup)) {
-                $errors[] = ($info['folder'] === '' ? '(top level)' : $info['folder']) . ': a backup could not be made (is the folder writable by the web server?), so it was left as it is.';
-                $row['skipped'] = true;
-                $rows[] = $row; continue;
-            }
-            $backups++;
-            $failedBefore = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = false;
-            $names = $info['names'];
-            items_update($folderReal, function (&$d) use ($recs, $folderReal, $names, $refresh) {
-                $its = is_array($d['items'] ?? null) ? $d['items'] : [];
-                media_tidy_items($its, $recs, $folderReal, $names, $refresh);
-                $d['items'] = $its;
-            });
-            if (!empty($GLOBALS['__data_write_failed'])) { $errors[] = ($info['folder'] === '' ? '(top level)' : $info['folder']) . ': the changes could not be saved.'; $row['skipped'] = true; }
-            $GLOBALS['__data_write_failed'] = $failedBefore;
-        }
-        $rows[] = $row;
-    }
-    $tot = ['copies' => 0, 'refreshed' => 0, 'marks' => 0, 'edited' => 0, 'labelled' => 0, 'noFile' => 0, 'ambiguous' => 0, 'unread' => 0, 'changed' => 0, 'folders' => 0];
-    foreach ($rows as $r) { foreach ($r['n'] as $k => $v) $tot[$k] += $v; if ($r['n']['changed'] > 0) $tot['folders']++; }
-    return ['rows' => $rows, 'totals' => $tot, 'errors' => $errors, 'backups' => $backups];
 }
 
 /** A numeric latitude/longitude pair, validated the same discipline

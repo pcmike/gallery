@@ -5,7 +5,7 @@ Plants hostile text in every input an owner or visitor can control — admin
 form fields (caption, link, location label, folder/group names, description,
 dates), a notes .md (text, headings, link targets, directive values), file and
 folder NAMES, query parameters, and request headers — then crawls every page
-(as an anonymous visitor, a revealed viewer and the admin) and fails if any
+(as an anonymous visitor, share-link holders and the admin) and fails if any
 payload comes back *raw*, i.e. able to break out of its HTML/JS/attribute
 context. Escaped output (&lt;svg ...) is fine; only the dangerous raw forms are
 flagged. It is a source-level check, not a browser: it asks "could this reach
@@ -98,13 +98,13 @@ def check(label, body, headers=None):
             # (a payload that comes back percent-encoded, as in a redirect's Location, can't break anything: only raw markup characters or a line break count)
             if (re.search(r"XSSTOK", v) and re.search(r"[<>\"']", v)) or "\n" in v or "\r" in v: findings.append((label, f"payload or CR/LF reflected in header {k}: {v[:100]}"))
 
-# --- sign in (admin) and a revealed viewer
+# --- sign in (admin)
 def cookies_from(path, auth):
     r = urllib.request.Request(B + path, headers={"Authorization": "Basic " + base64.b64encode(auth.encode()).decode()})
     try: resp = op.open(r, timeout=10)
     except urllib.error.HTTPError as e: resp = e
     return "; ".join(h.split(";")[0] for h in (resp.headers.get_all("Set-Cookie") or []))
-admin_c = cookies_from("/?admin", "admin:adm-pw"); viewer_c = cookies_from("/?reveal", "viewer:viewer-pw")
+admin_c = cookies_from("/?admin", "admin:adm-pw")
 AH = {"Authorization": "Basic " + base64.b64encode(b"admin:adm-pw").decode(), "Cookie": admin_c}
 
 # --- mini browser: parse a page's POST forms, fill the text-ish fields with payloads, submit
@@ -198,10 +198,10 @@ for k, v in P.items():
 
 # --- crawl everything, as four kinds of visitor, with hostile query strings and headers
 roots = ["/", "/?map", "/?about", "/?admin", "/?admin&hidden"]
-s, pg, _ = fetch("/", headers={"Cookie": viewer_c}); links = set(re.findall(r'href="(\?folder=[^"]+)"', pg))
+s, pg, _ = fetch("/", headers={"Cookie": admin_c}); links = set(re.findall(r'href="(\?folder=[^"]+)"', pg))
 for _ in range(2):
     for l in list(links):
-        s, sub, _ = fetch("/" + html.unescape(l), headers={"Cookie": viewer_c}); links |= set(re.findall(r'href="(\?folder=[^"]+)"', sub))
+        s, sub, _ = fetch("/" + html.unescape(l), headers={"Cookie": admin_c}); links |= set(re.findall(r'href="(\?folder=[^"]+)"', sub))
 roots += ["/" + html.unescape(l) for l in links]
 roots += ["/?admin&folder=" + urllib.parse.quote(urllib.parse.unquote(m), safe="") for m in re.findall(r'folder=([^"&]+)', fetch("/?admin", headers=AH)[1])]
 for lid in link_ids:
@@ -218,7 +218,7 @@ for k, v in P.items():
     q = urllib.parse.quote(v, safe="")
     roots += [f"/?admin&visits=1&tab=visitors&src={q}", f"/?admin&visits=1&tab=media&q={q}", f"/?admin&visits=1&tab=timeline&cc={q}", f"/?admin&visitsexport=visitors&q={q}", f"/?admin&visitsexport={q}", f"/?admin&visits=1&tab={q}",
               f"/?admin&linkview={q}", f"/?admin&linkip={q}", f"/?admin&linkexport={q}", f"/?photo={q}", f"/?folder={q}", f"/?img={q}", f"/?track={q}", f"/?video={q}", f"/?map&x={q}", f"/?about&x={q}", f"/?size={q}&img=loose1.jpg", f"/?admin&folder={q}"]
-for who, h in [("anon", {}), ("revealed", {"Cookie": viewer_c}), ("admin", AH)] + [(f"link{i}", {"Cookie": c}) for i, c in enumerate(link_cookies)] + [(f"preview{i}", {"Cookie": c}) for i, c in enumerate(preview_cookies)]:
+for who, h in [("anon", {}), ("admin", AH)] + [(f"link{i}", {"Cookie": c}) for i, c in enumerate(link_cookies)] + [(f"preview{i}", {"Cookie": c}) for i, c in enumerate(preview_cookies)]:
     for p in sorted(set(roots)):
         if p.startswith("/?admin") and who != "admin": continue
         hh = dict(h); hh.update({"User-Agent": P["tag"] + P["script"], "Referer": "http://x.test/" + P["tag"], "X-Forwarded-Proto": "https", "X-Forwarded-For": P["tag"], "Accept-Language": P["img"]})

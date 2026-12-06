@@ -28,7 +28,7 @@ function password_for_storage($plain) {
  *  file (.gallery-secret.php, answers 404 like the others). It keys four
  *  things only: the names of the thumbnails and clips, the cookies of people
  *  on a share link (and of Preview as a link), every Only me photo's own
- *  address, and the mark on Tidy up's backups. (Sign-ins are stored tokens
+ *  address, and the passkey sign-in challenges. (Sign-ins are stored tokens
  *  and do not use it.) $create makes it if it
  *  doesn't exist; without it, a missing secret is just ''. A file that is
  *  there but holds no key is never replaced (a new key would change every
@@ -142,7 +142,7 @@ function browser_lookup($reset = false) {
             return $found;
         }
     }
-    if ($now - (int) ($r['seen'] ?? 0) >= 3600 && !headers_sent()) {
+    if ($now - (int) ($r['seen'] ?? 0) >= 3600 && !headers_sent() && empty($r['code'])) {   // (a code's sign-in is not renewed by use: see browser_issue)
         $days = browser_days($r['kind']); $exp = $now + ($days >= 1 ? $days * 86400 : 86400);
         json_file_update(browsers_path(), [], function (&$d) use ($h, $now, $exp) { if (isset($d[$h])) { $d[$h]['seen'] = $now; $d[$h]['exp'] = $exp; } });
         if ($days >= 1) browser_cookie($c, $exp);
@@ -153,17 +153,19 @@ function browser_lookup($reset = false) {
 /** A new token for this browser, after a sign-in or a password change. $stored is passed only then. This browser's earlier token goes (it is
  *  listed as signed in again); expired ones and ones made under another password are moved to the ended list by browser_housekeeping();
  *  at most sixty are kept (the most recently used), and ten of the one-hour tokens a script makes. */
-function browser_issue($kind, $stored = null, $viaScript = false) {
+function browser_issue($kind, $stored = null, $viaScript = false, $byCode = false) {
     $marker = browser_marker($kind, $stored);
     if ($marker === '') return;
     install_secret(true);   // (the key the made files' names use; made at the first sign-in)
     $days = browser_days($kind); $now = time(); $exp = $now + ($days >= 1 ? $days * 86400 : 86400);
     if ($viaScript) $exp = min($exp, $now + 3600);   // (a request that carried the password itself, not a person at a browser: an hour is plenty)
+    if ($byCode) $exp = $now + signin_code_hours() * 3600;   // (a browser signed in with a code: four hours from now, and not renewed by use)
     $token = bin2hex(random_bytes(32));
     $old = is_string($_COOKIE[REVEAL_COOKIE_NAME] ?? null) ? hash('sha256', $_COOKIE[REVEAL_COOKIE_NAME]) : '';
     $label = browser_label(); $ip = client_ip(); $cc = $viaScript ? '' : geo_country($ip); $newHash = hash('sha256', $token);
     $replaced = null;
     $rec = ['kind' => $kind, 'made' => $now, 'seen' => $now, 'exp' => $exp, 'label' => $label, 'pw' => $marker];
+    if ($byCode) $rec['code'] = true;
     $rec += $viaScript ? ['via' => 'script'] : ['lab0' => $label, 'lab' => $label, 'ip' => $ip, 'n' => 1, 'nets' => [signin_net_key($ip) => $now], 'peak' => 1, 'peakAt' => $now, 'ccs' => $cc !== '' ? [$cc] : [], 'flags' => []];
     json_file_update(browsers_path(), [], function (&$d) use ($newHash, $rec, $old, $viaScript, &$replaced) {
         if ($old !== '' && isset($d[$old])) { $replaced = $d[$old]; unset($d[$old]); }
@@ -177,7 +179,7 @@ function browser_issue($kind, $stored = null, $viaScript = false) {
     });
     if (!$viaScript) signin_history_append(substr($newHash, 0, 12), ['t' => $now, 'ip' => $ip, 'cc' => $cc, 'ua' => text_clip((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 300), 'e' => 'signin']);
     if (is_array($replaced)) signin_ended_add(substr($old, 0, 12), $replaced, 'again');
-    browser_cookie($token, $days >= 1 ? $exp : 0);
+    browser_cookie($token, $days >= 1 || $byCode ? $exp : 0);
     $_COOKIE[REVEAL_COOKIE_NAME] = $token;   // (so the rest of this request already is that browser)
     browser_lookup(true);
     if ($stored === null) browser_housekeeping();   // (not right after a password was set or changed: the constants still hold the old value, which would make the token just made look old)
@@ -195,7 +197,6 @@ function browser_revoke_current() {
     // A share link's cookie (or a link preview's) in this browser is ignored while the owner is signed in and takes over the moment they sign out, so the gallery would look
     // different from what the owner just had (a link that shows only some folders hides the rest). Signing out as the owner forgets them: the page afterwards is the public gallery.
     if ($wasOwner) { gallery_cookie_expire(LINK_COOKIE_NAME, 'Lax'); gallery_cookie_expire(PREVIEW_COOKIE_NAME, 'Lax'); gallery_cookie_expire(LINK_NAV_COOKIE_NAME, 'Lax'); unset($_COOKIE[LINK_COOKIE_NAME], $_COOKIE[PREVIEW_COOKIE_NAME], $_COOKIE[LINK_NAV_COOKIE_NAME]); }
-    legacy_stay_forget();
     browser_lookup(true);
 }
 
@@ -212,7 +213,7 @@ function browser_rows() {
         $id = substr((string) $h, 0, 12);
         $rows[] = ['id' => $id, 'kind' => $r['kind'], 'label' => (string) ($r['label'] ?? ''), 'lab' => signin_real_label($r), 'made' => (int) ($r['made'] ?? 0), 'seen' => (int) ($r['seen'] ?? 0), 'exp' => (int) $r['exp'],
             'ip' => (string) ($r['ip'] ?? ''), 'n' => (int) ($r['n'] ?? 0), 'peak' => (int) ($r['peak'] ?? 0), 'peakAt' => (int) ($r['peakAt'] ?? 0), 'size' => signin_history_size($id),
-            'ccs' => array_values((array) ($r['ccs'] ?? [])), 'flags' => browser_flags_of($r), 'current' => $me !== null && $me['hash'] === $h];
+            'ccs' => array_values((array) ($r['ccs'] ?? [])), 'flags' => browser_flags_of($r), 'current' => $me !== null && $me['hash'] === $h, 'code' => !empty($r['code'])];
     }
     usort($rows, fn ($a, $b) => $b['seen'] <=> $a['seen']);
     return $rows;
@@ -230,42 +231,11 @@ function browser_cancel($id, $allOthers = false) {
     return count($gone);
 }
 
-/* LEGACY (see docs/LEGACY-REMOVAL.md): the "stay signed in" token of 2.3.2 lived in its own cookie and file (.gallery-stay.php). A
- * browser that still holds one is signed in by it once more and given a token of the new kind. */
-function legacy_stay_path() {
-    return __DIR__ . '/.gallery-stay.php';
-}
-
-/** True (and the old token used up) when this request carries a good 2.3.2 stay-signed-in token. */
-function legacy_stay_take() {
-    if (ADMIN_STAY_SIGNED_IN_DAYS < 1 || ADMIN_PASSWORD === '') return false;
-    $c = $_COOKIE[ADMIN_STAY_COOKIE_NAME] ?? '';
-    if (!is_string($c) || !preg_match('/^[0-9a-f]{64}$/', $c)) return false;
-    $h = hash('sha256', $c);
-    $r = json_file_read(legacy_stay_path(), [])[$h] ?? null;
-    if (!is_array($r) || (int) ($r['exp'] ?? 0) <= time() || !hash_equals(admin_session_marker(), (string) ($r['pw'] ?? ''))) return false;
-    legacy_stay_forget();
-    return true;
-}
-
-/** Ends the 2.3.2 stay token this request carries, if any (its record and its cookie). */
-function legacy_stay_forget() {
-    $c = $_COOKIE[ADMIN_STAY_COOKIE_NAME] ?? '';
-    if (is_string($c) && preg_match('/^[0-9a-f]{64}$/', $c) && is_file(legacy_stay_path())) {
-        $h = hash('sha256', $c);
-        json_file_update(legacy_stay_path(), [], function (&$d) use ($h) { unset($d[$h]); });
-    }
-    if ($c !== '') gallery_cookie_expire(ADMIN_STAY_COOKIE_NAME, 'Strict');
-}
-
-/** The session is gone but the owner's token is good (or a 2.3.2 one is, and is swapped for a new one): sign in again without the password. */
+/** The session is gone but the owner's token is good: sign in again without the password. */
 function browser_owner_may_resume() {
     if (ADMIN_STAY_SIGNED_IN_DAYS < 1) return false;
     $b = browser_lookup();
-    if ($b !== null) return $b['kind'] === 'owner';
-    if (!legacy_stay_take()) return false;
-    browser_issue('owner');
-    return true;
+    return $b !== null && $b['kind'] === 'owner';
 }
 
 /** The path this gallery's cookies are kept to: the folder the script is installed in ("/trip" for /trip/index.php, so a blog or another
@@ -284,11 +254,9 @@ function gallery_cookie_path() {
     return $path;
 }
 
-/** Ends a cookie: expired on the gallery's own path and on "/" (where every cookie was kept before 2.4.0, and where a browser may still hold one). */
+/** Ends a cookie (on the gallery's own path, where it was made). */
 function gallery_cookie_expire($name, $sameSite) {
-    foreach (array_unique([gallery_cookie_path(), '/']) as $path) {
-        setcookie($name, '', ['expires' => 1, 'path' => $path, 'secure' => is_https_request(), 'httponly' => true, 'samesite' => $sameSite]);
-    }
+    setcookie($name, '', ['expires' => 1, 'path' => gallery_cookie_path(), 'secure' => is_https_request(), 'httponly' => true, 'samesite' => $sameSite]);
 }
 
 /** Starts (or resumes) the PHP session used to carry the admin CSRF
@@ -369,14 +337,10 @@ function login_return_query() {
 }
 
 /** The password typed into the sign-in form, or null if this request isn't that form being sent. The box is called
- *  lens (nothing to do with passwords or codes, so nothing for a password manager to recognise); access_code (the name before 2.6.6) and
- *  login_password (older still) are still read, for scripts, old bookmarks and pages already open. */
+ *  lens (nothing to do with passwords or codes, so nothing for a password manager to recognise). A line break in it (a paste) is dropped. */
 function login_form_password() {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') return null;
-    foreach (['lens', 'access_code', 'login_password'] as $name) {
-        if (isset($_POST[$name]) && is_string($_POST[$name])) return $name !== 'login_password' ? str_replace(["\r", "\n"], '', $_POST[$name]) : $_POST[$name];
-    }
-    return null;
+    return isset($_POST['lens']) && is_string($_POST['lens']) ? str_replace(["\r", "\n"], '', $_POST['lens']) : null;
 }
 
 function render_login_page($heading, $blurb, $error = '') {

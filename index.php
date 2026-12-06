@@ -255,10 +255,7 @@ function gallery_setting($name, $default, $allowed = null) {
         // End of the settings block: whatever the file names that nothing asked for is a typo.
         foreach (array_keys($cfg) as $k) {
             if (isset($asked[$k])) continue;
-            $renamed = ['LOG_PUBLIC_DAYS' => ['LOG_KEEP_DAYS', 'Keep visitor records for (days)']][$k] ?? null;   // (a setting an earlier version had, under its new name: see docs/LEGACY-REMOVAL.md)
-            $GLOBALS['__gallery_config_problems'][] = $renamed !== null
-                ? ".gallery-config.php: \"" . $k . "\" is now \"" . $renamed[1] . "\" (" . $renamed[0] . ") — set that instead; this line is ignored."
-                : ".gallery-config.php: \"" . (is_string($k) ? $k : '?') . "\" isn't a setting (a typo?) — ignored.";
+            $GLOBALS['__gallery_config_problems'][] = ".gallery-config.php: \"" . (is_string($k) ? $k : '?') . "\" isn't a setting (a typo?) — ignored.";
         }
         return null;
     }
@@ -344,17 +341,9 @@ define('SHOW_VIEW_COUNTS_PUBLICLY', gallery_setting('SHOW_VIEW_COUNTS_PUBLICLY',
 // hands out every picture at full resolution. The owner, signed in, always
 // has the button. Where the gallery doesn't show a photo's location, a visitor who isn't signed in is given the file
 // with the location blanked out (see location_scrub_plan).
-// 2.4.0: the same question a share link answers, minus what does not apply to a stranger (they only ever see public photos, and they get no
-// ZIP). A settings file from before has the old on/off switch and "all"; since 2.6.6 both read as off until a folder's own switch is used
-// (then the old line is replaced, see site_settings_save()).
+// The same question a share link answers, minus what does not apply to a stranger (they only ever see public photos, and they get no ZIP).
 define('PUBLIC_DOWNLOAD_MODE', (function () {
-    $legacy = gallery_setting('ENABLE_PUBLIC_DOWNLOAD', false);
-    $mode = gallery_setting('PUBLIC_DOWNLOAD_MODE', 'off', ['off', 'all', 'some']);
-    $mode = (!array_key_exists('PUBLIC_DOWNLOAD_MODE', gallery_config_load()['cfg']) && $legacy) ? 'all' : $mode;
-    // 2.6.6: each folder stands on its own (a folder's switch covers the photos directly in it), so there is no "Everything" any more. A settings
-    // file that still says so (or has the old on/off line) is read as Off: downloads are never on by accident. The line itself is left as it is until
-    // a download switch is used (then it is replaced), so going back to an older version still finds it.
-    return $mode === 'all' ? 'off' : $mode;
+    return gallery_setting('PUBLIC_DOWNLOAD_MODE', 'off', ['off', 'some']);   // (each folder stands on its own: its own switch covers the photos directly in it)
 })());
 define('PUBLIC_DOWNLOAD_FOLDERS', array_values(array_filter((array) gallery_setting('PUBLIC_DOWNLOAD_FOLDERS', []), 'is_string')));
 define('PUBLIC_DOWNLOAD_ROOT', gallery_setting('PUBLIC_DOWNLOAD_ROOT', false) === true);   // (the photos lying directly on the gallery's main page)
@@ -399,12 +388,11 @@ const TILE_SIZES = ['tile' => [560, 82], 'tilehd' => [1080, 80]];
 define('AUTO_GROUP_BY_FILENAME', gallery_setting('AUTO_GROUP_BY_FILENAME', false));
 
 // How photos are ordered inside a folder before any .md-driven repositioning: 'taken' (when each photo or video was
-// taken, read from the file itself, else its modified date; oldest first), 'filename' (natural sort by name) or 'mtime'
-// (file modification time, oldest first). Left unset, it is 'taken', so a video sits among the photos it was shot with,
+// taken, read from the file itself, else its modified date; oldest first) or 'filename' (natural sort by name). Left unset, it is 'taken', so a video sits among the photos it was shot with,
 // except when AUTO_GROUP_BY_FILENAME is on: then it is 'filename', which keeps the files of a group (alpha_01, alpha_02…)
 // in sequence. Dates are read from the files once and kept in the folder's cache. A folder can have its own order, and
 // visitors can change it for themselves with the sort button.
-define('PHOTO_SORT_ORDER', gallery_setting('PHOTO_SORT_ORDER', AUTO_GROUP_BY_FILENAME ? 'filename' : 'taken', ['filename', 'mtime', 'taken']));
+define('PHOTO_SORT_ORDER', gallery_setting('PHOTO_SORT_ORDER', AUTO_GROUP_BY_FILENAME ? 'filename' : 'taken', ['filename', 'taken']));
 // Which way round the photos inside a folder run, and what comes first whatever the order: see media_sort_apply().
 define('PHOTO_SORT_DESC', gallery_setting('PHOTO_SORT_DESC', false));
 define('SORT_VIDEOS_FIRST', gallery_setting('SORT_VIDEOS_FIRST', false));
@@ -429,20 +417,13 @@ const SCAN_MAX_FILES = 60000;
 // How a folder-group renders once AUTO_GROUP_BY_FOLDER is on: 'overview'
 // (default) shows one cover card per subfolder — a highlight photo, a
 // label, a recursive photo count — and clicking it drills into that
-// folder's own page; 'inline' flattens every subfolder's photos
-// (including anything in deeper sub-subfolders) into one ordinary full
-// grid box, the same shape a filename-based group already renders as.
-// 'overview' fits a trip album meant to be browsed one place at a time;
-// 'inline' fits a handful of items organized into folders purely for the
-// owner's own convenience, where everything should stay visible at once
-// (this script's other real use case — a seller with a few items, each
-// in its own folder). Only read when AUTO_GROUP_BY_FOLDER is on.
-// Since 2.5.0 the style is Cover cards ('overview') or Flat ('flat'). The older words keep working: 'cards' is 'overview', and 'inline' is Flat
-// with the folder names shown, which is how Inline always looked (one labelled box per folder).
-define('FOLDER_DISPLAY_MODE', gallery_setting('FOLDER_DISPLAY_MODE', 'overview', ['overview', 'cards', 'flat', 'inline']));
+// folder's own page; 'flat' puts every subfolder's photos (including anything in deeper sub-subfolders) on the one page.
+// 'overview' fits a trip album meant to be browsed one place at a time; 'flat' fits a handful of items organized into folders purely for
+// the owner's own convenience, where everything should stay visible at once. Only read when AUTO_GROUP_BY_FOLDER is on.
+define('FOLDER_DISPLAY_MODE', gallery_setting('FOLDER_DISPLAY_MODE', 'overview', ['overview', 'flat']));
 // Flat's two switches: show each folder's name (a box for the folders directly under the page, a divider for those inside), and show
 // each folder's notes under it (needs the names).
-define('FOLDER_FLAT_NAMES', gallery_setting('FOLDER_FLAT_NAMES', FOLDER_DISPLAY_MODE === 'inline'));
+define('FOLDER_FLAT_NAMES', gallery_setting('FOLDER_FLAT_NAMES', false));
 define('FOLDER_FLAT_NOTES', gallery_setting('FOLDER_FLAT_NOTES', false) && FOLDER_FLAT_NAMES);
 /** Folder names and folder notes in Flat for the page being built: the folder's own choice, else the gallery's. */
 function flat_names_on() {
@@ -453,7 +434,7 @@ function flat_notes_on() {
 }
 /** Is the page being built shown Flat? The gallery's style, unless the page's folder says otherwise (set per page once the folder is known). */
 function folder_style_flat() {
-    return $GLOBALS['__folder_style_flat'] ?? in_array(FOLDER_DISPLAY_MODE, ['flat', 'inline'], true);
+    return $GLOBALS['__folder_style_flat'] ?? FOLDER_DISPLAY_MODE === 'flat';
 }
 
 // Map a virtual top-level folder name to a real path elsewhere on the
@@ -627,7 +608,7 @@ const LINK_ADDRESS_TAKEN = 'Another link has (or had) that address: pick another
 const LINK_RESERVED_NAMES = ['admin', 'administrator', 'login', 'logout', 'signin', 'reveal', 'index', 'about', 'link', 'links', 'share', 'gallery', 'robots', 'sitemap', 'favicon', 'assets', 'static', 'public', 'private', 'photos', 'media', 'download', 'downloads', 'cache', 'config', 'null', 'none', 'test'];
 const LINK_REOPEN_GRACE_SECONDS = 900;   // the same address opening again this soon (an app's own browser, then Safari) is not a second use
 const LOCKOUT_LOG_ID = 'fffffffffe';   // the source of the lockouts in the visitor log (a lockout is a line there, like a visit)
-const PUBLIC_LOG_ID = 'ffffffffff';   // the source of the public address's records in the visitor log (an older version kept it as a record in the links file)
+const PUBLIC_LOG_ID = 'ffffffffff';   // the source of the public address's records in the visitor log
 /** How long a visitor can go quiet and still be the same visit (the view counts, and the public address's log). */
 define('VISIT_WINDOW_SECONDS', 1800);
 const LINK_ICON_GALLERY = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m5 17 5-5 3.5 3.5L16 13l3 3"/></svg>';
@@ -682,19 +663,7 @@ define('COUNTRY_DB_URL', (string) gallery_setting('COUNTRY_DB_URL', ''));
 // Looking for a new version once a day (see "New versions"); UPDATE_FEED_URL is only for a mirror of your own or a test.
 define('CHECK_FOR_UPDATES', (bool) gallery_setting('CHECK_FOR_UPDATES', true));
 define('UPDATE_FEED_URL', (string) gallery_setting('UPDATE_FEED_URL', ''));
-// (the cookie 2.3.2 kept the owner's token in; only read now to move a browser over to the one above, see LEGACY-REMOVAL)
-define('ADMIN_STAY_COOKIE_NAME', 'gallery_stay_' . substr(hash('sha256', __DIR__), 0, 10));
 
-// Plots every visible, located photo on one overview map — Leaflet plus
-// OpenStreetMap tiles, the only realistic option with no API key. Off by
-// default: this is the *first* feature in this script to break the
-// "one file, nothing else happens" promise, since it loads an external
-// script and image tiles from a third party at page-load time. Has no
-// effect at all unless ENABLE_PHOTO_LOCATION is also on and at least one
-// photo actually has a visible location — see ENABLE_PHOTO_LOCATION's
-// own doc comment for that gating. Shared as ?map
-// URL, with a smaller preview embedded on the gallery root.
-gallery_setting('ENABLE_MAP', false);   // (older settings files have this line: it is still understood, with no "isn't a setting" notice, and ignored; a map is available wherever locations are, and each folder's own Map switch and the visitors' map buttons are the control. The next save in Settings drops it.)
 
 // How close together (in miles) two photos' locations have to be before
 // the map merges them into a single cluster pin instead of showing each
@@ -910,17 +879,9 @@ function scan_folder_tree($realDir, $mediaExtensions, $self, $isRoot = true) {
         $node['subdirs'][$entry] = scan_folder_tree($path, $mediaExtensions, $self, false);
     }
     scan_not_picture_save($realDir);
-    if (PHOTO_SORT_ORDER === 'mtime') {
-        $times = [];   // (each file's date is read once, not at every comparison)
-        foreach ($node['files'] as $f) $times[$f] = @filemtime("$realDir/$f") ?: 0;
-        usort($node['files'], function ($a, $b) use ($times) {
-            return $times[$a] <=> $times[$b];
-        });
-    } else {
-        usort($node['files'], function ($a, $b) {
-            return strnatcasecmp($a, $b);
-        });
-    }
+    usort($node['files'], function ($a, $b) {
+        return strnatcasecmp($a, $b);
+    });
     return $node;
 }
 
@@ -1282,7 +1243,7 @@ function request_route($reset = false) {
 /** The words a bare query (?word, nothing else) means for the gallery itself. Any other single word is an address someone typed: a share link's or a
  *  Only me photo's (see bare_query_as_address). */
 function reserved_query_words() {
-    $words = ['cover', 'pk', 'full', 'orig', 'index.php', 'map', 'archive', 'all', 'csv', 'file', 'folder', 'hidden', 'name', 'photo', 'size', 'sort', 'tab', 'what', 'warm', 'shell', 'item', 'exact', 'prefix', 'inframe', 'csrf', 'k',
+    $words = ['cover', 'pk', 'full', 'orig', 'index.php', 'map', 'archive', 'all', 'csv', 'file', 'folder', 'name', 'photo', 'size', 'sort', 'tab', 'what', 'warm', 'shell', 'item', 'exact', 'prefix', 'inframe', 'csrf', 'k',
         'view', 'accelcheck', 'browserhist', 'filesdownload', 'backupdownload', 'linkcover', 'linkphotos', 'linkpreview', 'q', 'visits', 'visitsexport', 'tz', 'linkspanel', 'browserspanel', 'changed', 'changes_list', 'changes_entry', 'changes_find', 'since', 'after', 'pbcounts', 'privcounts', 'scope_type',
         'shellcounts', 'shellmeta', 'shelltree'];
     foreach (request_routes() as $r) foreach ($r['params'] as $p) $words[] = $p;
@@ -1412,19 +1373,11 @@ if (AUTO_GROUP_BY_FOLDER) {
 
     // Base ordering, before any .md-driven repositioning — see
     // PHOTO_SORT_ORDER above.
-    if (PHOTO_SORT_ORDER === 'mtime') {
-        $times = [];
-        foreach ($files as $f) $times[$f] = @filemtime("$dir/$f") ?: 0;
-        usort($files, function ($a, $b) use ($times) {
-            return $times[$a] <=> $times[$b];
-        });
-    } else {
-        // Natural sort by filename, so groups like dp104_01, dp104_02,
-        // dp104_03 stay together and in order, followed by neo98_01, etc.
-        usort($files, function ($a, $b) {
-            return strnatcasecmp($a, $b);
-        });
-    }
+    // Natural sort by filename, so groups like dp104_01, dp104_02,
+    // dp104_03 stay together and in order, followed by neo98_01, etc.
+    usort($files, function ($a, $b) {
+        return strnatcasecmp($a, $b);
+    });
     $files = array_values($files);
 }
 
@@ -2887,11 +2840,11 @@ function image_cache_path($cacheDir, $filename, $variant, $srcPath) {
     return $path;
 }
 
-/** Is this the name of a file the gallery makes in a .gallery-cache (or made in an earlier version)? A picture or clip (32 hex digits and .jpg or .mp4), the capture
- *  dates (plain taken.json, taken2.json, taken3.json, taken4.json, and the guarded taken4.php now), which files are no picture (nopic1.php), what was read from the files (meta1.php), each with the note of a failed try or the temporary name of one being
+/** Is this the name of a file the gallery makes in a .gallery-cache? A picture or clip (32 hex digits and .jpg or .mp4), the capture
+ *  dates (taken4.php), which files are no picture (nopic1.php), what was read from the files (meta1.php), each with the note of a failed try or the temporary name of one being
  *  written. Nothing else in a folder of that name is the gallery's, so nothing else is ever deleted from it. */
 function cache_entry_is_gallery_made($name) {
-    return preg_match('/^(?:[0-9a-f]{32}\.(?:jpg|mp4)|taken[0-9]*\.(?:json|php)|nopic[0-9]*\.php|meta[0-9]*\.php)(?:\.failed|\.tmp[0-9a-f]+|\.[0-9a-f]{8}\.php)?$/D', (string) $name) === 1;
+    return preg_match('/^(?:[0-9a-f]{32}\.(?:jpg|mp4)|taken[0-9]*\.php|nopic[0-9]*\.php|meta[0-9]*\.php)(?:\.failed|\.tmp[0-9a-f]+|\.[0-9a-f]{8}\.php)?$/D', (string) $name) === 1;
 }
 
 /** The folders (as the gallery names them) whose .gallery-cache is a link: not used, not swept (see image_cache_path). */
@@ -2901,11 +2854,11 @@ function cache_link_folders($dir, $files) {
     return $out;
 }
 
-/** What a folder's .gallery-cache holds for its files, by name: [the names this gallery would make or read now (including capture dates
- *  and the file data), the names an unkeyed older version used => the keyed name they become]. $folderFiles are paths as the gallery
+/** What a folder's .gallery-cache holds for its files, by name: the names this gallery would make or read now (including capture dates
+ *  and the file data), as keys. $folderFiles are paths as the gallery
  *  knows them (relative to $dir). Shared by the clean-up (anything else is removed) and by the list of leftovers (see moved_in_leftovers). */
 function image_cache_expected_names($dir, $folderFiles, $imagickAvailable) {
-    $valid = []; $renamed = [];
+    $valid = [];
     foreach ($folderFiles as $file) {
         $ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
         $isHeic = in_array($ext, ['heic', 'heif'], true) && $imagickAvailable;
@@ -2916,13 +2869,12 @@ function image_cache_expected_names($dir, $folderFiles, $imagickAvailable) {
         $valid['nopic1.php'] = true;   // which files with a picture's name are no picture (see scan_not_a_picture)
         $valid[MEDIA_META_FILE] = true;   // what was read from the files: when taken, where (see media_meta_ensure)
         $valid[RENAME_FP_FILE] = true;   // the fingerprints of the photos that have settings, for the rename check (see items_rename_compute)
-        if (is_video_file($file)) { $valid[cache_name($file, 'preview2', $mtime) . '.mp4'] = true; $renamed[md5($file . '|preview2|' . $mtime) . '.mp4'] = cache_name($file, 'preview2', $mtime) . '.mp4'; }   // and its short clip (see video_preview_path)
+        if (is_video_file($file)) { $valid[cache_name($file, 'preview2', $mtime) . '.mp4'] = true; }   // and its short clip (see video_preview_path)
         foreach ($variants as $variant) {
             $valid[cache_name($file, $variant, $mtime) . '.jpg'] = true;
-            // (a picture an unkeyed pre-2.4.0 version made is no longer moved to its new name: it has no colour profile, so it is made again; see cache_name)
         }
     }
-    return [$valid, $renamed];
+    return $valid;
 }
 
 /**
@@ -2956,16 +2908,11 @@ function gc_image_cache($dir, $files, $imagickAvailable) {
         // A place from elsewhere on the server may also be shown by another gallery (an older copy still running there): its
         // thumbnails are named with that gallery's own key, so to this one they look like leftovers. Nothing is swept there.
         if (strpos(rtrim((string) (realpath($folderPath) ?: $folderPath), '/') . '/', $ownRoot) !== 0) continue;
-        [$valid, $renamed] = image_cache_expected_names($dir, $folderFiles, $imagickAvailable);
+        $valid = image_cache_expected_names($dir, $folderFiles, $imagickAvailable);
         foreach (scandir($cacheDir) as $entry) {
             if ($entry === '.' || $entry === '..') continue;
             // Only what the gallery makes there is ever deleted: a folder of this name may be the owner's own, with their own files in it.
             if (!cache_entry_is_gallery_made($entry) || is_link($cacheDir . '/' . $entry) || !is_file($cacheDir . '/' . $entry)) continue;
-            // LEGACY (see docs/LEGACY-REMOVAL.md): before 2.4.0 the names were an unkeyed md5; a made file under the old name is moved to the new one, not made again.
-            if (isset($renamed[$entry]) && $renamed[$entry] !== $entry) {
-                if (!file_exists($cacheDir . '/' . $renamed[$entry])) @rename($cacheDir . '/' . $entry, $cacheDir . '/' . $renamed[$entry]);
-                continue;
-            }
             // A video's "didn't work lately" note and a picture still being written belong to a current video.
             $base = preg_replace('/\.(failed|tmp[0-9a-f]*)$/', '', $entry);
             if ($base !== $entry && isset($valid[$base]) && ($base === $entry || time() - (int) @filemtime($cacheDir . '/' . $entry) < 21600)) continue;
@@ -3339,7 +3286,7 @@ function media_prepare_batch($dir, $files, $from, $budget, $step = 1, $again = f
     $total = count($files);
     $start = microtime(true);
     $made = 0; $failed = 0; $worked = 0; $read = 0; $unreadable = 0; $i = max(0, (int) $from); $step = max(1, (int) $step);
-    $records = []; $unmark = [];   // folderReal => [bare name => record], folderReal => [bare names whose old "read, nothing found" mark goes]
+    $records = [];   // folderReal => [bare name => record]
     $notPictures = [];   // folderReal => [bare name => real path] of photos whose pictures could not be made because the file is not a picture at all
     for (; $i < $total; $i += $step) {
         if ($worked > 0 && microtime(true) - $start > $budget) break;
@@ -3383,7 +3330,6 @@ function media_prepare_batch($dir, $files, $from, $budget, $step = 1, $again = f
             $records[$folderReal][$bare] = $rec;
             $read++;
             if ($rec['gs'] === 'unreadable') $unreadable++;
-            if ($again) $unmark[$folderReal][] = $bare;
         }
         if ($did) $worked++;
         if ($videoMade) { $i += $step; break; }   // (one video per call: the page asks again at once)
@@ -3400,57 +3346,8 @@ function media_prepare_batch($dir, $files, $from, $budget, $step = 1, $again = f
     }
     foreach ($records as $folderReal => $recs) {
         media_meta_store($folderReal, $recs);
-        if (!empty($unmark[$folderReal])) {
-            $names = $unmark[$folderReal];
-            items_update($folderReal, function (&$d) use ($names) {
-                foreach ($names as $n) {
-                    if (isset($d['items'][$n]) && empty($d['items'][$n]['location']) && empty($d['items'][$n]['locationCleared'])) unset($d['items'][$n]['gpsChecked']);
-                }
-            });
-        }
     }
     return ['next' => $i, 'total' => $total, 'made' => $made, 'failed' => $failed, 'worked' => $worked, 'read' => $read, 'unreadable' => $unreadable, 'done' => $i >= $total];
-}
-
-/** The short mark a gallery puts on the backups it makes (the end of their names), worked out from its install secret, so that it says which gallery made one
- *  without being the secret. '' while the gallery has no secret yet (nothing to tell it apart by). */
-function tidy_backup_id() {
-    $secret = install_secret();
-    return $secret === '' ? '' : substr(hash_hmac('sha256', 'tidy-backup', $secret), 0, 8);
-}
-
-/** The backups Tidy up made: every .gallery-items.before-tidy-<date>[-<mark>].php that is the gallery's own kind of file (a plain file with the guard line) in the
- *  folders that hold files, newest last. [['folder', 'file', 'at', 'bytes', 'owner' => 'this' | 'other' | 'unknown', 'id'], ...]. In the gallery's own folders every
- *  one is this gallery's. In a place from elsewhere (another gallery may show it too) it is this gallery's when it carries this gallery's mark, 'other' when it carries
- *  another's, and 'unknown' when it carries none (made before backups carried one). */
-function media_tidy_backups($dir, $files) {
-    $ownRoot = rtrim((string) (realpath($dir) ?: $dir), '/') . '/';
-    $mine = tidy_backup_id();
-    $reals = [];
-    foreach ($files as $file) $reals[containing_folder_real_path($dir, $file)] = ($slash = strrpos($file, '/')) === false ? '' : substr($file, 0, $slash);
-    $out = [];
-    foreach ($reals as $real => $folder) {
-        $inside = strpos(rtrim((string) (realpath($real) ?: $real), '/') . '/', $ownRoot) === 0;
-        foreach (glob($real . '/.gallery-items.before-tidy-*.php') ?: [] as $f) {
-            if (!preg_match('/^\.gallery-items\.before-tidy-\d{8}-\d{6}(?:-([0-9a-f]{8}))?\.php$/', basename($f), $m) || !is_file($f) || is_link($f) || !owned_head_ok($f, true)) continue;
-            $id = $m[1] ?? '';
-            $owner = ($inside || ($id !== '' && $id === $mine)) ? 'this' : ($id !== '' ? 'other' : 'unknown');
-            $out[] = ['folder' => $folder, 'file' => $f, 'at' => (int) @filemtime($f), 'bytes' => (int) @filesize($f), 'owner' => $owner, 'id' => $id];
-        }
-    }
-    usort($out, function ($a, $b) { return $a['at'] <=> $b['at'] ?: strcmp($a['file'], $b['file']); });
-    return $out;
-}
-
-/** Removes this gallery's Tidy up backups; with $others also those in places from elsewhere that are another gallery's or carry no mark (the owner has said no other gallery
- *  needs them). Only files named exactly like them with the gallery's guard line, never a link. [how many went, how many in places from elsewhere were left alone]. */
-function media_tidy_backups_delete($dir, $files, $others = false) {
-    $n = 0; $left = 0;
-    foreach (media_tidy_backups($dir, $files) as $b) {
-        if ($b['owner'] !== 'this' && !$others) { $left++; continue; }
-        if (@unlink($b['file'])) $n++;
-    }
-    return ['deleted' => $n, 'left' => $left];
 }
 
 /** What a person might want to look at in the media, in groups: [['key', 'title', 'hint', 'actionable', 'count', 'items' => [file, ...]], ...]
@@ -3460,7 +3357,7 @@ function media_attention($dir, $files) {
     static $memo = [];
     $key = count($files) . '|' . (string) ($files[0] ?? '') . '|' . (string) ($files[count($files) - 1] ?? '');
     if (isset($memo[$key])) return $memo[$key];
-    $g = ['notpicture' => [], 'unreadable' => [], 'unread' => [], 'legacy' => [], 'videoFailed' => [], 'videoMissing' => [], 'undated' => [], 'differs' => []];
+    $g = ['notpicture' => [], 'unreadable' => [], 'unread' => [], 'videoFailed' => [], 'videoMissing' => [], 'undated' => []];
     $ff = ffmpeg_binary() !== '';
     $byFolder = [];
     foreach ($files as $file) $byFolder[containing_folder_real_path($dir, $file)][] = $file;
@@ -3477,7 +3374,6 @@ function media_attention($dir, $files) {
                     if (($rec['gs'] ?? '') === 'unreadable') $g['unreadable'][] = $file;
                     if (($rec['t'] ?? null) === null) $g['undated'][] = $file;
                 }
-                if (!empty($entry['gpsChecked']) && empty($entry['location']) && empty($entry['locationCleared'])) $g['legacy'][] = $file;
             }
             if (is_video_file($file) && $ff) {
                 $vs = video_made_state($dir, $file);
@@ -3486,20 +3382,15 @@ function media_attention($dir, $files) {
             }
         }
     }
-    if (media_meta_enabled() && ENABLE_THUMBNAIL_CACHE) {
-        foreach (media_tidy_run($dir, $files, false, false)['rows'] as $row) foreach ($row['lists']['edited'] ?? [] as $x) $g['differs'][] = ($row['folder'] === '' ? '' : $row['folder'] . '/') . $x['name'];
-    }
     // [title, hint, to deal with (else for information), counted as "needs attention"]: files not read yet and videos not made yet are
     // to be done by the Prepare button, which is routine (every new photo is that until it is first shown), so they are listed but not counted.
     $meta = [
         'notpicture' => ['Pictures that could not be made', 'These are not pictures any program here can open (an empty file, a text file, a damaged one, or a file of another kind with a picture\'s name), so their tiles stay blank. Replace or delete them.', true, true],
         'unreadable' => ['Files that could not be read', 'The gallery could not get a capture date or location from these (a damaged file, or a kind it cannot read). They still show.', true, true],
         'unread' => ['Files not read yet', 'Prepare the rest reads them.', true, false],
-        'legacy' => ['Old "nothing found" marks', 'An earlier version looked at these and found no location; they are left alone. Tidy up and Read everything again deal with them.', true, true],
         'videoFailed' => ['Videos ffmpeg could not make pictures for', 'Not tried again for six hours.', true, true],
         'videoMissing' => ['Videos without a poster frame yet', 'Prepare the rest makes them.', true, false],
         'undated' => ['Files with no capture date', 'They are ordered by when the file was changed. Nothing to fix: screenshots, downloads and some videos carry no date.', false, false],
-        'differs' => ['Saved locations that differ from their file', 'Yours, kept as they are. Tidy up would not touch them in its careful mode.', false, false],
     ];
     $groups = []; $attention = 0;
     foreach ($meta as $k => [$title, $hint, $actionable, $counted]) {
@@ -3517,37 +3408,6 @@ function render_media_group_html($grp) {
     foreach ($grp['items'] as $file) $out .= '<li><a href="' . admin_find_href($file) . '" title="Show it in its folder">' . $esc($file) . '</a></li>';
     if ($grp['count'] > count($grp['items'])) $out .= '<li class="muted">and ' . number_format($grp['count'] - count($grp['items'])) . ' more</li>';
     return $out . '</ul></details>';
-}
-
-/** The "Backups from Tidy up" line of the Prepare media panel, as HTML; empty when there are none. */
-function render_media_backups_html($backups) {
-    if (!$backups) return '';
-    $e = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
-    $fmt = function ($t) { return gmdate('j M Y', $t); };
-    $range = function ($list) use ($fmt) { $ts = array_column($list, 'at'); $a = min($ts); $z = max($ts); return $fmt($a) === $fmt($z) ? $fmt($a) : $fmt($a) . ' to ' . $fmt($z); };
-    $mine = array_values(array_filter($backups, function ($b) { return $b['owner'] === 'this'; }));
-    $others = array_values(array_filter($backups, function ($b) { return $b['owner'] !== 'this'; }));
-    $button = '<button type="button" class="secondary media-backups-delete">Delete the backups&hellip;</button> <span class="media-backups-out" aria-live="polite"></span>';
-    if ($mine) {
-        $folders = []; foreach ($mine as $b) $folders[$b['folder']] = true;
-        $html = '<p class="hint media-backups-line"><strong>' . count($mine) . ' backup' . (count($mine) === 1 ? '' : 's') . ' from Tidy up</strong> (the folders\' data as it was before, in ' . count($folders) . ' folder' . (count($folders) === 1 ? '' : 's') . ', ' . $range($mine) . '). Keep them until you have looked through the gallery. ' . $button . '</p>';
-    } else {
-        $html = '<p class="hint media-backups-line">No Tidy up backups of this gallery. ' . $button . '</p>';
-    }
-    if ($others) {
-        $by = []; foreach ($others as $b) $by[$b['folder']][] = $b;
-        $lines = [];
-        foreach ($by as $folder => $list) {
-            $marks = array_values(array_unique(array_column($list, 'id'))); sort($marks);
-            $who = implode(', ', array_map(function ($m) { return $m === '' ? 'no mark' : 'mark ' . $m; }, $marks));
-            $kb = array_sum(array_column($list, 'bytes')) / 1024;
-            $lines[] = $e($folder === '' ? '(top level)' : $folder) . ': ' . count($list) . ' (' . $range($list) . ', ' . ($kb < 10 ? number_format($kb, 1) : number_format($kb)) . ' KB, ' . $who . ')';
-        }
-        $n = count($others);
-        $html .= '<div class="media-backups-others-box"><p class="hint">' . $n . ' more backup' . ($n === 1 ? '' : 's') . ' lie' . ($n === 1 ? 's' : '') . ' in places from elsewhere on the server: another gallery\'s, or made before backups carried a mark. The button above leaves ' . ($n === 1 ? 'it' : 'them') . ' alone. '
-            . implode('; ', $lines) . '.</p><p><label class="check"><input type="checkbox" class="media-backups-others"> Also delete these (no other gallery needs them)</label></p></div>';
-    }
-    return $html;
 }
 
 /** Everything Prepare media's list says, one row per folder that has files: the folder, its files, how many photos have their tile pictures, and
@@ -3892,10 +3752,10 @@ function moved_in_leftovers($dir, $files) {
         $cacheDir = $f['real'] . '/.gallery-cache';
         if (!is_dir($cacheDir) || is_link($cacheDir)) continue;
         if (strpos(rtrim((string) (realpath($f['real']) ?: $f['real']), '/') . '/', $ownRoot) === 0) continue;   // (a folder inside the gallery's own folder is tidied by the clean-up itself)
-        [$valid, $renamed] = image_cache_expected_names($dir, $f['files'], $imagick);
+        $valid = image_cache_expected_names($dir, $f['files'], $imagick);
         $names = []; $b = 0;
         foreach (scandir($cacheDir) ?: [] as $entry) {
-            if (!preg_match('/^[0-9a-f]{32}\.(jpg|mp4)$/', $entry) || isset($valid[$entry]) || isset($renamed[$entry])) continue;
+            if (!preg_match('/^[0-9a-f]{32}\.(jpg|mp4)$/', $entry) || isset($valid[$entry])) continue;
             $path = $cacheDir . '/' . $entry;
             if (!is_file($path) || is_link($path)) continue;
             $names[] = $entry; $b += (int) @filesize($path);
@@ -3931,77 +3791,6 @@ function moved_in_remove_leftovers($dir, $files) {
         }
     }
     return ['count' => $n, 'bytes' => $bytes];
-}
-
-/* -----------------------------------------------------------------------
- * The plain capture-dates files. Every release up to 2.6.4 kept the dates used for the date order in .gallery-cache/taken3.json (and taken.json and taken2.json before it):
- * plain JSON that holds the name of every file in the folder. 2.6.6 keeps them in the guarded taken4.php. Looking at a folder removes the old file when the order is by
- * date, and the thumbnail clean-up when the cache is on, in the gallery's own folders; what those never reach (the cache off with the order by name, and a place from
- * elsewhere on the server, which is never swept) is named in Health, and removed by its button.
- * ----------------------------------------------------------------------- */
-
-/** The names the capture dates were kept under before taken4.php (plain JSON, so each can be read by its address where the web server has no rule for .gallery- names). */
-function old_dates_names() { return ['taken.json', 'taken2.json', 'taken3.json', 'taken4.json']; }
-
-/** How many folders the look for the old capture-date files goes through at most. */
-function old_dates_ceiling() { return max(10, SCAN_MAX_FOLDERS * 10); }
-
-/** Every folder under $realDir (and itself) as ['real', 'rel'], not following a link and leaving out dot folders and the ones the scan skips, at most $budget of them. */
-function old_dates_walk($realDir, $rel, array &$out, &$budget) {
-    if ($budget <= 0 || microtime(true) > (float) ($GLOBALS['__old_dates_until'] ?? PHP_INT_MAX)) { $GLOBALS['__old_dates_cut'] = true; return; }   // (a folder is left unlooked at: the Health row says the look was cut short)
-    $budget--;
-    $out[] = ['real' => $realDir, 'rel' => $rel];
-    foreach (@scandir($realDir) ?: [] as $e) {
-        if ($e === '.' || $e === '..' || $e[0] === '.' || in_array($e, SCAN_SKIP_FOLDERS, true)) continue;
-        $p = $realDir . '/' . $e;
-        if (is_link($p) || !is_dir($p)) continue;
-        old_dates_walk($p, $rel === '' ? $e : $rel . '/' . $e, $out, $budget);
-    }
-}
-
-/** The old plain capture-dates files in the folders of $files [['path', 'folder' (as the gallery names it, '' for the main page), 'elsewhere' (a place from elsewhere on the server), 'bytes'], ...].
- *  Regular files only: a link by that name is never counted or followed. */
-function old_dates_leftovers($dir, $files) {
-    $ownRoot = rtrim((string) (realpath($dir) ?: $dir), '/') . '/';
-    $GLOBALS['__old_dates_cut'] = false; $GLOBALS['__old_dates_until'] = microtime(true) + 2.5;   // (a look that takes longer than that stops there and says so: a very large tree)
-    $found = [];
-    // The folders that hold files that are shown, and also the folders that hold none now (emptied, or only things that are no pictures): the old file in one of those
-    // is as readable by its address as any other. Folders are walked the way the scan walks them (never a link, never a dot folder), up to the scan's own ceiling.
-    $folders = []; $seen = [];
-    foreach (moved_in_folders($dir, $files) as $f) { $folders[] = $f; $seen[(string) (realpath($f['real']) ?: $f['real'])] = true; }
-    $budget = old_dates_ceiling(); $walked = [];   // (ten times what the gallery shows on one visit: a gallery just over the limit is looked through whole, and only a tree far beyond it is cut short)
-    old_dates_walk((string) (realpath($dir) ?: $dir), '', $walked, $budget);
-    foreach (gallery_mounts() as $name => $real) {
-        $name = (string) $name;
-        if ($name === '' || strpbrk($name, "/\\") !== false || !is_dir($real) || is_link($real)) continue;
-        old_dates_walk((string) (realpath($real) ?: $real), $name, $walked, $budget);
-    }
-    $GLOBALS['__old_dates_looked'] = count($walked);
-    foreach ($walked as $w) {
-        if (isset($seen[$w['real']])) continue;
-        $seen[$w['real']] = true; $folders[] = ['real' => $w['real'], 'rel' => $w['rel'], 'files' => []];
-    }
-    foreach ($folders as $f) {
-        $cacheDir = $f['real'] . '/.gallery-cache';
-        if (!is_dir($cacheDir) || is_link($cacheDir)) continue;
-        $elsewhere = strpos(rtrim((string) (realpath($f['real']) ?: $f['real']), '/') . '/', $ownRoot) !== 0;
-        foreach (old_dates_names() as $name) {
-            $path = $cacheDir . '/' . $name;
-            if (is_file($path) && !is_link($path)) $found[] = ['path' => $path, 'folder' => $f['rel'], 'elsewhere' => $elsewhere, 'bytes' => (int) @filesize($path)];
-        }
-    }
-    return $found;
-}
-
-/** Takes them away: the ones in the gallery's own folders, and those in places from elsewhere only when $alsoElsewhere (the owner said no other gallery needs them).
- *  The list is worked out here, now, never taken from the request. [removed, left]. */
-function old_dates_remove($dir, $files, $alsoElsewhere) {
-    $n = 0; $left = 0;
-    foreach (old_dates_leftovers($dir, $files) as $e) {
-        if ($e['elsewhere'] && !$alsoElsewhere) { $left++; continue; }
-        if (@unlink($e['path'])) $n++; else $left++;
-    }
-    return [$n, $left];
 }
 /* -----------------------------------------------------------------------
  * GROUPING: discover qualifying .md files, extract {group:}/{photos:}
@@ -6340,7 +6129,22 @@ function passkey_admin_action($action) {
         if ($cid === '' || !$cver) admin_json_exit(['ok' => false, 'text' => $cwhy === 'not verified' ? 'Your device didn\'t check that it was you, so nothing was confirmed.' : 'That didn\'t confirm it: try again.']);
         session_regenerate_id(true);   // (a new session id, as at a sign-in: a copy of this session's cookie taken earlier stays unproven)
         $_SESSION['signin_fresh'] = time();
+        if (($_POST['purpose'] ?? '') === 'code') $_SESSION['code_ok'] = time();   // (a confirm made for a code, and for nothing else, lets one code be made: see passkey_code_make)
         admin_json_exit(['ok' => true, 'text' => 'Confirmed.']);
+    }
+    // Sign in another device: one code, after a Confirm it's you made for it (a passkey, the device checking the person) in the last two minutes.
+    if ($action === 'passkey_code_make') {
+        if ($why !== '' || !passkeys_read()['keys']) admin_json_exit(['ok' => false, 'text' => $why !== '' ? $why : 'Add a passkey first: a code is made after you confirm it\'s you with one.']);
+        $ok = is_int($_SESSION['code_ok'] ?? null) && time() - $_SESSION['code_ok'] <= 120 && $_SESSION['code_ok'] <= time();
+        if (!$ok) passkey_needs_confirm('Confirm it\'s you with a passkey first.');
+        unset($_SESSION['code_ok']);   // (one confirm, one code)
+        $made = signin_code_make();
+        if ($made === null) admin_json_exit(['ok' => false, 'text' => data_write_failure_text('the gallery\'s folder')]);
+        admin_json_exit(['ok' => true, 'code' => $made[0], 'left' => $made[1] - time()]);
+    }
+    if ($action === 'passkey_code_cancel') {
+        signin_code_cancel();
+        admin_json_exit(['ok' => true, 'text' => 'Code ended.']);
     }
     if ($action === 'passkey_reg_begin') {
         if ($why !== '') admin_json_exit(['ok' => false, 'text' => $why]);
@@ -6394,14 +6198,79 @@ function passkey_admin_action($action) {
 
 /** The one step every owner sign-in ends in (the admin password at ?admin or at ?reveal, or a passkey): a fresh admin session (a new id), the
  *  browser's token, the lockout cleared, and the time of the sign-in (owner_signin_is_fresh). */
-function owner_signin_complete($dir, $verified = true) {   // ($verified: false for a passkey the device let through without checking the person)
+function owner_signin_complete($dir, $verified = true, $byCode = false) {   // ($verified: false for a passkey the device let through without checking the person)
     admin_start_session();
     session_regenerate_id(true);
     $_SESSION['admin_auth'] = admin_session_marker();
     if ($verified) $_SESSION['signin_fresh'] = time(); else unset($_SESSION['signin_fresh']);
     login_throttle_record_success($dir, 'admin', client_ip());
-    set_admin_reveal_cookie();
+    set_admin_reveal_cookie(null, $byCode);
     admin_session_bind(true);
+}
+/* -----------------------------------------------------------------------
+ * Sign in another device with a code. For a browser where passkeys can't be used (a car's browser, an older computer): on a device that is
+ * signed in, Settings > Signing in > Sign in another device asks Confirm it's you (a passkey, the device checking the person), then shows six
+ * digits. Typed into the sign-in box on the other browser within 30 seconds, they sign it in as the owner, once, for four hours (not renewed by
+ * use, whatever "Stay signed in" says). Only one code lives at a time (a new one ends the old one), five wrong tries from anywhere end it, and
+ * each try counts against that address's sign-in throttle as a wrong password does. An admin password has a letter in it, so six digits typed
+ * into the box are always a code, never a password. The code is kept only as a keyed hash (the install's secret), in a guarded data file.
+ * ----------------------------------------------------------------------- */
+
+/** How long a code lasts (seconds), how many wrong tries end it, and how long a browser it signs in stays signed in (hours). Functions, not
+ *  constants: a route can answer before this part of the file has run. */
+function signin_code_seconds() { return 30; }
+function signin_code_tries() { return 5; }
+function signin_code_hours() { return 4; }
+
+function signin_code_path() {
+    return __DIR__ . '/.gallery-signin-code.php';
+}
+
+/** Is what was typed into the sign-in box shaped like a code (six digits)? */
+function signin_code_shape($typed) {
+    return is_string($typed) && preg_match('/^[0-9]{6}$/D', $typed) === 1;
+}
+
+function signin_code_hash($code) {
+    return hash_hmac('sha256', 'signin-code|' . $code, install_secret(true));
+}
+
+/** A new code, replacing any other: [the six digits, when it ends], or null when it could not be kept (the folder is not writable). */
+function signin_code_make() {
+    if (install_secret(true) === '') return null;
+    $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+    $exp = time() + signin_code_seconds();
+    $rec = ['h' => signin_code_hash($code), 'exp' => $exp, 'tries' => 0];
+    $before = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = false;
+    json_file_update(signin_code_path(), [], function (&$d) use ($rec) { $d = $rec; });
+    $failed = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $before || $failed;
+    return $failed ? null : [$code, $exp];
+}
+
+/** Ends the code that is waiting, if there is one. */
+function signin_code_cancel() {
+    if (is_file(signin_code_path()) && !is_link(signin_code_path())) json_file_update(signin_code_path(), [], function (&$d) { $d = []; });
+}
+
+/** Does $typed match the code that is waiting? A match uses it up; a wrong one counts against it (the fifth ends it); an ended one is
+ *  cleared. Under the data file's lock, so two tries at once can't both use one code. */
+function signin_code_take($typed) {
+    if (!signin_code_shape($typed) || !is_file(signin_code_path()) || is_link(signin_code_path())) return false;
+    $ok = false;
+    json_file_update(signin_code_path(), [], function (&$d) use ($typed, &$ok) {
+        if (!is_string($d['h'] ?? null) || (int) ($d['exp'] ?? 0) <= time() || (int) ($d['tries'] ?? 0) >= signin_code_tries()) { $d = []; return; }
+        if (hash_equals($d['h'], signin_code_hash($typed))) { $ok = true; $d = []; return; }
+        $d['tries'] = (int) ($d['tries'] ?? 0) + 1;
+        if ($d['tries'] >= signin_code_tries()) $d = [];
+    });
+    return $ok;
+}
+
+/** Is a code waiting now? [true, when it ends] or [false, 0]: for the owner's page only. */
+function signin_code_waiting() {
+    $d = is_file(signin_code_path()) ? json_file_read(signin_code_path(), []) : [];
+    $live = is_string($d['h'] ?? null) && (int) ($d['exp'] ?? 0) > time() && (int) ($d['tries'] ?? 0) < signin_code_tries();
+    return [$live, $live ? (int) $d['exp'] : 0];
 }
 /* -----------------------------------------------------------------------
  * Passwords at rest. The settings file keeps each password as a bcrypt hash
@@ -6433,7 +6302,7 @@ function password_for_storage($plain) {
  *  file (.gallery-secret.php, answers 404 like the others). It keys four
  *  things only: the names of the thumbnails and clips, the cookies of people
  *  on a share link (and of Preview as a link), every Only me photo's own
- *  address, and the mark on Tidy up's backups. (Sign-ins are stored tokens
+ *  address, and the passkey sign-in challenges. (Sign-ins are stored tokens
  *  and do not use it.) $create makes it if it
  *  doesn't exist; without it, a missing secret is just ''. A file that is
  *  there but holds no key is never replaced (a new key would change every
@@ -6547,7 +6416,7 @@ function browser_lookup($reset = false) {
             return $found;
         }
     }
-    if ($now - (int) ($r['seen'] ?? 0) >= 3600 && !headers_sent()) {
+    if ($now - (int) ($r['seen'] ?? 0) >= 3600 && !headers_sent() && empty($r['code'])) {   // (a code's sign-in is not renewed by use: see browser_issue)
         $days = browser_days($r['kind']); $exp = $now + ($days >= 1 ? $days * 86400 : 86400);
         json_file_update(browsers_path(), [], function (&$d) use ($h, $now, $exp) { if (isset($d[$h])) { $d[$h]['seen'] = $now; $d[$h]['exp'] = $exp; } });
         if ($days >= 1) browser_cookie($c, $exp);
@@ -6558,17 +6427,19 @@ function browser_lookup($reset = false) {
 /** A new token for this browser, after a sign-in or a password change. $stored is passed only then. This browser's earlier token goes (it is
  *  listed as signed in again); expired ones and ones made under another password are moved to the ended list by browser_housekeeping();
  *  at most sixty are kept (the most recently used), and ten of the one-hour tokens a script makes. */
-function browser_issue($kind, $stored = null, $viaScript = false) {
+function browser_issue($kind, $stored = null, $viaScript = false, $byCode = false) {
     $marker = browser_marker($kind, $stored);
     if ($marker === '') return;
     install_secret(true);   // (the key the made files' names use; made at the first sign-in)
     $days = browser_days($kind); $now = time(); $exp = $now + ($days >= 1 ? $days * 86400 : 86400);
     if ($viaScript) $exp = min($exp, $now + 3600);   // (a request that carried the password itself, not a person at a browser: an hour is plenty)
+    if ($byCode) $exp = $now + signin_code_hours() * 3600;   // (a browser signed in with a code: four hours from now, and not renewed by use)
     $token = bin2hex(random_bytes(32));
     $old = is_string($_COOKIE[REVEAL_COOKIE_NAME] ?? null) ? hash('sha256', $_COOKIE[REVEAL_COOKIE_NAME]) : '';
     $label = browser_label(); $ip = client_ip(); $cc = $viaScript ? '' : geo_country($ip); $newHash = hash('sha256', $token);
     $replaced = null;
     $rec = ['kind' => $kind, 'made' => $now, 'seen' => $now, 'exp' => $exp, 'label' => $label, 'pw' => $marker];
+    if ($byCode) $rec['code'] = true;
     $rec += $viaScript ? ['via' => 'script'] : ['lab0' => $label, 'lab' => $label, 'ip' => $ip, 'n' => 1, 'nets' => [signin_net_key($ip) => $now], 'peak' => 1, 'peakAt' => $now, 'ccs' => $cc !== '' ? [$cc] : [], 'flags' => []];
     json_file_update(browsers_path(), [], function (&$d) use ($newHash, $rec, $old, $viaScript, &$replaced) {
         if ($old !== '' && isset($d[$old])) { $replaced = $d[$old]; unset($d[$old]); }
@@ -6582,7 +6453,7 @@ function browser_issue($kind, $stored = null, $viaScript = false) {
     });
     if (!$viaScript) signin_history_append(substr($newHash, 0, 12), ['t' => $now, 'ip' => $ip, 'cc' => $cc, 'ua' => text_clip((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 300), 'e' => 'signin']);
     if (is_array($replaced)) signin_ended_add(substr($old, 0, 12), $replaced, 'again');
-    browser_cookie($token, $days >= 1 ? $exp : 0);
+    browser_cookie($token, $days >= 1 || $byCode ? $exp : 0);
     $_COOKIE[REVEAL_COOKIE_NAME] = $token;   // (so the rest of this request already is that browser)
     browser_lookup(true);
     if ($stored === null) browser_housekeeping();   // (not right after a password was set or changed: the constants still hold the old value, which would make the token just made look old)
@@ -6600,7 +6471,6 @@ function browser_revoke_current() {
     // A share link's cookie (or a link preview's) in this browser is ignored while the owner is signed in and takes over the moment they sign out, so the gallery would look
     // different from what the owner just had (a link that shows only some folders hides the rest). Signing out as the owner forgets them: the page afterwards is the public gallery.
     if ($wasOwner) { gallery_cookie_expire(LINK_COOKIE_NAME, 'Lax'); gallery_cookie_expire(PREVIEW_COOKIE_NAME, 'Lax'); gallery_cookie_expire(LINK_NAV_COOKIE_NAME, 'Lax'); unset($_COOKIE[LINK_COOKIE_NAME], $_COOKIE[PREVIEW_COOKIE_NAME], $_COOKIE[LINK_NAV_COOKIE_NAME]); }
-    legacy_stay_forget();
     browser_lookup(true);
 }
 
@@ -6617,7 +6487,7 @@ function browser_rows() {
         $id = substr((string) $h, 0, 12);
         $rows[] = ['id' => $id, 'kind' => $r['kind'], 'label' => (string) ($r['label'] ?? ''), 'lab' => signin_real_label($r), 'made' => (int) ($r['made'] ?? 0), 'seen' => (int) ($r['seen'] ?? 0), 'exp' => (int) $r['exp'],
             'ip' => (string) ($r['ip'] ?? ''), 'n' => (int) ($r['n'] ?? 0), 'peak' => (int) ($r['peak'] ?? 0), 'peakAt' => (int) ($r['peakAt'] ?? 0), 'size' => signin_history_size($id),
-            'ccs' => array_values((array) ($r['ccs'] ?? [])), 'flags' => browser_flags_of($r), 'current' => $me !== null && $me['hash'] === $h];
+            'ccs' => array_values((array) ($r['ccs'] ?? [])), 'flags' => browser_flags_of($r), 'current' => $me !== null && $me['hash'] === $h, 'code' => !empty($r['code'])];
     }
     usort($rows, fn ($a, $b) => $b['seen'] <=> $a['seen']);
     return $rows;
@@ -6635,42 +6505,11 @@ function browser_cancel($id, $allOthers = false) {
     return count($gone);
 }
 
-/* LEGACY (see docs/LEGACY-REMOVAL.md): the "stay signed in" token of 2.3.2 lived in its own cookie and file (.gallery-stay.php). A
- * browser that still holds one is signed in by it once more and given a token of the new kind. */
-function legacy_stay_path() {
-    return __DIR__ . '/.gallery-stay.php';
-}
-
-/** True (and the old token used up) when this request carries a good 2.3.2 stay-signed-in token. */
-function legacy_stay_take() {
-    if (ADMIN_STAY_SIGNED_IN_DAYS < 1 || ADMIN_PASSWORD === '') return false;
-    $c = $_COOKIE[ADMIN_STAY_COOKIE_NAME] ?? '';
-    if (!is_string($c) || !preg_match('/^[0-9a-f]{64}$/', $c)) return false;
-    $h = hash('sha256', $c);
-    $r = json_file_read(legacy_stay_path(), [])[$h] ?? null;
-    if (!is_array($r) || (int) ($r['exp'] ?? 0) <= time() || !hash_equals(admin_session_marker(), (string) ($r['pw'] ?? ''))) return false;
-    legacy_stay_forget();
-    return true;
-}
-
-/** Ends the 2.3.2 stay token this request carries, if any (its record and its cookie). */
-function legacy_stay_forget() {
-    $c = $_COOKIE[ADMIN_STAY_COOKIE_NAME] ?? '';
-    if (is_string($c) && preg_match('/^[0-9a-f]{64}$/', $c) && is_file(legacy_stay_path())) {
-        $h = hash('sha256', $c);
-        json_file_update(legacy_stay_path(), [], function (&$d) use ($h) { unset($d[$h]); });
-    }
-    if ($c !== '') gallery_cookie_expire(ADMIN_STAY_COOKIE_NAME, 'Strict');
-}
-
-/** The session is gone but the owner's token is good (or a 2.3.2 one is, and is swapped for a new one): sign in again without the password. */
+/** The session is gone but the owner's token is good: sign in again without the password. */
 function browser_owner_may_resume() {
     if (ADMIN_STAY_SIGNED_IN_DAYS < 1) return false;
     $b = browser_lookup();
-    if ($b !== null) return $b['kind'] === 'owner';
-    if (!legacy_stay_take()) return false;
-    browser_issue('owner');
-    return true;
+    return $b !== null && $b['kind'] === 'owner';
 }
 
 /** The path this gallery's cookies are kept to: the folder the script is installed in ("/trip" for /trip/index.php, so a blog or another
@@ -6689,11 +6528,9 @@ function gallery_cookie_path() {
     return $path;
 }
 
-/** Ends a cookie: expired on the gallery's own path and on "/" (where every cookie was kept before 2.4.0, and where a browser may still hold one). */
+/** Ends a cookie (on the gallery's own path, where it was made). */
 function gallery_cookie_expire($name, $sameSite) {
-    foreach (array_unique([gallery_cookie_path(), '/']) as $path) {
-        setcookie($name, '', ['expires' => 1, 'path' => $path, 'secure' => is_https_request(), 'httponly' => true, 'samesite' => $sameSite]);
-    }
+    setcookie($name, '', ['expires' => 1, 'path' => gallery_cookie_path(), 'secure' => is_https_request(), 'httponly' => true, 'samesite' => $sameSite]);
 }
 
 /** Starts (or resumes) the PHP session used to carry the admin CSRF
@@ -6774,14 +6611,10 @@ function login_return_query() {
 }
 
 /** The password typed into the sign-in form, or null if this request isn't that form being sent. The box is called
- *  lens (nothing to do with passwords or codes, so nothing for a password manager to recognise); access_code (the name before 2.6.6) and
- *  login_password (older still) are still read, for scripts, old bookmarks and pages already open. */
+ *  lens (nothing to do with passwords or codes, so nothing for a password manager to recognise). A line break in it (a paste) is dropped. */
 function login_form_password() {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') return null;
-    foreach (['lens', 'access_code', 'login_password'] as $name) {
-        if (isset($_POST[$name]) && is_string($_POST[$name])) return $name !== 'login_password' ? str_replace(["\r", "\n"], '', $_POST[$name]) : $_POST[$name];
-    }
-    return null;
+    return isset($_POST['lens']) && is_string($_POST['lens']) ? str_replace(["\r", "\n"], '', $_POST['lens']) : null;
 }
 
 function render_login_page($heading, $blurb, $error = '') {
@@ -6955,11 +6788,11 @@ function render_https_required_page() {
 /** Makes sure this browser carries the owner's token, on every authenticated admin request: it is how a valid admin login lets the owner
  *  see their own private items (in the admin's thumbnails and when browsing the plain gallery). $password is passed only right after the
  *  password was just set or changed, when the constant still holds the old value: that always makes a new token. */
-function set_admin_reveal_cookie($password = null) {
+function set_admin_reveal_cookie($password = null, $byCode = false) {
     if (ADMIN_PASSWORD === '' && $password === null) return;
     $b = browser_lookup();
     if ($password === null && $b !== null && $b['kind'] === 'owner') return;   // (already the owner's; its end slides with use)
-    browser_issue('owner', $password, $password === null && (isset($_SERVER['PHP_AUTH_PW']) || isset($_SERVER['PHP_AUTH_USER'])) && !(session_status() === PHP_SESSION_ACTIVE && admin_session_authed()));
+    browser_issue('owner', $password, $password === null && (isset($_SERVER['PHP_AUTH_PW']) || isset($_SERVER['PHP_AUTH_USER'])) && !(session_status() === PHP_SESSION_ACTIVE && admin_session_authed()), $byCode);
 }
 
 /** Normalizes a stored restriction value to exactly "inherit", "public",
@@ -7079,8 +6912,7 @@ function folder_own_gallery_cached($dir, $folderRel, $reset = false) {
 
 /** Is any folder (or collection) a "Gallery of its own", by its own mark or because it is Unlisted? Worked out from the folders themselves, once a request, from settings
  *  files the page has read already to decide what a visitor may see (they are shared: folder_items_memo), so a folder copied in from another gallery, restored from a
- *  backup or edited by hand counts at once, with no note to keep in step. A gallery that uses none, or none that this visitor can be shown, sets no cookie and changes no header. (Versions up to 2.6.7 read a note
- *  in the gallery's own settings file instead, `ownGalleries`; it is still written, for them, and no longer read.) */
+ *  backup or edited by hand counts at once, with no note to keep in step. A gallery that uses none, or none that this visitor can be shown, sets no cookie and changes no header. */
 function own_galleries_in_use($dir) {
     static $in = null;
     if ($in !== null) return $in;
@@ -7497,18 +7329,18 @@ function link_find_by_alias($data, $token) {
     return $found;
 }
 
-/** True for an address that looks like a name of the owner's own; a random code is 8 letters and digits (16 before 2.6.6) with a capital among them. */
+/** True for an address that looks like a name of the owner's own; a random code is 8 letters and digits with a capital among them. */
 function link_address_is_custom($name) {
     $name = (string) $name;
-    return !(preg_match('/^(?:[A-Za-z0-9]{8}|[A-Za-z0-9]{16})$/', $name) === 1 && preg_match('/[A-Z]/', $name) === 1);
+    return !(preg_match('/^[A-Za-z0-9]{8}$/', $name) === 1 && preg_match('/[A-Z]/', $name) === 1);
 }
 
-/** An address as it is shown in the log: a name of your own whole, a random code as its first four and last four characters (the first two and last
- *  two of an 8-character one, so the full address is never on the page). */
+/** An address as it is shown in the log: a name of your own whole, a random code as its first two and last two characters (so the full address is
+ *  never on the page). */
 function link_address_label($name, $custom) {
     $name = (string) $name;
     if ($custom || strlen($name) < 8) return $name;
-    return strlen($name) === 8 ? substr($name, 0, 2) . '…' . substr($name, -2) : substr($name, 0, 4) . '…' . substr($name, -4);
+    return substr($name, 0, 2) . '…' . substr($name, -2);
 }
 
 /** Counts one use of a kept address (how many times, and when last), so the owner can tell whether it can go. */
@@ -7560,8 +7392,7 @@ function link_state($l, $now = null) {
 function link_is_live($l, $now = null) { return in_array(link_state($l, $now), ['active', 'used_up'], true); }
 
 /* The public address's log. It is kept in the visitor log like a link's, under the fixed source id PUBLIC_LOG_ID. It is never a link
- * anyone can use: nothing looks it up by address or by cookie. (Versions before 2.6.6 kept a stand-in record for it in the links file;
- * Tidy up removes it.) */
+ * anyone can use: nothing looks it up by address or by cookie. */
 function link_is_public_log($l) { return is_array($l) && ($l['kind'] ?? '') === 'public'; }
 
 /** Who the server notes deliveries for, and whose page reports to the log: someone on a share link (under that link). Never the owner, a link being previewed, or when the log can't be kept here. */
@@ -8261,7 +8092,7 @@ function public_download_folder_covers($file) {
 }
 
 /** Is downloading switched on for the folder at this path? The list in the settings holds folders by their hidden id (so renaming or moving a folder keeps its switch, as it keeps a link's);
- *  a path in it (what an older version wrote) still counts, until the owner next opens the admin and it is changed to an id. A folder whose id a copy also carries is left out: the id points at nothing. */
+ *  a path in it (a folder that could not be given an id: it is not writable) counts too. A folder whose id a copy also carries is left out: the id points at nothing. */
 function public_download_folder_on($folderPath) {
     if (!PUBLIC_DOWNLOAD_FOLDERS) return false;
     if (in_array($folderPath, PUBLIC_DOWNLOAD_FOLDERS, true)) return true;
@@ -8782,7 +8613,6 @@ function folder_display_meta($dir, $folderRel) {
     $d = items_read(resolve_real_path($dir, $folderRel));
     $cover = is_string($d['cover'] ?? null) && $d['cover'] !== '' ? $d['cover'] : null;   // (a photo's name, or its path inside this folder when the photo is in a folder under it)
     if ($cover === null && is_string($d['coverFollowId'] ?? null) && preg_match('/^[0-9a-f]{12}$/D', $d['coverFollowId']) === 1) $cover = 'followid:' . $d['coverFollowId'];   // (the cover of a folder directly under it, kept by that folder's hidden id so renaming it keeps the choice)
-    if ($cover === null && is_string($d['coverFollow'] ?? null) && $d['coverFollow'] !== '' && strpbrk($d['coverFollow'], "/\\") === false) $cover = 'follow:' . $d['coverFollow'];   // (the same, as an older version kept it: by the folder's name)
     return [
         'label' => is_string($d['displayName'] ?? null) ? $d['displayName'] : '',
         'cover' => $cover,
@@ -8793,8 +8623,7 @@ function folder_display_meta($dir, $folderRel) {
 }
 
 /** Orders sibling folder names: an explicit admin-set position first
- *  (ascending), everything else after in natural order — by name, or by
- *  folder mtime when PHOTO_SORT_ORDER says so. */
+ *  (ascending), everything else after in natural order, by name. */
 function order_folder_children($dir, $prefix, $names) {
     $names = array_map('strval', array_values((array) $names));   // (names come from array keys, where a name of digits is a number: they are given back as text, so a strict comparison with a name never misses one)
     $meta = [];
@@ -8807,11 +8636,6 @@ function order_folder_children($dir, $prefix, $names) {
         if ($oa !== null && $ob !== null && $oa !== $ob) return $oa <=> $ob;
         if ($oa !== null && $ob === null) return -1;
         if ($oa === null && $ob !== null) return 1;
-        if (PHOTO_SORT_ORDER === 'mtime') {
-            $ma = @filemtime(resolve_real_path($dir, $prefix . $a)) ?: 0;
-            $mb = @filemtime(resolve_real_path($dir, $prefix . $b)) ?: 0;
-            if ($ma !== $mb) return $ma <=> $mb;
-        }
         return strnatcasecmp($a, $b);
     });
     return $names;
@@ -8877,6 +8701,18 @@ function run_reveal_route($dir) {
     $attempting = $formPass !== null || isset($_SERVER['PHP_AUTH_USER']) || isset($_SERVER['PHP_AUTH_PW']);
     if ($attempting && (!login_throttle_allows($dir, 'reveal', $ip) || !login_throttle_allows($dir, 'admin', $ip))) {
         render_lockout_page('Out of focus for a moment', 'Too many tries from your connection. Hold still for a moment.', max(login_throttle_wait($dir, 'reveal', $ip), login_throttle_wait($dir, 'admin', $ip)));
+        return;
+    }
+    if ($formPass !== null && signin_code_shape($formPass)) {   // (six digits: a code from Sign in another device, never a password, which has a letter)
+        if (signin_code_take($formPass)) {
+            login_throttle_record_success($dir, 'reveal', $ip);
+            owner_signin_complete($dir, false, true);
+            header('Location: ./' . $backPage, true, 303);
+            return;
+        }
+        login_throttle_record_failure($dir, 'reveal', $ip);
+        login_throttle_record_failure($dir, 'admin', $ip);
+        render_login_page($heading, $prompt, 'Out of focus.');
         return;
     }
     $asAdmin = is_string($supplied) && ADMIN_PASSWORD !== '' && password_matches(ADMIN_PASSWORD, $supplied) && !passkeys_only_active();   // (the password is checked first either way, so the time taken says nothing about the switch)   // (with Sign in with passkeys only on, the admin password is refused like a wrong one)
@@ -9703,7 +9539,7 @@ function sort_priority_summary($order, $on, $siteOrder = null, $siteOn = null) {
 
 /** The site's own spec, from the settings. */
 function media_sort_site_spec() {
-    return ['order' => PHOTO_SORT_ORDER === 'mtime' ? 'modified' : (PHOTO_SORT_ORDER === 'taken' ? 'taken' : 'name'), 'desc' => (bool) PHOTO_SORT_DESC,
+    return ['order' => PHOTO_SORT_ORDER === 'taken' ? 'taken' : 'name', 'desc' => (bool) PHOTO_SORT_DESC,
             'private' => (bool) SORT_PRIVATE_FIRST, 'video' => (bool) SORT_VIDEOS_FIRST, 'located' => (bool) SORT_LOCATED_FIRST];
 }
 
@@ -9955,16 +9791,10 @@ function media_capture_time($path) {
 /** When each photo of a folder was taken, as a number to sort by: the capture date in the file (see media_capture_time), else
  *  its modified time. Reading dates out of many files is slow, so with the thumbnail cache on what is found is kept (by file name,
  *  size and modified time) in the folder's .gallery-cache, in a guarded file (it holds file names, so a request for it by its address is answered 404,
- *  like meta1.php); with the cache off the dates are read from the files each time and nothing is written. The plain files earlier versions made
- *  (taken3.json in every release up to 2.6.4; taken.json and taken2.json before it; taken4.json only on the development branch of 2.6.6) hold the same
- *  names and can be read by their address, so they are taken away whenever a folder of this gallery is looked at, whatever the switch says. */
+ *  like meta1.php); with the cache off the dates are read from the files each time and nothing is written. */
 function media_taken_times($folderReal, $names) {
     $cacheDir = $folderReal . '/.gallery-cache';
     $cacheOk = !is_link($cacheDir);
-    $ownRoot = rtrim((string) (realpath(__DIR__) ?: __DIR__), '/') . '/';
-    if ($cacheOk && strpos(rtrim((string) (realpath($folderReal) ?: $folderReal), '/') . '/', $ownRoot) === 0) {   // (a place from elsewhere on the server may be shown by another gallery that still uses its files: left alone, as the thumbnail clean-up does)
-        foreach (old_dates_names() as $plain) if (is_file("$cacheDir/$plain") && !is_link("$cacheDir/$plain")) @unlink("$cacheDir/$plain");
-    }
     $cachePath = $cacheDir . '/' . MEDIA_TAKEN_FILE;
     $useCache = ENABLE_THUMBNAIL_CACHE && $cacheOk;
     $known = [];
@@ -10624,7 +10454,7 @@ function media_sort_apply($files, $dir) {
     if (count($files) < 2) return $files;
     $byFolder = [];
     foreach ($files as $f) $byFolder[containing_folder_real_path($dir, $f)][] = $f;
-    $scanned = PHOTO_SORT_ORDER === 'mtime' ? 'modified' : 'name';   // the order the scan already produced
+    $scanned = 'name';   // the order the scan already produced
     $revealed = is_admin_browser();
     $result = [];
     foreach ($byFolder as $folderReal => $list) {
@@ -10789,7 +10619,7 @@ function media_meta_ensure($dir, $file) {
 function media_folder_summary($dir, $folderReal, $looseFiles) {
     $items = items_read($folderReal)['items'] ?? [];
     $recs = media_meta_load($folderReal);
-    $out = ['files' => 0, 'found' => 0, 'none' => 0, 'unreadable' => 0, 'unread' => 0, 'na' => 0, 'dated' => 0, 'undated' => 0, 'own' => 0, 'cleared' => 0, 'legacy' => 0, 'fromFile' => 0, 'bad' => []];
+    $out = ['files' => 0, 'found' => 0, 'none' => 0, 'unreadable' => 0, 'unread' => 0, 'na' => 0, 'dated' => 0, 'undated' => 0, 'own' => 0, 'cleared' => 0, 'fromFile' => 0, 'bad' => []];
     foreach ($looseFiles as $f) {
         $bare = basename($f);
         $real = $folderReal . '/' . $bare;
@@ -10797,7 +10627,6 @@ function media_folder_summary($dir, $folderReal, $looseFiles) {
         $out['files']++;
         if (!empty($entry['location'])) $out['own']++;
         elseif (!empty($entry['locationCleared'])) $out['cleared']++;
-        elseif (!empty($entry['gpsChecked'])) $out['legacy']++;
         $rec = $recs[$bare] ?? null;
         if (!media_meta_fresh($rec, $real)) { $out['unread']++; continue; }
         $gs = (string) ($rec['gs'] ?? 'na');
@@ -10812,107 +10641,11 @@ function media_folder_summary($dir, $folderReal, $looseFiles) {
 }
 
 /** The saved-location shape for a photo that has no location of its own but whose file has one: what the gallery shows (when the
- *  gates are open) instead. Null when the owner has a say: a location typed in (it stands), one cleared on purpose, or, for
- *  entries made before the records existed, a photo marked as read with no location (which can't be told from one the owner
- *  cleared, so it is left alone; Prepare media's "Read everything again" reads those too). */
+ *  gates are open) instead. Null when the owner has a say: a location typed in (it stands), or one cleared on purpose. */
 function media_file_location($entry, $rec) {
-    if (!empty($entry['location']) || !empty($entry['locationCleared']) || !empty($entry['gpsChecked'])) return null;
+    if (!empty($entry['location']) || !empty($entry['locationCleared'])) return null;
     if (!is_array($rec) || !is_array($rec['g'] ?? null) || ($rec['gs'] ?? '') !== 'ok') return null;
     return ['lat' => (float) $rec['g'][0], 'lng' => (float) $rec['g'][1], 'label' => ''];
-}
-
-/** Tidy up: what a folder's saved data holds that the files already say. Older versions copied each photo's location from its file into the
- *  folder's data (and marked the photo "checked"); the files, read once into the cache, are now the only place that belongs. This goes through
- *  $names (bare file names of one folder) in $items (the folder's saved item data, changed in place) and takes out the copies and the redundant
- *  marks, and nothing else: captions, links, private flags and every other field are never touched.
- *   - a saved location equal to the file's (to about 10 m) with no label is a copy: removed;
- *   - one that differs from the file's with no label: kept and listed, or with $refresh (the owner typed none) removed so the file's shows;
- *   - one with a label (the owner's words): always kept, and listed;
- *   - one the file can't confirm (it has none, couldn't be read, or hasn't been read yet): kept, and listed;
- *   - "checked" marks: removed where redundant (a location is saved, the file has none, a location was cleared on purpose) and, with $refresh,
- *     where the file has a location; otherwise left, and listed, because they may mean the owner removed the location.
- *  Returns counts (n) and capped lists of what was kept. */
-function media_tidy_items(array &$items, array $recs, $folderReal, array $names, $refresh) {
-    $n = ['copies' => 0, 'refreshed' => 0, 'marks' => 0, 'edited' => 0, 'labelled' => 0, 'noFile' => 0, 'ambiguous' => 0, 'unread' => 0, 'changed' => 0];
-    $lists = ['edited' => [], 'labelled' => [], 'noFile' => [], 'ambiguous' => []];
-    $note = function ($kind, $name, $saved, $file) use (&$lists) { if (count($lists[$kind]) < 60) $lists[$kind][] = ['name' => $name, 'saved' => $saved, 'file' => $file]; };
-    foreach ($names as $bare) {
-        if (!isset($items[$bare]) || !is_array($items[$bare])) continue;
-        $e = $items[$bare]; $new = $e;
-        $rec = $recs[$bare] ?? null;
-        $fresh = media_meta_fresh($rec, $folderReal . '/' . $bare);
-        $fileLoc = ($fresh && ($rec['gs'] ?? '') === 'ok' && is_array($rec['g'] ?? null)) ? [(float) $rec['g'][0], (float) $rec['g'][1]] : null;
-        $fileNone = $fresh && in_array($rec['gs'] ?? '', ['none', 'na'], true);
-        if (!empty($e['location']) && is_array($e['location'])) {
-            $saved = [(float) ($e['location']['lat'] ?? 0), (float) ($e['location']['lng'] ?? 0)];
-            $label = trim((string) ($e['location']['label'] ?? ''));
-            if ($fileLoc === null) {
-                if (!$fresh) $n['unread']++;
-                $n['noFile']++; $note('noFile', $bare, $saved, null);
-            } elseif ($label !== '') {
-                $n['labelled']++; $note('labelled', $bare, $saved, $fileLoc);
-            } elseif (abs($saved[0] - $fileLoc[0]) < 0.0001 && abs($saved[1] - $fileLoc[1]) < 0.0001) {
-                $n['copies']++; unset($new['location']);
-            } elseif ($refresh) {
-                $n['refreshed']++; unset($new['location']);
-            } else {
-                $n['edited']++; $note('edited', $bare, $saved, $fileLoc);
-            }
-            unset($new['gpsChecked']);   // (a photo with a location of its own needs no mark)
-        } elseif (!empty($e['gpsChecked'])) {
-            if (!empty($e['locationCleared']) || $fileNone || ($fileLoc !== null && $refresh)) unset($new['gpsChecked']);
-            elseif ($fileLoc !== null) { $n['ambiguous']++; $note('ambiguous', $bare, null, $fileLoc); }
-            elseif (!$fresh) $n['unread']++;
-        }
-        if (array_key_exists('gpsChecked', $e) && !array_key_exists('gpsChecked', $new)) $n['marks']++;
-        if ($new !== $e) {
-            $n['changed']++;
-            if ($new === []) unset($items[$bare]); else $items[$bare] = $new;
-        }
-    }
-    return ['n' => $n, 'lists' => $lists];
-}
-
-/** Tidy up across the whole gallery: a preview ($apply false: nothing is written) or the real thing. Each folder that will change is copied
- *  first to .gallery-items.before-tidy-<date>.php (guarded like the original); a folder whose backup can't be made is left alone and reported. */
-function media_tidy_run($dir, $files, $refresh, $apply) {
-    $byFolder = [];
-    foreach ($files as $file) {
-        $real = containing_folder_real_path($dir, $file);
-        $byFolder[$real]['names'][] = basename($file);
-        $byFolder[$real]['folder'] = ($slash = strrpos($file, '/')) === false ? '' : substr($file, 0, $slash);
-    }
-    $rows = []; $errors = []; $backups = 0; $stamp = date('Ymd-His');
-    foreach ($byFolder as $folderReal => $info) {
-        $recs = media_meta_load($folderReal);
-        $items = items_read($folderReal)['items'] ?? [];
-        if (!is_array($items)) continue;
-        $res = media_tidy_items($items, $recs, $folderReal, $info['names'], $refresh);
-        $row = ['folder' => $info['folder']] + $res;
-        if ($apply && $res['n']['changed'] > 0) {
-            $src = items_path($folderReal);
-            $backup = $folderReal . '/.gallery-items.before-tidy-' . $stamp . (($mark = tidy_backup_id()) !== '' ? '-' . $mark : '') . '.php';   // (the mark says which gallery made it: a folder from elsewhere may be shown by another one)
-            if (!@copy($src, $backup)) {
-                $errors[] = ($info['folder'] === '' ? '(top level)' : $info['folder']) . ': a backup could not be made (is the folder writable by the web server?), so it was left as it is.';
-                $row['skipped'] = true;
-                $rows[] = $row; continue;
-            }
-            $backups++;
-            $failedBefore = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = false;
-            $names = $info['names'];
-            items_update($folderReal, function (&$d) use ($recs, $folderReal, $names, $refresh) {
-                $its = is_array($d['items'] ?? null) ? $d['items'] : [];
-                media_tidy_items($its, $recs, $folderReal, $names, $refresh);
-                $d['items'] = $its;
-            });
-            if (!empty($GLOBALS['__data_write_failed'])) { $errors[] = ($info['folder'] === '' ? '(top level)' : $info['folder']) . ': the changes could not be saved.'; $row['skipped'] = true; }
-            $GLOBALS['__data_write_failed'] = $failedBefore;
-        }
-        $rows[] = $row;
-    }
-    $tot = ['copies' => 0, 'refreshed' => 0, 'marks' => 0, 'edited' => 0, 'labelled' => 0, 'noFile' => 0, 'ambiguous' => 0, 'unread' => 0, 'changed' => 0, 'folders' => 0];
-    foreach ($rows as $r) { foreach ($r['n'] as $k => $v) $tot[$k] += $v; if ($r['n']['changed'] > 0) $tot['folders']++; }
-    return ['rows' => $rows, 'totals' => $tot, 'errors' => $errors, 'backups' => $backups];
 }
 
 /** A numeric latitude/longitude pair, validated the same discipline
@@ -11860,7 +11593,7 @@ function admin_item_json($dir, $files) {
     $vis = $entry['locationVisibility'] ?? 'inherit';
     $loc = $entry['location'] ?? null;
     $auto = null;
-    if ($loc === null && empty($entry['gpsChecked']) && empty($entry['locationCleared']) && ENABLE_PHOTO_LOCATION) {
+    if ($loc === null && empty($entry['locationCleared']) && ENABLE_PHOTO_LOCATION) {
         if (media_meta_enabled()) {
             $rec = media_meta_load($real)[$bare] ?? null;
             $fromFile = media_meta_fresh($rec, $real . '/' . $bare) ? media_file_location($entry, $rec) : null;
@@ -11968,8 +11701,8 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
     }
 
     // Prepare media: makes the tile pictures and records what the files say about themselves (when taken, where), a few seconds' worth
-    // per request; the page asks again until it is done. ('warm_thumbnails' is the older name of the same action.)
-    if ($action === 'prepare_media' || $action === 'warm_thumbnails') {
+    // per request; the page asks again until it is done.
+    if ($action === 'prepare_media') {
         if (!ENABLE_THUMBNAIL_CACHE) admin_json_exit(['ok' => false, 'text' => 'The thumbnail cache is switched off in Settings, so there is nowhere to keep anything it prepares.']);
         @set_time_limit(60);
         session_write_close();   // the page runs a few of these side by side: none may wait for another's hold on the session
@@ -11977,15 +11710,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         $r = media_prepare_batch($dir, $files, (int) ($_POST['from'] ?? 0), 1.0, min(8, max(1, (int) ($_POST['step'] ?? 1))), $again, $again && !empty($_POST['remake']));
         $r['ok'] = true; $r['text'] = '';
         admin_json_exit($r);
-    }
-
-    // Tidy up saved locations: what the folders' data holds that the files already say (a preview, or the real thing with a backup first).
-    if ($action === 'media_tidy') {
-        if (!ENABLE_THUMBNAIL_CACHE) admin_json_exit(['ok' => false, 'text' => 'The thumbnail cache is switched off in Settings, so the files can\'t have been read and there is nothing to compare with.']);
-        @set_time_limit(120);
-        $apply = !empty($_POST['apply']);
-        $res = media_tidy_run($dir, $files, ($_POST['mode'] ?? '') === 'refresh', $apply);
-        admin_json_exit(['ok' => true, 'text' => ''] + $res + ['applied' => $apply]);
     }
 
     // The Prepare media panel itself, for the Settings page to put in place the moment the Thumbnails switch is turned on (no reload).
@@ -12016,7 +11740,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         $out = [];
         foreach (media_report($dir, $files) as $row) $out[] = $row;
         $att = media_attention($dir, $files);
-        admin_json_exit(['ok' => true, 'text' => '', 'cache' => ENABLE_THUMBNAIL_CACHE, 'rows' => $out, 'attention' => $att['attention'], 'backupsHtml' => render_media_backups_html(media_tidy_backups($dir, $files))]);
+        admin_json_exit(['ok' => true, 'text' => '', 'cache' => ENABLE_THUMBNAIL_CACHE, 'rows' => $out, 'attention' => $att['attention']]);
     }
 
     // Moved in from another gallery (Prepare media): the thumbnails another gallery left in these folders, and what to do about them.
@@ -12046,21 +11770,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
     }
     if ($action === 'stats_afresh') { [$ok, $text] = stats_start_afresh((string) ($_POST['rel'] ?? ''), $dir, $files); admin_json_exit(['ok' => $ok, 'text' => $text]); }
     if (in_array($action, ['backup_run', 'backup_accept', 'backup_restore_log', 'backup_new_log', 'backup_download_prepare'], true)) backup_admin_action($action, $dir, $files);
-    if ($action === 'health_remove_old_logs') {   // the visitor logs of versions before 2.6.6 (Health > Left behind): the exact files and the stand-in record, nothing else
-        $n = visitlog_old_leftovers_remove();
-        admin_json_exit($n === null ? ['ok' => false, 'text' => 'Nothing was removed: one of the files didn\'t check out as the gallery\'s own.'] : ['ok' => true, 'removed' => $n, 'text' => 'Removed.']);
-    }
-    if ($action === 'health_remove_old_dates') {   // the plain capture-dates files of earlier versions (Health > Left behind): the gallery's own folders, and places from elsewhere only when ticked
-        [$n, $left] = old_dates_remove($dir, $files, !empty($_POST['others_gone']));
-        admin_json_exit(['ok' => true, 'removed' => $n, 'left' => $left, 'text' => $n ? 'Removed ' . $n . '.' . ($left ? ' ' . $left . ' in places from elsewhere left alone.' : '') : ($left ? 'Nothing removed: ' . $left . ' in places from elsewhere left alone.' : 'There was nothing to remove.')]);
-    }
-    if ($action === 'media_backups_delete') {
-        $r = media_tidy_backups_delete($dir, $files, !empty($_POST['also_others']));
-        $n = $r['deleted']; $left = $r['left'];
-        $text = $n ? 'Deleted ' . $n . ' backup' . ($n === 1 ? '' : 's') . '.' : ($left ? 'Nothing was deleted.' : 'There were no backups.');
-        if ($left) $text .= ' ' . $left . ' in places from elsewhere ' . ($left === 1 ? 'was' : 'were') . ' left alone (another gallery\'s, or made before backups carried a mark): tick the box to delete those too.';
-        admin_json_exit(['ok' => true, 'deleted' => $n, 'left' => $left, 'text' => $text]);
-    }
 
     if ($action === 'save_item') {
         $bare = basename((string) ($_POST['file'] ?? ''));
@@ -12079,12 +11788,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             if ($isFetch) admin_json_exit(['ok' => false, 'text' => $tooLong]);
             return ['type' => 'error', 'text' => $tooLong];
         }
-        // The privacy and location-visibility switches save themselves (set_item_flag); a form that does post them (an
-        // older page, a script) still sets them, and one that doesn't leaves them as they are.
-        $visibility = isset($_POST['loc_visibility']) ? (string) $_POST['loc_visibility'] : null;
-        if ($visibility !== null && !in_array($visibility, ['inherit', 'show', 'hide'], true)) $visibility = 'inherit';
-        $restriction = isset($_POST['restriction']) ? (string) $_POST['restriction'] : null;
-        if ($restriction !== null && !in_array($restriction, ['inherit', 'public', 'private'], true)) $restriction = 'inherit';
+        // (The privacy and location-visibility switches save themselves: set_item_flag. This save leaves them as they are.)
         if ($web !== '' && !preg_match('#^https?://#i', $web)) {
             return ['type' => 'error', 'text' => 'The web link needs to start with http:// or https://.'];
         }
@@ -12101,7 +11805,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             return ['type' => 'error', 'text' => $msg];
         }
         $stale = false; $newHash = null;
-        items_update($adminFolderReal, function (&$data) use ($bare, $caption, $web, $lat, $lng, $locLabel, $visibility, $restriction, $loadedHash, $keepLoc, &$stale, &$newHash) {
+        items_update($adminFolderReal, function (&$data) use ($bare, $caption, $web, $lat, $lng, $locLabel, $loadedHash, $keepLoc, &$stale, &$newHash) {
             $entry = $data['items'][$bare] ?? [];
             if ($loadedHash !== null && !hash_equals(admin_item_record_hash($entry), $loadedHash)) {
                 $stale = true;
@@ -12119,8 +11823,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
                     $entry['locationCleared'] = true;
                 }
             }
-            if ($visibility !== null) $entry['locationVisibility'] = $visibility;
-            if ($restriction === 'inherit') { unset($entry['restriction']); } elseif ($restriction !== null) { $entry['restriction'] = $restriction; }
             $data['items'][$bare] = $entry;
             $newHash = admin_item_record_hash($entry);
         });
@@ -12297,7 +11999,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         items_update($adminFolderReal, function (&$data) use ($hidden) {
             if ($hidden) { $data['restriction'] = 'private'; unset($data['quiet']); } else { unset($data['restriction'], $data['unlisted']); }   // (public again is not "Only me" either; a private folder is not Unlisted: the stricter one stands)
         });
-        own_galleries_recompute($dir, $files);   // (a folder that was Unlisted is a gallery of its own by default; it is not any more, and the gallery's note of whether any folder is must follow)
         return ['type' => 'ok', 'text' => 'This entire folder is now ' . ($hidden ? 'private: only you, and share links that include it, can see it.' : 'public again.'),
                 'counts' => folder_privacy_counts($dir, $files, $adminFolderPath)];
     }
@@ -12331,7 +12032,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             elseif ($level === 'me') { $data['restriction'] = 'private'; $data['unlisted'] = true; }
         });
         if ($level === 'me') { install_secret(true); folder_id_stamp($adminFolderReal); }   // (what a photo's address is worked out from: every photo in it has one from now on)
-        own_galleries_recompute($dir, $files);   // (an Unlisted folder is a "Gallery of its own" unless the owner says otherwise)
         $texts = ['public' => 'This folder is public: it shows on the gallery\'s page like any other.',
                   'unlisted' => 'Unlisted: anyone with the folder\'s address can open it, but it is left out of every list (the gallery\'s page, the folders beside it, the map, counts, notes and ZIPs), and search engines are asked to skip it.',
                   'private' => 'This entire folder is now private: only you, and share links that include it, can see it.',
@@ -12342,22 +12042,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
                 'counts' => folder_privacy_counts($dir, $files, $adminFolderPath), 'text' => $texts[$level]];
     }
 
-    // Only me: private, and the contents are the owner's alone (an "Everything" share link does not see them either). It is
-    // stored as private plus a flag, so a version that doesn't know the flag still keeps the folder private. Turning it off leaves the
-    // folder private; the Private switch is what makes it public.
-    if ($action === 'toggle_folder_unlisted') {
-        if ($adminFolderPath === null) return ['type' => 'error', 'text' => 'Not applicable at the root.'];
-        $on = !empty($_POST['unlisted']);
-        items_update($adminFolderReal, function (&$data) use ($on) {
-            if ($on) { $data['restriction'] = 'private'; $data['unlisted'] = true; unset($data['quiet']); } else { unset($data['unlisted']); }
-        });
-        own_galleries_recompute($dir, $files);   // (see toggle_folder_restriction)
-        if ($on) { install_secret(true); folder_id_stamp($adminFolderReal); }   // (what a photo's address is worked out from: so every photo in it has one from now on, with nothing to press)
-        $private = item_restriction(items_read($adminFolderReal)) === 'private';
-        return ['type' => 'ok', 'private' => $private, 'unlisted' => $on, 'counts' => folder_privacy_counts($dir, $files, $adminFolderPath),
-                'text' => $on ? 'Only me: only you can open this folder. Visitors, and an "Everything" share link, see nothing of it.'
-                              : 'No longer Only me. The folder is still private, so share links that include it can open it.'];
-    }
 
     // An Only me folder's photo has an address (eight letters and digits) that opens that one photo for anyone who has it. This gives the
     // owner the address (the page already carries it, so this is for a folder that has no id yet and for "fresh"), and with "fresh" a new one:
@@ -12391,7 +12075,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             elseif (quiet_flag_of($data)) $data['ownGallery'] = false;   // (an Unlisted folder is one by default: switching it off is a choice to keep)
             else unset($data['ownGallery']);
         });
-        own_galleries_recompute($dir, $files);
         $ownData = items_read($adminFolderReal); $ownLevel = folder_visibility_level($ownData); $ownExplicit = is_bool($ownData['ownGallery'] ?? null) ? $ownData['ownGallery'] : null;
         return ['type' => 'ok', 'text' => $on ? 'Visitors who arrive inside this folder are offered nothing above it.' : 'Back to ordinary: visitors who arrive inside this folder can go up as usual.',
             'own' => ['on' => $ownExplicit !== null ? $ownExplicit : $ownLevel === 'unlisted', 'explicit' => $ownExplicit === null ? -1 : ($ownExplicit ? 1 : 0), 'note' => own_gallery_note($ownLevel, $ownExplicit)]];   // (the line under the switch follows it: an Unlisted folder's "on because it is Unlisted" goes when its owner switches it off)
@@ -12492,7 +12175,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         }
         items_update($adminFolderReal, function (&$data) use ($bare) {
             $data['cover'] = $bare;
-            unset($data['coverFollow'], $data['coverFollowId']);   // (the latest choice is the one that counts)
+            unset($data['coverFollowId']);   // (the latest choice is the one that counts)
         });
         return ['type' => 'ok', 'text' => '"' . $bare . '" set as ' . ($adminFolderPath === null ? 'the front page\'s cover photo (a shared link\'s preview may use it).' : 'this folder\'s cover photo.')];
     }
@@ -12549,11 +12232,11 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         $prefix = $isRoot ? '' : $adminFolderPath . '/'; $mode = (string) ($_POST['mode'] ?? '');
         $targetReal = $isRoot ? $dir : $adminFolderReal;
         if ($mode === 'auto') {
-            items_update($targetReal, function (&$data) { unset($data['cover'], $data['coverFollow'], $data['coverFollowId']); });
+            items_update($targetReal, function (&$data) { unset($data['cover'], $data['coverFollowId']); });
             $text = 'The cover is automatic again.';
         } elseif ($mode === 'latest' || $mode === 'random') {
             $word = $mode === 'latest' ? COVER_LATEST : COVER_RANDOM;
-            items_update($targetReal, function (&$data) use ($word) { $data['cover'] = $word; unset($data['coverFollow'], $data['coverFollowId']); });
+            items_update($targetReal, function (&$data) use ($word) { $data['cover'] = $word; unset($data['coverFollowId']); });
             $text = $mode === 'latest' ? 'The cover is now the most recent photo.' : 'The cover is now a random photo, a different one each day.';
         } elseif ($mode === 'follow') {
             $child = trim((string) ($_POST['child'] ?? ''), '/');
@@ -12564,14 +12247,14 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
                 if (!$ok) return ['type' => 'error', 'text' => 'That folder is not public (or holds no public photo): the front page can follow only a public folder. Nothing was changed.'];
                 $fid = folder_id_stamp(resolve_real_path($dir, $child));
                 if ($fid === '') return ['type' => 'error', 'text' => 'Nothing was saved: that folder isn\'t writable by the web server, so the gallery can\'t remember it.'];
-                items_update($targetReal, function (&$data) use ($fid) { unset($data['cover'], $data['coverFollow']); $data['coverFollowId'] = $fid; });
+                items_update($targetReal, function (&$data) use ($fid) { unset($data['cover']); $data['coverFollowId'] = $fid; });
                 $text = 'The front page now shows the cover of that folder.';
             } else {
                 $has = false; foreach ($files as $f) if (strncmp($f, $prefix . $child . '/', strlen($prefix . $child) + 1) === 0) { $has = true; break; }
                 if ($child === '' || strpbrk($child, "/\\") !== false || !$has) return ['type' => 'error', 'text' => 'Unknown folder: nothing was changed.'];
                 $fid = folder_id_stamp(resolve_real_path($dir, $prefix . $child));
                 if ($fid === '') return ['type' => 'error', 'text' => 'Nothing was saved: that folder isn\'t writable by the web server, so the gallery can\'t remember it.'];
-                items_update($targetReal, function (&$data) use ($fid) { unset($data['cover'], $data['coverFollow']); $data['coverFollowId'] = $fid; });   // (by the folder's hidden id: renaming it keeps the choice)
+                items_update($targetReal, function (&$data) use ($fid) { unset($data['cover']); $data['coverFollowId'] = $fid; });   // (by the folder's hidden id: renaming it keeps the choice)
                 $text = 'This folder now shows the cover of that folder.';
             }
         } elseif ($mode === 'pin') {
@@ -12580,7 +12263,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             if (strncmp($rel, 'follow:', 7) === 0) return ['type' => 'error', 'text' => 'A name starting with "follow:" can\'t be a cover (the gallery would read it as "follow a folder"). Rename it first: nothing was changed.'];
             if ($isRoot && !root_cover_allows($dir, $rel)) return ['type' => 'error', 'text' => 'Only a public photo can be the front page\'s cover: nothing was changed.'];
             if (!$isRoot && is_video_file($rel)) return ['type' => 'error', 'text' => 'A video can\'t be a cover: nothing was changed.'];
-            items_update($targetReal, function (&$data) use ($rel) { $data['cover'] = $rel; unset($data['coverFollow'], $data['coverFollowId']); });
+            items_update($targetReal, function (&$data) use ($rel) { $data['cover'] = $rel; unset($data['coverFollowId']); });
             $text = '"' . basename($rel) . '" is now ' . ($isRoot ? 'the front page\'s cover.' : 'this folder\'s cover.');
         } else return ['type' => 'error', 'text' => 'Unknown choice.'];
         return ['type' => 'ok', 'text' => $text, 'cover' => admin_cover_state($dir, $files, $adminFolderPath)];
@@ -13082,12 +12765,12 @@ function edited_record_keys() {
         'folder' => [
             'displayName' => 'shown', 'description' => 'shown', 'dates' => 'shown', 'sortOrder' => 'shown', 'restriction' => 'shown', 'unlisted' => 'shown',
             'ownGallery' => 'shown', 'allowOriginals' => 'shown', 'addressFile' => 'shown', 'keepLocation' => 'shown', 'subfolderStyle' => 'shown', 'flatNames' => 'shown', 'flatNotes' => 'shown', 'locationEnabled' => 'shown', 'mediaInfo' => 'shown', 'quiet' => 'shown',
-            'mapEnabled' => 'shown', 'mapRadius' => 'shown', 'photoSort' => 'shown', 'groups' => 'shown', 'stacks' => 'shown', 'cover' => 'shown', 'coverFollow' => 'shown', 'coverFollowId' => 'shown',
+            'mapEnabled' => 'shown', 'mapRadius' => 'shown', 'photoSort' => 'shown', 'groups' => 'shown', 'stacks' => 'shown', 'cover' => 'shown', 'coverFollowId' => 'shown',
             'folderId' => 'internal', 'pageviews' => 'internal', 'items' => 'internal',
         ],
         'photo' => [
             'caption' => 'shown', 'web' => 'shown', 'location' => 'shown', 'locationCleared' => 'shown', 'locationVisibility' => 'shown', 'restriction' => 'shown', 'addr' => 'shown',
-            'gpsChecked' => 'internal', 'waiting' => 'internal', 'waitingAt' => 'internal', 'held' => 'internal', 'linked' => 'internal',   // (the rename check's marks: see items_rename_compute)
+            'waiting' => 'internal', 'waitingAt' => 'internal', 'held' => 'internal', 'linked' => 'internal',   // (the rename check's marks: see items_rename_compute)
         ],
     ];
 }
@@ -13155,9 +12838,6 @@ function admin_edited_overview($dir, $files, $hidden) {
         } elseif (is_string($d['coverFollowId'] ?? null) && preg_match('/^[0-9a-f]{12}$/D', $d['coverFollowId']) === 1) {   // (follows a folder by its id)
             $fp = cover_follow_path($d['coverFollowId']);
             $cover = ['name' => 'follows ' . ($fp !== null ? basename($fp) : 'a folder that is gone'), 'file' => $fp === null ? null : ($path === '' ? root_cover_choice($dir, $files, 'followid:' . $d['coverFollowId']) : (dirname($fp) === $path ? pick_folder_cover(folder_files_under($files, $path), 'followid:' . $d['coverFollowId'], $path) : null))];
-        } elseif (is_string($d['coverFollow'] ?? null) && $d['coverFollow'] !== '' && $path !== '') {
-            $under = folder_files_under($files, $path . '/' . $d['coverFollow']);
-            $cover = ['name' => 'follows ' . $d['coverFollow'], 'file' => $under ? pick_folder_cover(folder_files_under($files, $path), 'follow:' . $d['coverFollow'], $path) : null];
         }
         $items = [];
         foreach ($byFolder[$path] ?? [] as $file) {
@@ -13489,19 +13169,19 @@ function render_admin_cover_row($folderPath) {
 }
 
 /** What visitors without a link may download: [the folders (paths, as they are now named) that allow it, whether the main page's own photos do]. Off reads as none. The settings hold each folder by its
- *  hidden id (an older version wrote its path); an id that no folder carries any more, or that a copy carries too, is not in the answer. */
+ *  hidden id (or its path, for a folder that could not be given one); an id that no folder carries any more, or that a copy carries too, is not in the answer. */
 function public_download_current() {
     if (PUBLIC_DOWNLOAD_MODE !== 'some') return [[], false];
     $dir = $GLOBALS['dir']; $files = $GLOBALS['__admin_files'] ?? ($GLOBALS['allFiles'] ?? ($GLOBALS['files'] ?? []));
     $map = folder_id_map_folders($dir, $files); $paths = [];
     foreach (PUBLIC_DOWNLOAD_FOLDERS as $entry) {
         if (isset($map[$entry])) { if (count($map[$entry]) === 1) $paths[] = $map[$entry][0]; }   // (an id)
-        else $paths[] = $entry;   // (a path, as an older version wrote it)
+        else $paths[] = $entry;   // (a path: a folder that could not be given an id, see public_download_write)
     }
     return [array_values(array_unique($paths)), PUBLIC_DOWNLOAD_ROOT];
 }
 
-/** Saves that choice in the settings file (replacing an older "Everything" or on/off line), or says why not. $folders are paths; each is stored as its folder's hidden id (made if it has none), so
+/** Saves that choice in the settings file, or says why not. $folders are paths; each is stored as its folder's hidden id (made if it has none), so
  *  renaming a folder keeps the switch. A folder that can't be given an id (it isn't writable) is kept by its path. Nothing is stored when nothing is on. */
 function public_download_write(array $folders, $root, $stampElsewhere = true) {
     $dir = $GLOBALS['dir']; $stored = [];
@@ -13514,40 +13194,7 @@ function public_download_write(array $folders, $root, $stampElsewhere = true) {
     foreach (PUBLIC_DOWNLOAD_FOLDERS as $e) if (isset(download_folder_ids_ambiguous()[$e])) $stored[] = $e;   // (an id a copy carries too stays in the list, inactive, so sorting the copy out brings the switch back)
     $stored = array_values(array_unique($stored)); sort($stored, SORT_NATURAL | SORT_FLAG_CASE);
     $on = $stored !== [] || $root;
-    return gallery_config_merge(['PUBLIC_DOWNLOAD_MODE' => $on ? 'some' : null, 'PUBLIC_DOWNLOAD_FOLDERS' => $stored ?: null, 'PUBLIC_DOWNLOAD_ROOT' => $root ? true : null, 'ENABLE_PUBLIC_DOWNLOAD' => null]);
-}
-
-/** The owner opening the admin turns the paths an older version wrote into ids (once; nothing to do when there are none, or when the settings can't be written). A folder from elsewhere on the server keeps its
- *  path until the owner next changes a download switch, because opening a page writes nothing into a place outside the gallery's own folder. */
-function public_download_paths_to_ids() {
-    static $done = false;
-    if ($done || PUBLIC_DOWNLOAD_MODE !== 'some' || !PUBLIC_DOWNLOAD_FOLDERS) return;
-    $done = true;
-    $legacy = false; foreach (PUBLIC_DOWNLOAD_FOLDERS as $e) if (!preg_match('/^[0-9a-f]{12}$/', $e)) { $legacy = true; break; }
-    if (!$legacy) return;
-    [$paths, $root] = public_download_current();
-    public_download_write($paths, $root, false);
-}
-
-/** A folder that follows another folder's cover by that folder's NAME (what versions before 2.6.8 wrote) is changed to follow it by the hidden id, once, when the owner opens the admin page: from then on
- *  renaming the followed folder keeps the choice. Only this gallery's own folders; a name that is not a folder under it is left as it is. */
-function cover_follow_names_to_ids() {
-    static $done = false;
-    if ($done) return; $done = true;
-    $dir = $GLOBALS['dir']; $files = $GLOBALS['__admin_files'] ?? ($GLOBALS['allFiles'] ?? ($GLOBALS['files'] ?? []));
-    $root = realpath($dir); if ($root === false) return;
-    $inside = function ($p) use ($root) { $r = is_string($p) && $p !== '' ? realpath($p) : false; return $r !== false && is_dir($r) && ($r === $root || strncmp($r, $root . DIRECTORY_SEPARATOR, strlen($root) + 1) === 0); };
-    foreach (array_merge([''], all_folder_paths($files)) as $path) {
-        $real = $path === '' ? $dir : resolve_real_path($dir, $path);
-        if (!$inside($real)) continue;
-        $d = items_read($real);
-        if (!is_string($d['coverFollow'] ?? null) || $d['coverFollow'] === '' || strpbrk($d['coverFollow'], "/\\") !== false) continue;
-        $childRel = ($path === '' ? '' : $path . '/') . $d['coverFollow'];
-        $childReal = resolve_real_path($dir, $childRel);
-        if (!$inside($childReal)) continue;
-        $fid = folder_id_stamp($childReal); if ($fid === '') continue;
-        items_update($real, function (&$data) use ($fid) { if (is_string($data['coverFollow'] ?? null) && !isset($data['cover'])) { unset($data['coverFollow']); $data['coverFollowId'] = $fid; } });
-    }
+    return gallery_config_merge(['PUBLIC_DOWNLOAD_MODE' => $on ? 'some' : null, 'PUBLIC_DOWNLOAD_FOLDERS' => $stored ?: null, 'PUBLIC_DOWNLOAD_ROOT' => $root ? true : null]);
 }
 
 /** The folders inside $folderPath, at any depth, that hold photos directly: [the public ones, the private ones (which never offer downloads)]. */
@@ -13934,7 +13581,7 @@ function render_admin_identity_form($itemsHere, $csrfToken, $adminFolderPath, $d
           <p class="hint">Centred box at the top of <?= $isRoot ? 'the page' : 'its page' ?>, also used in shared-link previews. A little Markdown works (<code>**bold**</code>, <code>*italic*</code>, <code>[words](https://…)</code>, <code>- list</code>, <code>## heading</code>); <code>{left}</code>, <code>{center}</code> or <code>{right}</code> aligns a paragraph.</p>
         </div>
         <?php if (!$isRoot && AUTO_GROUP_BY_FOLDER):
-          $siteFlat = in_array(FOLDER_DISPLAY_MODE, ['flat', 'inline'], true);
+          $siteFlat = FOLDER_DISPLAY_MODE === 'flat';
           $ownStyle = (string) ($itemsHere['subfolderStyle'] ?? ''); $ownNames = $itemsHere['flatNames'] ?? null; $ownNotes = $itemsHere['flatNotes'] ?? null;
           $nowFlat = $ownStyle !== '' ? $ownStyle === 'flat' : $siteFlat;
           $nowNames = is_bool($ownNames) ? $ownNames : FOLDER_FLAT_NAMES; ?>
@@ -14020,7 +13667,7 @@ function inside_box_is_custom($itemsHere, $isRoot) {
 function inside_box_summary($itemsHere, $isRoot) {
     $parts = [];
     if (!$isRoot) {
-        $siteFlat = in_array(FOLDER_DISPLAY_MODE, ['flat', 'inline'], true);
+        $siteFlat = FOLDER_DISPLAY_MODE === 'flat';
         $ownStyle = (string) ($itemsHere['subfolderStyle'] ?? '');
         $flat = $ownStyle !== '' ? $ownStyle === 'flat' : $siteFlat;
         $names = is_bool($itemsHere['flatNames'] ?? null) ? $itemsHere['flatNames'] : FOLDER_FLAT_NAMES;
@@ -14134,7 +13781,7 @@ function render_admin_folder_settings($itemsHere, $csrfToken, $adminFolderPath, 
           <summary><span class="ib-title"><?= $isRoot ? 'Photo order' : 'Inside this folder' ?></span><span class="ib-sum"><?= $esc(inside_box_summary($itemsHere, $isRoot)) ?></span><span class="rowstate" role="status" aria-live="polite"></span><span class="ib-chev" aria-hidden="true">&#8250;</span></summary>
           <div class="ib-body">
 <?php if ($flatRows):
-          $siteFlat = in_array(FOLDER_DISPLAY_MODE, ['flat', 'inline'], true);
+          $siteFlat = FOLDER_DISPLAY_MODE === 'flat';
           $ownStyle = (string) ($itemsHere['subfolderStyle'] ?? ''); $ownNames = $itemsHere['flatNames'] ?? null; $ownNotes = $itemsHere['flatNotes'] ?? null;
           $nowFlat = $ownStyle !== '' ? $ownStyle === 'flat' : $siteFlat;
           $nowNames = is_bool($ownNames) ? $ownNames : FOLDER_FLAT_NAMES; ?>
@@ -14310,7 +13957,7 @@ function gallery_setting_definitions() {
              'risk' => 'Nobody can see the gallery without a link. The web server can still hand out a photo file to anyone who knows its exact address unless the rule that makes a bare photo address answer 403 is in place (see the Health check).',
              'offwarn' => 'The public part of the gallery can be seen by anyone again.'],
             ['name' => 'PUBLIC_DOWNLOAD_MODE', 'type' => 'enum', 'in' => true, 'label' => 'Let visitors download originals', 'help' => '',
-             'options' => ['off' => 'Off', 'all' => 'Everything', 'some' => 'Only some folders']],   // (no row: it is each folder's own switch now, and this entry only holds where they save)
+             'options' => ['off' => 'Off', 'some' => 'Only some folders']],   // (no row: it is each folder's own switch now, and this entry only holds where they save)
             ['name' => 'PUBLIC_DOWNLOAD_FOLDERS', 'type' => 'pathlist', 'in' => true, 'label' => 'Folders visitors may download from', 'help' => ''],
         ]],
         ['title' => 'Signing in and passwords', 'items' => [
@@ -14671,10 +14318,8 @@ function site_settings_save_locked($ajax) {
                 $value = (float) $raw == (int) $raw ? (int) $raw : (float) $raw;
             }
             $setOrUnset($name, $value);
-            if ($name === 'PUBLIC_DOWNLOAD_MODE') unset($cfg['ENABLE_PUBLIC_DOWNLOAD']);   // (the answer is now this setting's: the older on/off line would only get in its way)
         }
     }
-    unset($cfg['ENABLE_MAP']);   // (the gallery-wide Map switch is gone: an older file's line is dropped by the next save)
     $newAdmin = null;
     $adminPw = (string) ($_POST['pw_admin'] ?? '');
     if ($adminPw !== '') {
@@ -15248,18 +14893,6 @@ function collection_as_items($r) {
             'sortOrder' => $r['position'], 'photoSort' => $r['photoSort'] ?: null, 'subfolderStyle' => $r['subfolderStyle'], 'flatNames' => $r['flatNames'], 'flatNotes' => $r['flatNotes']];
 }
 
-/** Does any folder or collection use "Gallery of its own"? The gallery's own record keeps the answer so that a gallery that uses none reads nothing more. */
-function own_galleries_recompute($dir, $files) {
-    $any = false;
-    foreach (all_folder_paths($files) as $p) { if ($p !== '' && folder_own_gallery_cached($dir, $p)) { $any = true; break; } }
-    if (!$any) foreach (collections_list() as $r) if ($r['ownGallery']) { $any = true; break; }
-    // This note is only kept for an older version to read (this one works the answer out from the folders). A failure to write it must not turn the action that called this into
-    // "Nothing was saved" when what the owner asked for was saved: the flag is put back as it was.
-    $failedBefore = !empty($GLOBALS['__data_write_failed']);
-    items_update($dir, function (&$data) use ($any) { if ($any) $data['ownGalleries'] = true; else unset($data['ownGalleries']); });
-    $GLOBALS['__data_write_failed'] = $failedBefore;
-}
-
 function collection_fail_warn($text) { admin_json_exit(['ok' => true, 'text' => '', 'warn' => $text]); }
 function collection_fail($text) { admin_json_exit(['ok' => false, 'text' => $text]); }
 function collection_saved_or_fail() { if (!empty($GLOBALS['__data_write_failed'])) collection_fail(data_write_failure_text('the gallery\'s folder')); }
@@ -15319,7 +14952,6 @@ function collections_admin_action($action, $dir, $adminFolderPath, $files) {
         $GLOBALS['__data_write_failed'] = false; $GLOBALS['__data_refused'] = []; $GLOBALS['__data_write_cause'] = [];
         collections_update(function (&$d) use ($id) { $d['collections'] = array_values(array_filter((array) $d['collections'], function ($r) use ($id) { return !is_array($r) || ($r['id'] ?? '') !== $id; })); });
         collection_saved_or_fail();
-        own_galleries_recompute($dir, $files);
         admin_json_exit(['ok' => true, 'text' => 'Collection deleted. Nothing in it was touched.']);
     }
     if ($action === 'collection_photos') {   // the photos directly in a folder, for the picker (names, thumbnails, whether each is public)
@@ -15347,7 +14979,6 @@ function collections_admin_action($action, $dir, $adminFolderPath, $files) {
         }
         collections_update(function (&$d) use ($id, $field, $on) { foreach ($d['collections'] as &$r) if (is_array($r) && ($r['id'] ?? '') === $id) $r[$field] = $on; });
         collection_saved_or_fail();
-        if ($field === 'ownGallery') own_galleries_recompute($dir, $files);
         $now = collection_find_by_id($id);
         admin_json_exit(['ok' => true, 'private' => $now['private'], 'text' => $field === 'front' ? ($on ? 'It shows on the front page too.' : 'It no longer shows on the front page.') : ($field === 'private' ? ($on ? 'Private: visitors see nothing of this collection (its folders and photos stay as they are).' : 'Public again.') : ($on ? 'Visitors who arrive in this collection are offered nothing above it.' : 'Back to ordinary.'))]);
     }
@@ -15847,7 +15478,7 @@ function link_capability_text_html($l, $cap, $report, $map, $index, $dir, $rootF
 
 /** The files the gallery makes beside index.php, by exact name: name => kind. */
 function owned_top_names() {
-    return ['.gallery-config.php' => 'settings', '.gallery-links.php' => 'links', '.gallery-collections.php' => 'collections', '.gallery-secret.php' => 'secret', '.gallery-stay.php' => 'signin', '.gallery-browsers.php' => 'signin', '.gallery-browsers-log.php' => 'signin',
+    return ['.gallery-config.php' => 'settings', '.gallery-links.php' => 'links', '.gallery-collections.php' => 'collections', '.gallery-secret.php' => 'secret', '.gallery-browsers.php' => 'signin', '.gallery-signin-code.php' => 'signin', '.gallery-browsers-log.php' => 'signin',
             '.gallery-login-attempts.php' => 'signin', '.gallery-passkeys.php' => 'passkeys', '.gallery-passkeys-used.php' => 'signin', '.gallery-lockouts.php' => 'lockouts', '.gallery-health.php' => 'health', '.gallery-tidy.php' => 'health', '.gallery-backup.php' => 'backup', '.gallery-health-cache.php' => 'health', '.gallery-update.php' => 'update', '.gallery-previous.php' => 'previous', '.gallery-geo.php' => 'geo', '.gallery-geo-state.php' => 'geo', '.gallery-geo-state.php.lock' => 'geo', '.gallery-backup.lock' => 'backup',
             '.gallery-ffmpeg.php' => 'work', '.gallery-ffmpeg.lock' => 'work', '.gallery-archive-1.lock' => 'work', '.gallery-archive-2.lock' => 'work'];
 }
@@ -15857,7 +15488,6 @@ function owned_kind_of_name($name, $isTop) {
     if ($isTop) {
         $top = owned_top_names();
         if (isset($top[$name])) return $top[$name];
-        if (preg_match('/^\.gallery-linklog-[0-9a-f]{10}(?:-items|-q)?\.php$/D', $name)) return 'oldlogs';   // (what versions before 2.6.6 kept the visitor logs in)
         if (preg_match('/^\.gallery-visits-[0-9a-f]{24}(?:\.damaged-\d{8}-\d{6}(?:-\d+)?)?\.sqlite(?:-wal|-shm)?$/D', $name)) return 'visits';   // (a log set aside because it was damaged keeps its name and gets .damaged-<date>)
         if (preg_match('/^\.gallery-backup-[0-9a-f]{24}\.zip(?:\.tmp)?$/D', $name)) return 'backup';   // (the backup, and the one being made)   // (the visitor log and the side files SQLite keeps beside it)
         if (preg_match('/^\.gallery-geo\.[0-9a-f]{8}\.php$/D', $name)) return 'geo';   // (a download that was cut off)
@@ -15869,8 +15499,7 @@ function owned_kind_of_name($name, $isTop) {
     if ($name === '.gallery-items.php') return 'items';
     if ($name === '.gallery-stats.sqlite-wal' || $name === '.gallery-stats.sqlite-shm') return 'stats';   // (the side files SQLite keeps beside the view counts)
     if ($name === '.gallery-stats-key.php') return 'stats';   // (the folder's own key to its view counts: kept, and deleted, with them)
-    if ($name === '.gallery-stats.php' || $name === '.gallery-stats.sqlite' || $name === '.gallery-stats.json' || preg_match('/^\.gallery-stats\.joined-\d{8}-\d{6}\.php$/D', $name)) return 'stats';   // (the last: a JSON store set aside once its counts were joined to the database)
-    if (preg_match('/^\.gallery-items\.before-tidy-\d{8}-\d{6}(?:-[0-9a-f]{8})?\.php$/D', $name)) return 'backups';   // (an optional mark at the end says which gallery made it: see tidy_backup_id)
+    if ($name === '.gallery-stats.php' || $name === '.gallery-stats.sqlite' || preg_match('/^\.gallery-stats\.joined-\d{8}-\d{6}\.php$/D', $name)) return 'stats';   // (the last: a JSON store set aside once its counts were joined to the database)
     return '';
 }
 
@@ -15885,9 +15514,8 @@ function owned_kind_info() {
         'visits' => ['Visitor log', 'beside index.php', 'Who opened the gallery and each share link, what they looked at and when (a SQLite file).', 'The log is gone; it starts again from nothing.'],
         'backup' => ['Backup', 'beside index.php', 'The one backup copy (a ZIP of your settings, share links, collections, captions, view counts, the visitor log and the rest that can\'t be made again) and the note of how the last one went. It holds password hashes, the install secret and visitor IP addresses.', 'The backup is gone; the next one is made within a week (or press Back up now in the Health check).'],
         'leftovers' => ['Left-over temporary files', 'beside index.php or in a folder', 'Half-written copies that a save, a Restore or an update leaves when it is cut off. Nothing reads them.', 'They are gone; nothing else changes.'],
-        'oldlogs' => ['Older visitor logs', 'beside index.php', 'The logs that versions before 2.6.6 kept in these files. Nothing reads them any more, and the backup holds them until you remove them.', 'They are gone; nothing else changes.'],
         'collections' => ['Collections', 'beside index.php', 'The collections you made: where each one lives and which folders and photos it holds.', 'Every collection is gone; the folders and photos in them are untouched.'],
-        'secret' => ['Install secret', 'beside index.php', 'The key behind the names of thumbnails, the cookies of people on a share link, every Only me photo\'s own address and the mark on Tidy up\'s backups. (Passwords do not use it; a passkey sign-in signs its one-time challenge with it.)', 'Every Only me photo\'s address stops working (a new key is made, and the addresses are different), people on a share link have to open their link again, and thumbnails are made again under new names. The backup keeps the key.'],
+        'secret' => ['Install secret', 'beside index.php', 'The key behind the names of thumbnails, the cookies of people on a share link, and every Only me photo\'s own address. (Passwords do not use it; a passkey sign-in signs its one-time challenge with it.)', 'Every Only me photo\'s address stops working (a new key is made, and the addresses are different), people on a share link have to open their link again, and thumbnails are made again under new names. The backup keeps the key.'],
         'passkeys' => ['Passkeys', 'beside index.php', 'The passkeys that can sign in to the admin: the public half of each (never anything secret), its name, and when and from where it was last used.', 'Every passkey stops working (the password still signs in, even with Sign in with passkeys only on); add them again in Settings.'],
         'signin' => ['Sign-in records', 'beside index.php', 'Who is signed in (one token each), the address history of each browser, and the wrong-password throttle.', 'Everyone is signed out and the histories are gone; the throttle starts again.'],
         'lockouts' => ['Lockout counts', 'beside index.php', 'How many times a connection was paused for too many wrong codes or addresses, per day and kind (no addresses), for the Health check.', 'The count starts again from nothing.'],
@@ -15898,7 +15526,6 @@ function owned_kind_info() {
         'previous' => ['Earlier version kept', 'beside index.php', 'The index.php that Update now replaced, kept so Go back can put it in again.', 'Go back is no longer possible; the gallery itself is not affected.'],
         'items' => ['Captions, locations, private marks, folder names', 'in each folder', 'What you typed or chose for the photos and folders in it.', 'All of it is lost.'],
         'stats' => ['View counts', 'in each folder', 'How many times each photo was looked at, and the small key file (.gallery-stats-key.php) the counts are kept under. A folder copied with both keeps its counts wherever it is shown.', 'Counts start again from 0.'],
-        'backups' => ['Tidy-up backups', 'in each folder', 'Copies kept when Tidy up changed a folder\'s data.', 'The backups are gone.'],
         'meta' => ['What the files say about themselves', 'in each .gallery-cache', 'When each photo was taken and where, read once, and which files with a picture\'s name are no picture.', 'Read again as photos are shown (Prepare media).'],
         'thumbs' => ['Thumbnails and video clips', 'in each .gallery-cache', 'Small copies that make pages fast and let iPhone photos show.', 'Made again as photos are shown (Prepare media).'],
     ];
@@ -15913,22 +15540,8 @@ function owned_verify($path, $folderReal, $kind, $isTop) {
     if ($kind === 'thumbs') return owned_is_thumb_name($name) && basename($folderReal) === '.gallery-cache';
     if ($kind === 'meta') return basename($folderReal) === '.gallery-cache' && (($name === MEDIA_META_FILE || $name === MEDIA_TAKEN_FILE || $name === 'nopic1.php' || $name === RENAME_FP_FILE) && owned_head_ok($path, true));
     if (owned_kind_of_name($name, $isTop) !== $kind) return false;
-    if ($kind === 'stats' && !owned_stats_file_ok($path, $name)) return false;
     if (substr($name, -4) === '.php') return owned_head_ok($path, $kind !== 'settings' && $kind !== 'leftovers');
-    return true;   // (a .sqlite or .json file of view counts has no guard line)
-}
-
-/** The plain-JSON view-count file of an older version (.gallery-stats.json) is the gallery's only if it is what that version wrote: an object with pageviews or photos. It is
- *  only ever imported, never used, so a file of the owner's own with that name is not the gallery's. The .sqlite one is the gallery's live store by name, and a damaged one
- *  (its header gone) is exactly what the Health check has to find, so it is not tested here; the PHP one has its guard line (checked by the caller). */
-function owned_stats_file_ok($path, $name) {
-    if (substr($name, -5) === '.json') {
-        $size = (int) @filesize($path);
-        if ($size < 2 || $size > 16777216) return false;
-        $d = json_decode((string) @file_get_contents($path), true);
-        return is_array($d) && (isset($d['pageviews']) || isset($d['photos']));
-    }
-    return true;
+    return true;   // (a .sqlite file of view counts has no guard line: it is the gallery's live store by name, and a damaged one is what Health has to find)
 }
 
 function owned_head_ok($path, $strict) {
@@ -15973,7 +15586,7 @@ function owned_plan($dir, $files) {
             }
             $kind = owned_kind_of_name($name, $top);
             if ($kind !== '' && owned_verify($path, $real, $kind, $top)) $entries[] = ['rel' => ($rel === '' ? '' : $rel . '/') . $name, 'path' => $path, 'kind' => $kind, 'size' => (int) @filesize($path), 'mtime' => (int) @filemtime($path), 'folder' => $real, 'top' => $top];
-            elseif ($name !== '.gallery-setup' && is_file($path)) $unknown[] = ($rel === '' ? '' : $rel . '/') . $name;
+            elseif (is_file($path)) $unknown[] = ($rel === '' ? '' : $rel . '/') . $name;
         }
     }
     usort($entries, function ($a, $b) { return strcmp($a['rel'], $b['rel']); });
@@ -15992,7 +15605,7 @@ function owned_plan($dir, $files) {
     foreach ($entries as $k => $e) {
         if (strpos($e['path'], $dir . '/') === 0) continue;
         $mapped++;   // (a file in a place from elsewhere on the server: another gallery may use it too)
-        if (in_array($e['kind'], ['items', 'stats', 'backups', 'leftovers'], true)) {   // (what another gallery showing the same folder shares: its captions, private marks, view counts, backups)
+        if (in_array($e['kind'], ['items', 'stats', 'leftovers'], true)) {   // (what another gallery showing the same folder shares: its captions, private marks, view counts)
             $entries[$k]['shared'] = true; $shared['count']++; $shared['bytes'] += $e['size'];
             $where = dirname($e['rel']); if ($where === '.') $where = '(top level)';   // (the folder as the gallery names it)
             $shared['where'][$where] = ($shared['where'][$where] ?? 0) + 1;
@@ -16104,7 +15717,7 @@ function owned_delete($plan, $alsoShared = false) {
         if (!owned_verify($e['path'], $e['folder'], $e['kind'], $e['top'])) return ['ok' => false, 'deleted' => 0, 'thumbs' => 0, 'left' => [], 'text' => 'Something in the list did not check out, so nothing was deleted: ' . $e['rel']];
     }
     // order: everything in the folders and the thumbnails first, then the gallery's own data, the settings file last
-    $order = ['thumbs', 'meta', 'items', 'stats', 'backups', 'links', 'collections', 'visits', 'backup', 'leftovers', 'oldlogs', 'lockouts', 'signin', 'passkeys', 'geo', 'update', 'previous', 'health', 'work', 'secret', 'settings'];
+    $order = ['thumbs', 'meta', 'items', 'stats', 'links', 'collections', 'visits', 'backup', 'leftovers', 'lockouts', 'signin', 'passkeys', 'geo', 'update', 'previous', 'health', 'work', 'secret', 'settings'];
     $deleted = 0; $thumbs = 0; $left = [];
     $byKind = [];
     foreach ($plan['entries'] as $e) $byKind[$e['kind']][] = $e;
@@ -16161,7 +15774,7 @@ function files_admin_action($action, $dir, $files) {
     $res = owned_delete($plan, ($_POST['also_shared'] ?? '') === '1');
     if (($_POST['also_shared'] ?? '') !== '1' && !empty($plan['shared']['count'])) {
         $res['sharedLeft'] = (int) $plan['shared']['count'];
-        $res['text'] = (string) $res['text'] . ' ' . $plan['shared']['count'] . ' file' . ($plan['shared']['count'] === 1 ? '' : 's') . ' in places from elsewhere on the server (captions, private marks, view counts and backups that another gallery showing the same folders may use) ' . ($plan['shared']['count'] === 1 ? 'was' : 'were') . ' left alone.';
+        $res['text'] = (string) $res['text'] . ' ' . $plan['shared']['count'] . ' file' . ($plan['shared']['count'] === 1 ? '' : 's') . ' in places from elsewhere on the server (captions, private marks and view counts that another gallery showing the same folders may use) ' . ($plan['shared']['count'] === 1 ? 'was' : 'were') . ' left alone.';
     }
     if ($res['ok']) $_SESSION = [];
     admin_json_exit($res);
@@ -16662,7 +16275,7 @@ function render_admin_links_panel($csrfToken, $dir, $files) {
     $current = []; $ended = []; $problemLinks = 0;
     foreach ($data['links'] as $l) {
         if (!is_array($l) || !isset($l['id'], $l['token'])) continue;
-        if (link_is_public_log($l)) continue;   // (an older version's stand-in record for the public address: Tidy up removes it)
+        if (link_is_public_log($l)) continue;   // (the public address is never a link)
         $s = link_state($l, $now);
         $report = link_scope_report($l, $map, $index, $dir, $rootFid);
         if ($report['problems'] > 0 && $s !== 'revoked') $problemLinks++;
@@ -16951,8 +16564,6 @@ function visitlog_open($file, $new) {
     if ($ver < 3) {   // (the tables are made once, not on every connection; version 2 added the log of disk activity, version 3 the count of times a photo was on a visitor's screen)
         if ($ver < 1) visitlog_schema($pdo);
         if ($ver < 2) changes_schema($pdo);
-        $hasSn = false; foreach ($pdo->query('PRAGMA table_info(items)') as $col) if ($col['name'] === 'sn') $hasSn = true;
-        if (!$hasSn) $pdo->exec('ALTER TABLE items ADD COLUMN sn INTEGER NOT NULL DEFAULT 0');   // (rows kept from before count nothing: blank in the views, not a made-up number)
         $pdo->exec('PRAGMA user_version = 3');
     }
     if ($emptied) { try { $pdo->exec('INSERT OR REPLACE INTO meta (k, v) VALUES (\'emptied\', \'' . time() . '\')'); } catch (Throwable $e) { /* (a disk with no room: Health already says the log can't be written) */ } }
@@ -17928,7 +17539,7 @@ function backup_folders($dir, $files) {
 
 /** What goes in: [{rel, path, kind, mtime, sqlite}], the names as the Files-this-gallery-made list gives them (a mapped folder under its name in the gallery). */
 function backup_parts($dir, $files) {
-    $keep = ['settings', 'links', 'collections', 'secret', 'passkeys', 'lockouts', 'items', 'stats', 'oldlogs'];
+    $keep = ['settings', 'links', 'collections', 'secret', 'passkeys', 'lockouts', 'items', 'stats'];
     $parts = [];
     foreach (owned_plan($dir, $files)['entries'] as $e) {
         if (!in_array($e['kind'], $keep, true)) continue;
@@ -18009,10 +17620,6 @@ function backup_check_file($path, $kind, $rel = '') {
     if ($kind === 'secret') return preg_match('/^[0-9a-f]{64}$/m', $raw) ? '' : 'does not hold the key';
     if ($kind === 'notes') return trim((string) strtok($raw, "\n")) === '{gallery}' ? '' : 'is not a note';
     if ($kind === 'lockouts') return '';
-    if ($kind === 'oldlogs') {   // (what versions before 2.6.6 kept the visitor logs in: guarded JSON, or for the -q file guarded lines)
-        if (strncmp($raw, '<?php', 5) !== 0) return 'does not start the way the gallery writes it';
-        return substr($rel, -6) === '-q.php' || is_array(json_decode(data_file_strip_guard($raw), true)) ? '' : 'can\'t be read (it is not whole)';
-    }
     return is_array(json_decode(data_file_strip_guard($raw), true)) ? '' : 'can\'t be read (it is not whole)';
 }
 
@@ -18111,7 +17718,7 @@ function backup_zip_verify($path) {
 
 function backup_readme($manifest) {
     $t = "THE BACKUP\r\n\r\nMade " . gmdate('Y-m-d H:i', $manifest['made']) . " UTC by gallery " . $manifest['version'] . ($manifest['by'] === 'you' ? ' (asked for)' : ' (the weekly one)') . ".\r\n\r\n";
-    $t .= "Everything the gallery keeps that can't be made again: the settings, share links, collections, the install secret, the captions and flags in each folder's data file,\r\nthe view counts, the visitor log (with the change log and lockouts in it), the visitor logs that versions before 2.6.6 kept (.gallery-linklog-…) and the notes (.md files that begin with {gallery}).\r\n";
+    $t .= "Everything the gallery keeps that can't be made again: the settings, share links, collections, the install secret, the captions and flags in each folder's data file,\r\nthe view counts, the visitor log (with the change log and lockouts in it) and the notes (.md files that begin with {gallery}).\r\n";
     $t .= "Not in it: your photos and videos (they are your own files), thumbnails and the read-once file data (made again), the country file (downloaded again) and the signed-in browsers (people sign in again).\r\n\r\n";
     $t .= "HOW TO PUT FILES BACK: unzip over the folder index.php is in, so each file lands next to its photos (a folder shown from elsewhere on the server appears under the name it has in the gallery:\r\nput its files in the real folder it comes from). To put back the visitor log only, press Restore in the Health check.\r\n\r\n";
     $t .= "KEEP THIS FILE PRIVATE: it holds password hashes, the install secret, share-link addresses and visitor IP addresses.\r\n\r\nFILES (MANIFEST.json has the checksums):\r\n";
@@ -19180,30 +18787,6 @@ function render_link_photo_picker($folder, $files, $dir = '', $cover = false, $d
     return $out . (count($list) > 400 ? '<p class="muted">Showing the first 400 of ' . count($list) . '.</p>' : '');
 }
 
-/** What an older version's visitor logs left beside index.php: [paths of the files, their size in bytes, whether the public address's stand-in record is still in the links file]. Only names owned_kind_of_name knows, regular files, no links. */
-function visitlog_old_leftovers() {
-    $files = []; $bytes = 0; $real = realpath(__DIR__) ?: __DIR__;
-    foreach ((array) @scandir($real) as $name) {
-        if (!is_string($name) || owned_kind_of_name($name, true) !== 'oldlogs') continue;
-        $path = $real . '/' . $name;
-        if (is_link($path) || !is_file($path)) continue;
-        $files[] = $path; $bytes += (int) @filesize($path);
-    }
-    $rec = (array) (links_read()['links'] ?? []);
-    return [$files, $bytes, isset($rec[PUBLIC_LOG_ID])];
-}
-
-/** Takes those leftovers away: the files (each checked again as the gallery's own) and the stand-in record. Returns how many files went, or null when something did not check out. */
-function visitlog_old_leftovers_remove() {
-    [$files, , $rec] = visitlog_old_leftovers();
-    $real = realpath(__DIR__) ?: __DIR__;
-    foreach ($files as $path) if (!owned_verify($path, $real, 'oldlogs', true)) return null;   // (nothing is deleted unless every one checks out)
-    $n = 0;
-    foreach ($files as $path) if (@unlink($path)) $n++;
-    if ($rec) links_update(function (&$d) { if (isset($d['links'][PUBLIC_LOG_ID]) && link_is_public_log($d['links'][PUBLIC_LOG_ID])) unset($d['links'][PUBLIC_LOG_ID]); });
-    return $n;
-}
-
 /** Remembers which version of this script last ran against this install (a small guarded data file beside index.php), so
  *  the health panel can say "upgraded from X on Y". Written only when the version changes; null if it can't be kept. */
 function health_version_record($dir) {
@@ -19318,7 +18901,7 @@ function health_checks($dir, $files) {
         ($lockOnly ? 'The web server may not open the file the gallery uses to run one backup at a time, so no backup can be made (your captions, settings and share links are not affected): '
             : 'What is saved in ' . (count($unwritableFiles) === 1 ? 'it' : 'them') . ' (captions, locations, private flags, share links, collections, thumbnails) can\'t be changed, and a deleted photo\'s caption can\'t be tidied away: ') . implode(', ', array_slice($unwritableFiles, 0, 5)) . (count($unwritableFiles) > 5 ? ' and ' . (count($unwritableFiles) - 5) . ' more' : '') . '. This happens when the files belong to another user (a restore, or a copy made as root); the folder being writable is not enough.', null, '', [
         'Find the web server\'s user (usually `www-data` on Debian or Ubuntu; `nginx`, `apache` or `http` elsewhere: `ps aux | grep -E "php-fpm|apache|nginx"` shows it).',
-        ['Give it just the gallery\'s own files and the thumbnail folders (the ones named above; your photos and folders stay with their owner), for example:', 'sudo find /path/to/the/gallery/ \\( -type f \\( -name \'.gallery-*.php\' -o -name \'.gallery-*.lock\' -o -name \'.gallery-*.sqlite*\' -o -name \'.gallery-*.zip\' -o -name \'.gallery-*.tmp\' -o -name \'.gallery-*.tmp.*\' -o -name \'.gallery-stats.json\' -o -name \'.gallery-setup\' \\) -o -type d -name \'.gallery-cache\' -o -path \'*/.gallery-cache/*\' \\) ! -type l -execdir chown -h www-data: {} +'],
+        ['Give it just the gallery\'s own files and the thumbnail folders (the ones named above; your photos and folders stay with their owner), for example:', 'sudo find /path/to/the/gallery/ \\( -type f \\( -name \'.gallery-*.php\' -o -name \'.gallery-*.lock\' -o -name \'.gallery-*.sqlite*\' -o -name \'.gallery-*.zip\' -o -name \'.gallery-*.tmp\' -o -name \'.gallery-*.tmp.*\' \\) -o -type d -name \'.gallery-cache\' -o -path \'*/.gallery-cache/*\' \\) ! -type l -execdir chown -h www-data: {} +'],
         'Or let the group write to those only: `sudo find /path/to/the/gallery/ \\( -type f -name \'.gallery-*.php\' -o -type f -name \'.gallery-*.lock\' -o -type d -name \'.gallery-cache\' -o -path \'*/.gallery-cache/*\' \\) ! -type l -execdir chmod g+w {} +`, with the web server\'s user in that group. A network share may need its own permissions changed instead. A place from elsewhere that is named above needs the same command with its own path.',
         'Then press Check again at the top of this page.']);
     $add('Folders and files', $unwritable ? 'bad' : 'ok', $unwritable ? count($unwritable) . ' of ' . count($folders) . ' folders ' . (count($unwritable) === 1 ? 'is' : 'are') . ' not writable by the web server' . $sampled : 'All ' . count($folders) . ' folders are writable' . $sampled,
@@ -19418,12 +19001,10 @@ function health_checks($dir, $files) {
         $rowFor = [
             'notpicture' => ['warn', function ($c) use ($n) { return $n($c, 'picture') . ' couldn\'t be made'; }, 'These files start like a picture but no program here can open them (a damaged or cut-off one), so their tiles stay blank. Replace or delete them. (A file that is no picture at all, an empty or text file, is left out and named in its own row above.)'],
             'unreadable' => ['warn', function ($c) use ($n) { return $n($c, 'file') . ' couldn\'t be read'; }, 'No capture date or location could be read from these (a damaged file, or a kind the gallery can\'t read). They still show.'],
-            'legacy' => ['info', function ($c) use ($n) { return $n($c, 'old "nothing found" mark'); }, 'An earlier version looked at these and found no location; they are left alone. Tidy up and Read everything again deal with them.'],
             'videoFailed' => ['warn', function ($c) use ($n) { return $n($c, 'video') . ' ffmpeg couldn\'t make pictures for'; }, 'Not tried again for six hours.'],
             'unread' => ['info', function ($c) use ($n) { return $n($c, 'file') . ' not read yet'; }, 'Prepare media reads them (it happens by itself the first time a photo is shown).'],
             'videoMissing' => ['info', function ($c) use ($n) { return $n($c, 'video') . ' without pictures yet'; }, 'Prepare media makes them.'],
             'undated' => ['info', function ($c) use ($n) { return $n($c, 'file') . ' with no capture date'; }, 'They are ordered by when the file was changed. Nothing to fix: screenshots, downloads and some videos carry no date.'],
-            'differs' => ['info', function ($c) use ($n) { return $n($c, 'saved location') . ' that differ from their file'; }, 'Yours, kept as they are.'],
         ];
         foreach ($ma['groups'] as $grp) {
             [$status, $labelFn, $detail] = $rowFor[$grp['key']];
@@ -19434,25 +19015,9 @@ function health_checks($dir, $files) {
         if ($mr['videos'] > 0 && !$mr['videoWanted']) $add('Videos', 'info', 'Video pictures are switched off', 'Video thumbnails and video previews are off in Settings, so videos show the browser\'s own first frame.');
     }
 
-    [$olFiles, $olBytes, $olRec] = visitlog_old_leftovers();
-    if ($olFiles || $olRec) {
-        $olText = $olBytes >= 1048576 ? number_format($olBytes / 1048576, 1) . ' MB' : max(1, (int) ceil($olBytes / 1024)) . ' KB';
-        $add('Left behind', 'info', 'Older visitor logs are still on disk', ($olFiles ? count($olFiles) . ' file' . (count($olFiles) === 1 ? '' : 's') . ' (' . $olText . ')' : 'The public address\'s stand-in record in the links file') . ' from before 2.6.6. Nothing reads them now: the log lives in the new SQLite file. Remove them once you have seen the new log work.', null,
-            '<div class="health-act"><button type="button" class="secondary" data-oldlogs-remove>Remove them</button></div>');
-    }
-    $odd = old_dates_leftovers($dir, $files); $odCut = !empty($GLOBALS['__old_dates_cut']); $odCutText = ' Only the first ' . number_format((int) ($GLOBALS['__old_dates_looked'] ?? 0)) . ' folders were looked through for these (a very large tree is not walked to its end: the most is ' . number_format(old_dates_ceiling()) . ' folders or a few seconds), so there may be more further on.';
-    if ($odd) {   // (the plain capture-dates files an earlier version made: they hold file names, and no look of the gallery's own reaches them with the cache off and the order by name, or in a place from elsewhere)
-        $odN = count($odd); $odElse = count(array_filter($odd, function ($e) { return $e['elsewhere']; }));
-        $odWhere = array_values(array_unique(array_map(function ($e) { return $e['folder'] === '' ? 'the main page' : $e['folder']; }, $odd)));
-        $add('Left behind', 'info', number_format($odN) . ' old capture-date file' . ($odN === 1 ? '' : 's') . ' from an earlier version',
-            'Earlier versions kept the dates used for the date order in plain files (taken3.json and its older names) inside each folder\'s .gallery-cache. They hold the names of the folder\'s files and, where the web server has no rule for .gallery- names, can be read by their address. Nothing reads them now: the dates are in a guarded file (taken4.php). In: '
-            . implode(', ', array_slice($odWhere, 0, 6)) . (count($odWhere) > 6 ? ' and ' . number_format(count($odWhere) - 6) . ' more' : '') . '.' . ($odCut ? $odCutText : ''), null,
-            '<div class="health-act">' . ($odElse ? '<label class="check"><input type="checkbox" class="olddates-others"> Also the ' . number_format($odElse) . ' in places from elsewhere on the server (no other gallery that shows those places still needs them)</label> ' : '') . '<button type="button" class="secondary" data-olddates-remove>Remove them</button></div>');
-    }
-    elseif ($odCut) $add('Left behind', 'info', 'Old capture-date files: the look was cut short', trim($odCutText) . ' None were found in those.');
     health_server_rows($add);   // (disk room, HTTPS, the visitor address, what PHP allows: 035b)
 
-    // --- what another gallery, a copy or a tidy-up left that nothing has acted on. Each can be set aside (it then sits among the quiet rows, and comes
+    // --- what another gallery or a copy left that nothing has acted on. Each can be set aside (it then sits among the quiet rows, and comes
     // back by itself if there is more of it), except a copied folder, which stays until it is dealt with.
     $aside = is_array(HEALTH_SET_ASIDE) ? HEALTH_SET_ASIDE : [];
     $leftBehind = function ($key, $status, $label, $detail, $link) use (&$add, $aside, $dir, $files) {
@@ -19480,9 +19045,6 @@ function health_checks($dir, $files) {
             $add('Left behind', 'warn', number_format(count($copied)) . ' hidden id' . (count($copied) === 1 ? ' is' : 's are') . ' carried by more than one folder (a copy)',
                 $sample . '. A link to such a folder, ' . ($anyUnl ? 'and the photo links of an Only me one, ' : '') . 'open nothing until it is told apart: remove the copy, or delete the .gallery-items.php inside the copy so it gets an id of its own (its captions and settings go with that file).');
         }
-        $bk = media_tidy_backups($dir, $files);
-        $bkN = is_array($bk) ? (isset($bk['count']) ? (int) $bk['count'] : count($bk)) : 0;
-        if ($bkN > 0) $add('Left behind', 'info', number_format($bkN) . ' backup' . ($bkN === 1 ? '' : 's') . ' from Tidy up saved locations', 'Copies of folder data from before a tidy-up. They stay until you delete them in Prepare media, once you are sure.', ['site', 'media-panel', '→ Prepare media']);
     }
     return $rows;
 }
@@ -20300,9 +19862,6 @@ function render_admin_thumbnails_panel($csrfToken) {
     if (!ENABLE_THUMBNAIL_CACHE) return;   // (nothing to keep what is made in: the Thumbnails switch above says so)
     $r = media_readiness($GLOBALS['dir'], $GLOBALS['__admin_files'] ?? []);
     $left = $r['left'];
-    $tidyTot = media_meta_enabled() ? media_tidy_run($GLOBALS['dir'], $GLOBALS['__admin_files'] ?? [], true, false)['totals'] : null;
-    $tidyAny = $tidyTot !== null && ($tidyTot['copies'] + $tidyTot['refreshed'] + $tidyTot['marks'] + $tidyTot['unread']) > 0;   // (the "refresh" reading is the wider one; saved locations of files not read yet can't be compared, so Prepare media comes first and the box stays)
-    $backups = media_tidy_backups($GLOBALS['dir'], $GLOBALS['__admin_files'] ?? []);
 ?>
     <section class="media-panel in-group" id="media-panel" data-csrf="<?= $csrfToken ?>" data-left="<?= (int) $left ?>" data-total="<?= (int) $r['total'] ?>">
       <?php $hiddenFiles = 0; if (!AUTO_GROUP_BY_FOLDER) foreach ($GLOBALS['__admin_files'] ?? [] as $hf) if (strpos($hf, '/') !== false) $hiddenFiles++; ?>
@@ -20327,21 +19886,9 @@ function render_admin_thumbnails_panel($csrfToken) {
           <p><button type="button" class="secondary media-leftover-go" disabled>Remove the leftover thumbnails</button> <span class="media-leftover-out" aria-live="polite"></span></p>
         </details>
       </div>
-      <h3 class="subhead media-tidy-head"<?= $tidyAny || $backups ? '' : ' hidden' ?>>Tidy up</h3>
-      <details class="media-tidy-box"<?= $tidyAny ? '' : ' hidden' ?>>
-        <summary>Tidy up saved locations</summary>
-        <p class="hint">Older versions copied each photo's location into the folder's data; now the files are read once into the cache, so the copies can go. <strong>Captions, links, private flags, covers and each photo's Location switch are never touched</strong>, and each folder that changes is copied first (<code>.gallery-items.before-tidy-&hellip;.php</code>). Run <em>Prepare the rest</em> first. The first button only shows what would change.</p>
-        <div class="media-tidy-modes">
-          <label class="check"><input type="radio" name="media-tidy-mode" value="careful" checked> <strong>Careful.</strong> Remove only saved locations that match the file and have no label; the rest are kept and listed.</label>
-          <label class="check"><input type="radio" name="media-tidy-mode" value="refresh"> <strong>Refresh from the files.</strong> I never typed a location: use the file's wherever it has one, even where the saved one differs. One with a label, or that the file can't confirm, is still kept. Old &ldquo;checked&rdquo; marks are cleared too.</label>
-        </div>
-        <p><button type="button" class="secondary media-tidy-preview">Show what would change</button></p>
-        <div class="media-tidy-out" aria-live="polite"></div>
-      </details>
-      <div class="media-backups"><?= render_media_backups_html($backups) ?></div>
       <details class="media-again-box">
         <summary>Read everything again</summary>
-        <p class="hint">Reads every file again, in case files were replaced or you want to be sure. It also re-reads photos an earlier version marked "checked, nothing found", which can make a location from the file show where there was none. A location you typed in or removed yourself is never changed.</p>
+        <p class="hint">Reads every file again, in case files were replaced or you want to be sure. A location you typed in or removed yourself is never changed.</p>
         <p><label class="check"><input type="checkbox" class="media-remake"> Also make the thumbnails again</label></p>
         <p><button type="button" class="secondary media-again">Read everything again</button></p>
       </details>
@@ -20390,6 +19937,13 @@ function render_admin_passkey_row() {
               <div class="pk-only-head"><label class="switch"><input type="checkbox" data-pk="only"<?= $only ? ' checked' : '' ?><?= (!$list && !$only) || $why !== '' ? ' disabled' : '' ?> aria-label="Sign in with passkeys only"><span class="slider"></span></label><b>Sign in with passkeys only</b></div>
               <div class="help pk-only-text"><?= $e(passkey_only_text($only, count($list), $why)) ?></div>
               <div class="pk-only-ask" hidden><div class="warn-note"></div><span class="pk-btns"><button type="button" data-pk="only-yes">Turn on</button><button type="button" class="secondary" data-pk="only-no">Cancel</button></span></div>
+            </div>
+            <div class="pk-code" id="pk-code">
+              <div class="pk-code-head"><b>Sign in another device</b></div>
+              <div class="help">For a browser where passkeys don't work (a car's, an older computer). Confirm it's you here, then type the six digits into that browser's sign-in box within 30 seconds. It is signed in once, for 4 hours.</div>
+              <span class="pk-btns"><button type="button" class="secondary" data-pk="code"<?= !$list || $why !== '' ? ' disabled' : '' ?>>Sign in another device</button></span>
+              <?php if (!$list && $why === ''): ?><div class="help pk-code-need">Add a passkey first: the code is made after you confirm it's you with one.</div><?php endif; ?>
+              <div class="pk-code-show" hidden><output class="pk-code-digits" aria-live="polite"></output><small class="help pk-code-left"></small><span class="pk-btns"><button type="button" class="secondary" data-pk="code-cancel">End it now</button></span><small class="help">Only type it into your own device.</small></div>
             </div>
           </div>
           <div class="ctl col">
@@ -20473,7 +20027,7 @@ function render_admin_browsers_panel($csrfToken) {
             <?php foreach ($rows as $r): $hs = signin_history_stats($r['id']); ?>
             <tbody class="br-item <?= trim(($r['current'] ? 'br-me ' : '') . ($r['flags'] ? 'br-flagged' : '')) ?>" data-id="<?= $e($r['id']) ?>">
               <tr class="br-main">
-                <td data-label="Browser"><strong class="br-who <?= $e($r['kind']) ?>">You (admin)</strong><?= $r['current'] ? ' <span class="br-this">this browser</span>' : '' ?><span class="br-dev"><?= $e($r['lab'] !== '' ? $r['lab'] : 'A device') ?></span></td>
+                <td data-label="Browser"><strong class="br-who <?= $e($r['kind']) ?>">You (admin)</strong><?= $r['current'] ? ' <span class="br-this">this browser</span>' : '' ?><?= !empty($r['code']) ? ' <span class="br-code">signed in with a code</span>' : '' ?><span class="br-dev"><?= $e($r['lab'] !== '' ? $r['lab'] : 'A device') ?></span></td>
                 <td data-label="Signed in"><span class="br-v"><?= signin_time_html($r['made'], 'md') ?></span></td>
                 <td data-label="Last here"><span class="br-v"><?= $e(signin_ago($r['seen'], $now)) ?><span class="br-sub">stays until <?= signin_time_html($r['exp'], 'md') ?></span></span></td>
                 <td data-label="Last address"><span class="br-v"><?= $r['ip'] !== '' ? '<code>' . $e($r['ip']) . '</code>' . ($r['ccs'] ? ' <span class="br-cc">' . $e(end($r['ccs'])) . '</span>' : '') : '<span class="muted">none yet</span>' ?></span></td>
@@ -20676,7 +20230,7 @@ function render_admin_site_settings($csrfToken) {
         return 1 + (isset($defByName[$d['requires']]) ? $settingDepth($defByName[$d['requires']]) : 0);
     };
     $effects = setting_effects($GLOBALS['dir'], $GLOBALS['__admin_files'] ?? []);
-    $orderPairKey = function () { return (PHOTO_SORT_ORDER === 'mtime' ? 'taken' : PHOTO_SORT_ORDER) . '_' . (PHOTO_SORT_DESC ? 'desc' : 'asc'); };
+    $orderPairKey = function () { return PHOTO_SORT_ORDER . '_' . (PHOTO_SORT_DESC ? 'desc' : 'asc'); };
     $orderPairOptions = ['taken_asc' => 'Date, oldest first', 'taken_desc' => 'Date, newest first', 'filename_asc' => 'Name, A to Z', 'filename_desc' => 'Name, Z to A'];
 ?>
     <section class="panel site-settings">
@@ -20705,17 +20259,17 @@ function render_admin_site_settings($csrfToken) {
             if (!empty($d['more']) && !$moreOpen) { $moreOpen = true; echo '<details class="site-more" id="setting-INFO_FIELDS"><summary>Media information</summary>'; }
             elseif (empty($d['more']) && $moreOpen) { $moreOpen = false; echo '</details>'; }
             $name = $d['name']; $now = defined($name) ? constant($name) : ($defaults[$name] ?? null); $def = $defaults[$name] ?? null;
-            if ($name === 'FOLDER_DISPLAY_MODE') $now = in_array($now, ['flat', 'inline'], true) ? 'flat' : 'overview';   // (the older words show as today's two choices)
+            if ($name === 'FOLDER_DISPLAY_MODE') $now = $now === 'flat' ? 'flat' : 'overview';
             // "default: …" is part of the tag beside the name ("your setting · default: off"), shown only while the value differs from the default
             $showDefault = !in_array($d['type'], ['folders', 'sortfirst', 'pathlist'], true) && ($d['check'] ?? '') !== 'ranges';
             $defKey = $nowKey = $defText = ''; $isDef = true;
             if (!$showDefault) { /* (a list: no default line) */ }
-            elseif ($name === 'PHOTO_SORT_ORDER') { $defKey = ($def === 'mtime' ? 'taken' : $def) . '_' . (($defaults['PHOTO_SORT_DESC'] ?? false) ? 'desc' : 'asc'); $nowKey = $orderPairKey(); $defText = $orderPairOptions[$defKey] ?? $defKey; }
+            elseif ($name === 'PHOTO_SORT_ORDER') { $defKey = $def . '_' . (($defaults['PHOTO_SORT_DESC'] ?? false) ? 'desc' : 'asc'); $nowKey = $orderPairKey(); $defText = $orderPairOptions[$defKey] ?? $defKey; }
             else { $defKey = is_bool($def) ? ($def ? '1' : '0') : (string) $def; $nowKey = is_bool($now) ? ($now ? '1' : '0') : (string) $now; $defText = ($d['type'] === 'enum' && isset($d['options'][$def])) ? $d['options'][$def] : $show($def); }
             if ($showDefault) $isDef = $defKey === $nowKey || (is_numeric($defKey) && is_numeric($nowKey) && (float) $defKey === (float) $nowKey); ?>
             <?php $reqOn = $settingOn($d);
               $swOk = true;   // (a row that only matters for one choice of another setting, such as the Flat switches under Folder style, is shown only then)
-              if (!empty($d['shown_when'])) { [$swName, $swWant] = explode('=', $d['shown_when'], 2); $swNow = $swName === 'FOLDER_DISPLAY_MODE' ? (in_array(FOLDER_DISPLAY_MODE, ['flat', 'inline'], true) ? 'flat' : 'overview') : (string) (defined($swName) ? constant($swName) : ''); $swOk = $swNow === $swWant; } ?>
+              if (!empty($d['shown_when'])) { [$swName, $swWant] = explode('=', $d['shown_when'], 2); $swNow = $swName === 'FOLDER_DISPLAY_MODE' ? (FOLDER_DISPLAY_MODE === 'flat' ? 'flat' : 'overview') : (string) (defined($swName) ? constant($swName) : ''); $swOk = $swNow === $swWant; } ?>
             <?php $dimmed = !empty($d['dim_when']) && defined($d['dim_when']) && !constant($d['dim_when']); ?>
             <div class="site-row<?= !empty($d['requires']) ? ' sub-row' . ($settingDepth($d) >= 2 ? ' depth-2' : '') : '' ?><?= $dimmed ? ' site-dim' : '' ?>" id="setting-<?= $esc($name) ?>"<?= !empty($d['dim_when']) ? ' data-dim-when="set_' . $esc($d['dim_when']) . '"' : '' ?><?= !empty($d['requires']) ? ' data-requires="set_' . $esc($d['requires']) . '"' . ($reqOn && $swOk ? '' : ' hidden') : '' ?><?= !empty($d['shown_when']) ? ' data-shown-when="' . $esc($d['shown_when']) . '"' . (empty($d['requires']) && !$swOk ? ' hidden' : '') : '' ?><?= !empty($d['hidden_when']) ? ' data-hidden-when="set_' . $esc($d['hidden_when']) . '"' . (gallery_is_closed() ? ' hidden' : '') : '' ?>>
               <div>
@@ -21001,7 +20555,7 @@ function shell_frame_script($kind) {
 /** Does the admin offer a lock beside each folder (a one-press private/visible)? Only while the gallery is shown Flat: there are no folder
  *  cards then to carry the lock the cards have. */
 function folder_lock_toggles_shown() {
-    return AUTO_GROUP_BY_FOLDER && in_array(FOLDER_DISPLAY_MODE, ['flat', 'inline'], true);
+    return AUTO_GROUP_BY_FOLDER && FOLDER_DISPLAY_MODE === 'flat';
 }
 
 /** The lock beside a folder in a tree: it SHOWS who can see the folder and opens the folder's settings, where "Who can see this folder" is changed (with the questions
@@ -21110,7 +20664,7 @@ function shell_whole_nav($dir, $files, $folderGroupKeys) {
     $counts = admin_nav_counts($dir, $files);
     $h = '<a href="?admin&amp;shell=1&amp;tab=features" data-tab="features">Features' . admin_nav_badges($counts['features']) . '</a>';
     if (AUTO_GROUP_BY_FOLDER) $h .= '<a href="?admin&amp;shell=1&amp;tab=collections" data-tab="collections">Collections' . (collections_list() ? ' <span class="count">' . count(collections_list()) . '</span>' : '') . '</a>';
-    if ($hidden || $edited['total'] > 0) $h .= '<a href="?admin&amp;shell=1&amp;tab=hidden" data-tab="hidden">Edited <span class="count">' . number_format($edited['total']) . '</span></a>';
+    if ($hidden || $edited['total'] > 0) $h .= '<a href="?admin&amp;shell=1&amp;tab=edited" data-tab="edited">Edited <span class="count">' . number_format($edited['total']) . '</span></a>';
     if (ENABLE_SHARE_LINKS) $h .= '<a href="?admin&amp;shell=1&amp;tab=links" data-tab="links">Shares' . admin_nav_badges($counts['links']) . '</a>';
     if (visits_tab_wanted()) $h .= '<a href="?admin&amp;shell=1&amp;tab=visits" data-tab="visits">Visitors' . admin_nav_badges($counts['visits']) . '</a>';
     if (changes_tab_wanted()) $h .= '<a href="?admin&amp;shell=1&amp;tab=changes" data-tab="changes">Changes' . admin_nav_badges($counts['changes']) . '</a>';
@@ -21130,7 +20684,7 @@ function owner_phone_bar($context, $files, $folder, $showEdited, $logoutHtml, $c
     $tab = function ($t) use ($inAdmin, $admBase) { return $inAdmin ? '#' . $t : $admBase . '#' . $t; };
     $whole = ['features' => 'Features'];
     if (AUTO_GROUP_BY_FOLDER) $whole['collections'] = 'Collections';
-    if ($showEdited) $whole['hidden'] = 'Edited';
+    if ($showEdited) $whole['edited'] = 'Edited';
     if (ENABLE_SHARE_LINKS) $whole['links'] = 'Shares';
     if (visits_tab_wanted()) $whole['visits'] = 'Visitors';
     if (changes_tab_wanted()) $whole['changes'] = 'Changes';
@@ -21170,7 +20724,7 @@ function owner_phone_bar($context, $files, $folder, $showEdited, $logoutHtml, $c
        . '<button type="button" class="pb-i" id="pb-menu" data-pb="menu" aria-expanded="false" aria-controls="pb-sheet">' . ui_icon('menu') . '<span>Menu</span></button>'
        . '</nav><div class="pb-sheet" id="pb-sheet" hidden' . ($counts === null ? ' data-lazy' : '') . '><div class="pb-top"><div class="pb-grab" aria-hidden="true"></div><div class="pb-head"><span class="pb-title">' . $e((string) ($GLOBALS['pageTitle'] ?? 'Gallery')) . '</span>' . $logoutHtml . '</div></div><div class="pb-scroll"><div class="pb-lab">The whole gallery</div>';
     foreach ($whole as $t => $label) {
-        $badges = $t === 'hidden' ? ($editedTotal !== null ? ' <span class="count">' . number_format($editedTotal) . '</span>' : '') : ($t === 'collections' ? (collections_list() ? ' <span class="count">' . count(collections_list()) . '</span>' : '') : admin_nav_badges($counts[$t === 'site' ? 'site' : $t] ?? []));
+        $badges = $t === 'edited' ? ($editedTotal !== null ? ' <span class="count">' . number_format($editedTotal) . '</span>' : '') : ($t === 'collections' ? (collections_list() ? ' <span class="count">' . count(collections_list()) . '</span>' : '') : admin_nav_badges($counts[$t === 'site' ? 'site' : $t] ?? []));
         $h .= '<a class="pb-w" href="' . $e($tab($t)) . '" data-pb-tab="' . $t . '"><span>' . $e($label) . '</span><span class="pb-b" data-b="' . $t . '">' . $badges . '</span></a>';
     }
     $h .= '<div class="pb-lab">Folders</div>' . $node('', 'Root', 0) . '</div></div>';
@@ -21288,10 +20842,10 @@ function render_shell_page($dir, $files, $adminFolderPath, $folderGroupKeys) {
     $hidden = admin_any_hidden($dir, $files, $folderGroupKeys) ? admin_hidden_data($dir, $files) : null;
     $edited = admin_edited_overview($dir, $files, $hidden);
     $showEdited = (bool) $hidden || $edited['total'] > 0;
-    $whole = ['features' => 'Features', 'hidden' => 'Edited', 'links' => 'Shares', 'site' => 'Settings', 'visits' => 'Visitors', 'collections' => 'Collections', 'changes' => 'Changes'];
+    $whole = ['features' => 'Features', 'edited' => 'Edited', 'links' => 'Shares', 'site' => 'Settings', 'visits' => 'Visitors', 'collections' => 'Collections', 'changes' => 'Changes'];
     $tab = (string) ($_GET['tab'] ?? '');
     if ($tab !== '' && $tab !== 'settings' && $tab !== 'notes' && !isset($whole[$tab])) $tab = '';
-    if (($tab === 'hidden' && !$showEdited) || ($tab === 'links' && !ENABLE_SHARE_LINKS) || ($tab === 'visits' && !visits_tab_wanted())) $tab = '';
+    if (($tab === 'edited' && !$showEdited) || ($tab === 'links' && !ENABLE_SHARE_LINKS) || ($tab === 'visits' && !visits_tab_wanted())) $tab = '';
     $labels = shell_folder_labels($dir, $files);
     $rootHref = gallery_root_href();
     $folderQ = $adminFolderPath !== null ? 'folder=' . rawurlencode($adminFolderPath) . '&' : '';
@@ -21585,8 +21139,6 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     $GLOBALS['__lock_probe']['anyPrivate'] = !empty($adminHidden['folders']) || !empty($adminHidden['items']);   // (the lock check only worries once something is private)
     $GLOBALS['__lock_probe']['anyHiddenFolder'] = !empty($adminHidden['folders']);   // (a private or Only me folder: the tidy-folder-link check worries once there is one, see data-any-hidden-folder)
     $GLOBALS['__admin_files'] = $files;
-    cover_follow_names_to_ids();   // (a folder that follows another's cover keeps it by the folder's id: an older version wrote its name)
-    public_download_paths_to_ids();   // (the folders visitors may download from are kept by id: an older version wrote their paths)
     photo_refs_mark_existing();   // (the photos that links and collections name are tracked, so a rename is noticed: see photo_link_mark)
     $itemsHere = items_read($adminFolderReal);
     $adminCollection = $adminFolderPath !== null && AUTO_GROUP_BY_FOLDER ? collection_at($dir, $adminFolderPath, $files) : null;   // (a collection has a settings page of its own, and no folder on disk)
@@ -21671,7 +21223,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
   .js-tabs .tab-panel.active { display:block; }
   /* (the script at the top of <main> sets data-early to the section the address or the last visit names: it shows while the page loads, until the tab script takes over and removes the attribute) */
   html[data-early="features"] .js-tabs .tab-panel[data-tab="features"],
-  html[data-early="hidden"] .js-tabs .tab-panel[data-tab="hidden"],
+  html[data-early="edited"] .js-tabs .tab-panel[data-tab="edited"],
   html[data-early="links"] .js-tabs .tab-panel[data-tab="links"],
   html[data-early="visits"] .js-tabs .tab-panel[data-tab="visits"],
   html[data-early="changes"] .js-tabs .tab-panel[data-tab="changes"],
@@ -22283,16 +21835,11 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
   .media-table th, .media-table td { text-align:left; vertical-align:top; padding:6px 10px; border-bottom:1px solid #2c2c31; }
   .media-table th { color:#9a9aa2; font-weight:600; white-space:nowrap; }
   .media-table .media-folder { word-break:break-word; }
-  .media-tidy-box, .media-leftover-box { margin-top:12px; }
-  .media-tidy-box > summary, .media-leftover-box > summary { cursor:pointer; font-weight:600; }
-  .media-tidy-modes label { display:block; margin:8px 0; }
-  .media-tidy-folder { margin:8px 0; padding:6px 10px; border:1px solid #2c2c31; border-radius:8px; }
-  .media-tidy-folder > summary { cursor:pointer; }
-  .media-tidy-folder ul { margin:4px 0 8px 18px; padding:0; font-size:0.85rem; }
+  .media-leftover-box { margin-top:12px; }
+  .media-leftover-box > summary { cursor:pointer; font-weight:600; }
   .media-attn { margin:6px 0; padding:6px 10px; border:1px solid #2c2c31; border-radius:8px; }
   .media-attn > summary { cursor:pointer; }
   .media-attn-list { margin:4px 0 8px 18px; padding:0; font-size:0.85rem; overflow-wrap:anywhere; }
-  .media-backups-line { margin:10px 0; }
   @media (max-width:640px) {
     .media-table, .media-table tbody, .media-table tr, .media-table td { display:block; width:auto; min-width:0; }
     .media-table thead { display:none; }
@@ -22430,6 +21977,13 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
   .pk-name-line input { flex:1; min-width:0; }
   .pk-only { margin-top:12px; padding:10px 11px; border:1px solid #2c2c33; border-radius:9px; background:#141418; display:flex; flex-direction:column; gap:6px; }
   .pk-only.on { border-color:#6b5a1e; }
+  .pk-code { margin-top:12px; padding:10px 11px; border:1px solid #2c2c33; border-radius:9px; background:#141418; display:flex; flex-direction:column; gap:6px; align-items:flex-start; }
+  .pk-code-head b { color:#e8e8ee; }
+  .pk-code-show { display:flex; flex-direction:column; gap:6px; }
+  .pk-code-show[hidden] { display:none; }
+  .pk-code-digits { font: 700 2.1rem/1.1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing:0.12em; color:#fff; font-variant-numeric: tabular-nums; }
+  .pk-code-digits.ended { color:#8e8e96; }
+  .br-code { margin-left:6px; font-size:0.78rem; color:#d6b36a; }
   .pk-only-head { display:flex; gap:10px; align-items:center; }
   .pk-only-head b { color:#e8e8ee; }
   .pk-only-text { margin:0; }
@@ -22506,12 +22060,12 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
   /* For someone who asked their system for less motion: nothing slides, grows or flashes (a highlighted target stays marked, without the fade). */
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
   /* One clear chevron for every plain fold (Prepare media's, the server rules, "How to read this", ...): bold, in the accent colour, turning when open, on a tap-sized row. */
-  details:is(.fold, .media-more, .media-tidy-box, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:8px; min-height:44px; padding:0 4px; border-radius:8px; font-weight:600; }
-  details:is(.fold, .media-more, .media-tidy-box, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::-webkit-details-marker { display:none; }
-  details:is(.fold, .media-more, .media-tidy-box, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::before { content:""; flex:none; width:20px; height:20px; background:#aab2ff; -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 5l7 7-7 7' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 5l7 7-7 7' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; transition:transform .15s; }
-  details:is(.fold, .media-more, .media-tidy-box, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details)[open] > summary::before { transform:rotate(90deg); }
-  @media (hover: hover) { details:is(.fold, .media-more, .media-tidy-box, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary:hover { background:rgba(255,255,255,0.05); } }
-  @media (prefers-reduced-motion: reduce) { details:is(.fold, .media-more, .media-tidy-box, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::before { transition:none; } }
+  details:is(.fold, .media-more, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:8px; min-height:44px; padding:0 4px; border-radius:8px; font-weight:600; }
+  details:is(.fold, .media-more, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::-webkit-details-marker { display:none; }
+  details:is(.fold, .media-more, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::before { content:""; flex:none; width:20px; height:20px; background:#aab2ff; -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 5l7 7-7 7' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 5l7 7-7 7' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; transition:transform .15s; }
+  details:is(.fold, .media-more, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details)[open] > summary::before { transform:rotate(90deg); }
+  @media (hover: hover) { details:is(.fold, .media-more, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary:hover { background:rgba(255,255,255,0.05); } }
+  @media (prefers-reduced-motion: reduce) { details:is(.fold, .media-more, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::before { transition:none; } }
   @media (hover: hover) { .site-settings .site-row:hover { background:rgba(255,255,255,0.035); box-shadow:-10px 0 0 rgba(255,255,255,0.035), 10px 0 0 rgba(255,255,255,0.035); border-radius:4px; } }
   .site-row.sub-row.depth-2 { margin-left:52px; }
   .site-row.sub-row { margin-left:26px; padding-left:16px; border-left:2px solid #2c2c30; border-top:0; }
@@ -23072,7 +22626,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     <a href="#collections" data-tab="collections" class="side-link">Collections<?= collections_list() ? ' <span class="count">' . count(collections_list()) . '</span>' : '' ?></a>
   <?php endif; ?>
   <?php if ($adminHidden || $adminEdited['total'] > 0): ?>
-    <a href="#hidden" data-tab="hidden" class="side-hidden edited">Edited <span class="count"><?= number_format($adminEdited['total']) ?></span></a>
+    <a href="#edited" data-tab="edited" class="side-hidden edited">Edited <span class="count"><?= number_format($adminEdited['total']) ?></span></a>
   <?php endif; ?>
   <?php if (ENABLE_SHARE_LINKS): ?>
     <a href="#links" data-tab="links" class="side-link">Shares<?= admin_nav_badges($navCounts['links']) ?></a>
@@ -23092,7 +22646,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
 </aside>
 <main class="admin-main" id="admin-main" tabindex="-1"<?= !empty($GLOBALS['__admin_fresh']) ? ' data-land="features"' : '' ?>>
 <script>(function () {   // Before the sections are drawn: hide them all, and let the one the address or the last visit names show as soon as it is drawn, so no other section flashes up while the page loads (the tab script below takes over, and without JavaScript every section stays visible).
-  var m = document.currentScript.parentNode, n = ['features', 'hidden', 'links', 'visits', 'changes', 'settings', 'notes', 'collections', 'site'], h = '', s = '';
+  var m = document.currentScript.parentNode, n = ['features', 'edited', 'links', 'visits', 'changes', 'settings', 'notes', 'collections', 'site'], h = '', s = '';
   try { h = decodeURIComponent((location.hash || '').slice(1)); } catch (e) {}
   try { s = sessionStorage.getItem('galleryAdminTab') || ''; } catch (e) {}
   m.classList.add('js-tabs');
@@ -23116,7 +22670,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
 <?= render_admin_features_panel($adminEdited, $adminHidden ?: []) ?>
   </div>
 <?php if ($adminHidden || $adminEdited['total'] > 0): ?>
-  <div class="tab-panel" data-tab="hidden">
+  <div class="tab-panel" data-tab="edited">
 <?php render_admin_hidden_panel($adminHidden, $csrfToken); ?>
   </div>
 <?php endif; ?>
@@ -23445,9 +22999,6 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
       if (!panel || !panel.dataset.csrf) return;
       const go = panel.querySelector('.media-go'), stop = panel.querySelector('.media-stop'), count = panel.querySelector('.media-count'), bar = panel.querySelector('.media-bar'), fill = bar.firstElementChild;
       const again = panel.querySelector('.media-again'), remake = panel.querySelector('.media-remake'), more = panel.querySelector('.media-more'), reportBox = panel.querySelector('.media-report');
-      const backupsBox = panel.querySelector('.media-backups');
-      const tidyHead = panel.querySelector('.media-tidy-head');   // ("Tidy up": there while Tidy up saved locations or the backups line is)
-      const syncTidyHead = function () { if (!tidyHead) return; const box = panel.querySelector('.media-tidy-box'); tidyHead.hidden = (!box || box.hidden) && !(backupsBox && backupsBox.querySelector('.media-backups-line')); };
       // Three requests work side by side, each on every third file, and each asks again the moment it is answered; a request
       // lasts about a second and a half, so the percentage moves several times a second. The percentage is of the files that
       // needed something when the page opened (or when the button was pressed): every file for "Read everything again".
@@ -23474,7 +23025,6 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
         fetch('?admin', { method: 'POST', body: body, credentials: 'same-origin', headers: { 'X-Requested-With': 'gallery-fetch' } })
           .then(function (r) { return r.json(); })
           .then(function (j) {
-            if (j.ok && backupsBox && typeof j.backupsHtml === 'string') { backupsBox.innerHTML = j.backupsHtml; syncTidyHead(); }
             reportBox.textContent = '';
             if (!j.ok || !j.rows.length) { reportBox.appendChild(text('p', 'muted', j.ok ? 'There are no photos or videos yet.' : (j.text || 'The list could not be loaded.'))); return; }
             const wrap = text('div', 'media-table-wrap', ''), table = document.createElement('table'), thead = document.createElement('thead'), head = document.createElement('tr'), tbody = document.createElement('tbody');
@@ -23482,7 +23032,6 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
             table.className = 'media-table';
             heads.forEach(function (h) { head.appendChild(text('th', '', h)); });
             thead.appendChild(head); table.appendChild(thead); table.appendChild(tbody);
-            let legacy = 0;
             j.rows.forEach(function (r) {
               const tr = document.createElement('tr'), loc = [];
               if (r.found) loc.push(r.found + ' found');
@@ -23491,8 +23040,6 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
               const own = [];
               if (r.own) own.push(r.own + ' location' + (r.own === 1 ? '' : 's'));
               if (r.cleared) own.push(r.cleared + ' removed on purpose');
-              if (r.legacy) own.push(r.legacy + ' old "nothing found" mark' + (r.legacy === 1 ? '' : 's'));
-              legacy += r.legacy;
               tr.appendChild(text('td', 'media-folder', r.folder === '' ? '(top level)' : r.folder));
               tr.appendChild(text('td', '', fmt(r.files)));
               tr.appendChild(text('td', r.photos && r.tiles < r.photos ? 'note-text' : '', r.photos ? r.tiles + ' of ' + many(r.photos, 'photo') : '—'));
@@ -23506,8 +23053,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
               tbody.appendChild(tr);
             });
             wrap.appendChild(table); reportBox.appendChild(wrap);
-            reportBox.appendChild(text('p', 'hint', 'Saved are locations kept next to the captions: copies an older version made from the files, or ones you set. "Tidy up saved locations" (below) compares them with the files.'));
-            if (legacy) reportBox.appendChild(text('p', 'hint', 'An old mark means an earlier version of the gallery looked at that photo and found no location. They are left alone; "Tidy up" and "Read everything again" deal with them.'));
+            reportBox.appendChild(text('p', 'hint', 'Saved are locations you set yourself, kept next to the captions.'));
           })
           .catch(function () { reportBox.textContent = ''; reportBox.appendChild(text('p', 'warn-text', 'The list could not be loaded.')); });
       };
@@ -23547,82 +23093,6 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
         }).catch(function () { leftOut.textContent = 'The server did not answer.'; leftGo.disabled = !leftOk.checked; });
       });
       more.addEventListener('toggle', function () { if (more.open) loadReport(); });
-      // Tidy up saved locations: a preview first, then the real thing (every folder that changes is backed up first).
-      const tidyOut = panel.querySelector('.media-tidy-out'), tidyBtn = panel.querySelector('.media-tidy-preview');
-      const tidyMode = function () { const c = panel.querySelector('input[name=media-tidy-mode]:checked'); return c ? c.value : 'careful'; };
-      const tidyAsk = function (apply) {
-        const body = new URLSearchParams();
-        body.set('csrf_token', panel.dataset.csrf); body.set('action', 'media_tidy'); body.set('mode', tidyMode()); if (apply) body.set('apply', '1');
-        return fetch('?admin', { method: 'POST', body: body, credentials: 'same-origin', headers: { 'X-Requested-With': 'gallery-fetch' } }).then(function (r) { return r.json(); });
-      };
-      const coords = function (c) { return c ? c[0].toFixed(5) + ', ' + c[1].toFixed(5) : 'none'; };
-      const tidyShow = function (j) {
-        tidyOut.textContent = '';
-        if (!j.ok) { tidyOut.appendChild(text('p', 'warn-text', j.text || 'That did not work.')); return; }
-        const t = j.totals, gone = t.copies + t.refreshed;
-        if (j.applied) {
-          tidyOut.appendChild(text('p', gone || t.marks ? 'ok-text' : 'muted', gone || t.marks ? 'Done. Removed ' + many(gone, 'saved location') + ' that the files already say and ' + many(t.marks, 'old mark') + ', in ' + many(t.folders, 'folder') + '. ' + many(j.backups, 'backup') + ' made (.gallery-items.before-tidy-….php in each folder).' : 'Nothing needed tidying.'));
-          j.errors.forEach(function (e) { tidyOut.appendChild(text('p', 'warn-text', e)); });
-        } else if (!gone && !t.marks) {
-          tidyOut.appendChild(text('p', 'ok-text', 'Nothing to tidy: no saved location is a copy of what a file says.'));
-        } else {
-          tidyOut.appendChild(text('p', '', 'Would remove ' + many(t.copies, 'saved location') + ' that match their file' + (t.refreshed ? ' and ' + many(t.refreshed, 'one') + ' that differ (the file\'s location is used instead)' : '') + ', and clear ' + many(t.marks, 'old mark') + ', in ' + many(t.folders, 'folder') + '. Nothing else changes.'));
-        }
-        const kept = [];
-        if (t.edited) kept.push(many(t.edited, 'location') + ' differ from the file and are kept');
-        if (t.labelled) kept.push(many(t.labelled, 'location') + ' with a label are kept');
-        if (t.noFile) kept.push(many(t.noFile, 'location') + " can't be confirmed by the file and are kept");
-        if (t.ambiguous) kept.push(many(t.ambiguous, 'old mark') + ' left (the file has a location but the mark may mean you removed it)');
-        if (t.unread) kept.push(many(t.unread, 'photo') + " haven't been read yet (Prepare the rest first)");
-        if (kept.length) tidyOut.appendChild(text('p', 'hint', (j.applied ? 'Left as they were: ' : 'Kept: ') + kept.join('; ') + '.'));
-        const names = { edited: 'Differs from the file', labelled: 'Has a label', noFile: 'The file can\'t confirm', ambiguous: 'Old mark, the file has a location' };
-        j.rows.forEach(function (r) {
-          const parts = [], keptKinds = Object.keys(names).filter(function (k) { return r.lists[k].length; });
-          if (r.n.copies + r.n.refreshed) parts.push((j.applied ? 'removed ' : 'would remove ') + many(r.n.copies + r.n.refreshed, 'location'));
-          if (r.n.marks) parts.push(many(r.n.marks, 'mark') + (j.applied ? ' cleared' : ' to clear'));
-          if (!parts.length && !keptKinds.length) return;
-          const box = document.createElement('details'); box.className = 'media-tidy-folder';
-          const sum = document.createElement('summary'); sum.textContent = (r.folder === '' ? '(top level)' : r.folder) + ': ' + (parts.join(', ') || 'nothing to change') + (keptKinds.length ? ' (' + keptKinds.length + ' list' + (keptKinds.length === 1 ? '' : 's') + ' of what is kept)' : '');
-          box.appendChild(sum);
-          Object.keys(names).forEach(function (k) {
-            if (!r.lists[k].length) return;
-            box.appendChild(text('p', 'hint', names[k] + ' (' + r.n[k] + '):'));
-            const ul = document.createElement('ul');
-            r.lists[k].forEach(function (x) { ul.appendChild(text('li', '', x.name + (x.saved ? ' (saved ' + coords(x.saved) + ')' : '') + (k === 'edited' || k === 'labelled' || k === 'ambiguous' ? ' (file ' + coords(x.file) + ')' : ''))); });
-            box.appendChild(ul);
-          });
-          tidyOut.appendChild(box);
-        });
-        if (!j.applied && (gone || t.marks)) {
-          const go2 = document.createElement('button'); go2.type = 'button'; go2.className = 'secondary'; go2.textContent = 'Tidy up now';
-          go2.addEventListener('click', function () {
-            if (!confirm('Tidy up ' + many(t.folders, 'folder') + '?\n\nEach folder is copied first (.gallery-items.before-tidy-….php). Captions, links, private flags and every other setting stay exactly as they are.')) return;
-            go2.disabled = true; tidyBtn.disabled = true;
-            tidyAsk(true).then(function (r) { tidyBtn.disabled = false; tidyShow(r); loadReport(); }).catch(function () { tidyBtn.disabled = false; go2.disabled = false; tidyOut.appendChild(text('p', 'warn-text', 'The server did not answer.')); });
-          });
-          tidyOut.appendChild(go2);
-        }
-      };
-      tidyBtn.addEventListener('click', function () {
-        tidyBtn.disabled = true; tidyOut.textContent = ''; tidyOut.appendChild(text('p', 'muted', 'Comparing…'));
-        tidyAsk(false).then(function (j) { tidyBtn.disabled = false; tidyShow(j); }).catch(function () { tidyBtn.disabled = false; tidyOut.textContent = ''; tidyOut.appendChild(text('p', 'warn-text', 'The server did not answer.')); });
-      });
-      // The Tidy up backups: delete them all, after a yes.
-      panel.addEventListener('click', function (e) {
-        const del = e.target.closest ? e.target.closest('.media-backups-delete') : null;
-        if (!del) return;
-        const othersBox = backupsBox ? backupsBox.querySelector('.media-backups-others') : null;
-        const alsoOthers = !!(othersBox && othersBox.checked);
-        if (!confirm((alsoOthers ? 'Delete the backups Tidy up made, and the ones in places from elsewhere too?\n\nThe second kind may belong to another gallery that shows the same folders. ' : 'Delete the backups Tidy up made?\n\n') + 'They are copies of the folders\' data (captions, links, private flags) from before the tidy. Do it once you have looked through the gallery and everything is as it should be.')) return;
-        del.disabled = true;
-        const body = new URLSearchParams();
-        body.set('csrf_token', panel.dataset.csrf); body.set('action', 'media_backups_delete');
-        if (alsoOthers) body.set('also_others', '1');
-        fetch('?admin', { method: 'POST', body: body, credentials: 'same-origin', headers: { 'X-Requested-With': 'gallery-fetch' } })
-          .then(function (r) { return r.json(); })
-          .then(function (j) { backupsBox.textContent = ''; backupsBox.appendChild(text('p', 'hint ' + (j.ok ? 'ok-text' : 'warn-text'), j.text || 'Done.')); syncTidyHead(); })
-          .catch(function () { del.disabled = false; const o = backupsBox.querySelector('.media-backups-out'); if (o) o.textContent = 'The server did not answer.'; });
-      });
       const finish = function () {
         if (active > 0) return;
         running = false; stop.hidden = true; stop.disabled = false; again.disabled = false;
@@ -23671,7 +23141,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
       go.addEventListener('click', function () { start(false); });
       again.addEventListener('click', function () {
         if (running) return;
-        if (confirm('Read every file again' + (remake.checked ? ' and make every thumbnail again' : '') + '?\n\nThis also checks photos that an earlier version marked as "nothing found", so a location in the file may start to show where there was none. Anything you typed in or removed yourself is kept. It can take a while on a big gallery; you can stop it and carry on later.')) start(true);
+        if (confirm('Read every file again' + (remake.checked ? ' and make every thumbnail again' : '') + '?\n\nAnything you typed in or removed yourself is kept. It can take a while on a big gallery; you can stop it and carry on later.')) start(true);
       });
       stop.addEventListener('click', function () { if (!running || stopping) return; stopping = true; stop.disabled = true; paint(); });
     };
@@ -24073,7 +23543,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
       });
       // On Settings or Private nothing in the folder list is selected: the folder you came from stays marked, quietly.
       var lay = document.querySelector('.admin-layout');
-      var whole = name === 'site' || name === 'hidden' || name === 'links' || name === 'features' || name === 'visits' || name === 'collections' || name === 'changes';
+      var whole = name === 'site' || name === 'edited' || name === 'links' || name === 'features' || name === 'visits' || name === 'collections' || name === 'changes';
       if (lay) lay.classList.toggle('off-folder', whole);
       // The phone's Menu and bottom bar say the same thing as the sidebar: the page you are on is the one blue entry; the folder stays marked, quietly, on a whole-gallery page.
       [].forEach.call(document.querySelectorAll('.pb-w[data-pb-tab]'), function (a) { var on = a.getAttribute('data-pb-tab') === name; a.classList.toggle('cur', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
@@ -24087,7 +23557,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
       if (name !== 'changes' && window.__chLeft) window.__chLeft();
       if (name === 'changes') { if (window.__chRefresh) window.__chRefresh(); setTimeout(function () { if (window.__chSeen) window.__chSeen(); }, 1500); }   // (the list is asked for first, so what is new is drawn amber before it counts as seen)
       if (window.__live) window.__live.shown(name);   // (looked up when the time is up: on a page that opens on this tab the Visitors script has not run yet at this moment)
-      if (name !== 'hidden' && name !== 'site' && name !== 'links' && name !== 'features' && name !== 'visits' && name !== 'collections' && name !== 'changes') { try { sessionStorage.setItem(KEY, name); } catch (e) {} }   // (a whole-gallery page is not the tab a folder opens on)
+      if (name !== 'edited' && name !== 'site' && name !== 'links' && name !== 'features' && name !== 'visits' && name !== 'collections' && name !== 'changes') { try { sessionStorage.setItem(KEY, name); } catch (e) {} }   // (a whole-gallery page is not the tab a folder opens on)
       return name;
     }
     function fromLocation() {
@@ -24110,7 +23580,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
         var target = t.getAttribute('data-tab');
         if (window.__siteDirty && target !== 'site') {
           // Something in Settings changed what the gallery shows: reload so the sidebar, counts and photos are current.
-          if (target !== 'hidden' && target !== 'links' && target !== 'features' && target !== 'visits') { try { sessionStorage.setItem(KEY, target); } catch (e) {} }
+          if (target !== 'edited' && target !== 'links' && target !== 'features' && target !== 'visits') { try { sessionStorage.setItem(KEY, target); } catch (e) {} }
           if (history.replaceState) history.replaceState(null, '', '#' + target);
           location.reload();
           return;
@@ -25820,29 +25290,6 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
       var a = e.target.closest ? e.target.closest('[data-vt-go]') : null; if (!a) return;
       e.preventDefault(); if (window.__vtShow) window.__vtShow(a.getAttribute('data-vt-go')); adminGoTo('visits');
     });
-    // "Remove them" on the older visitor logs row: one request, then the page is read again so the row goes.
-    document.addEventListener('click', function (e) {
-      var b = e.target.closest ? e.target.closest('[data-oldlogs-remove]') : null; if (!b) return;
-      var panel = b.closest('#health-panel'); if (!panel) return;
-      var body = new URLSearchParams(); body.set('csrf_token', panel.getAttribute('data-csrf')); body.set('action', 'health_remove_old_logs');
-      b.disabled = true;
-      fetch('?admin', { method: 'POST', body: body, credentials: 'same-origin', headers: { 'X-Requested-With': 'gallery-fetch' } })
-        .then(function (r) { return r.json(); })
-        .then(function (j) { if (j.ok) { window.__siteDirty = true; try { sessionStorage.setItem('healthOpen', '1'); } catch (e) {} location.reload(); } else { b.disabled = false; b.parentNode.appendChild(document.createTextNode(' ' + (j.text || 'Not removed.'))); } })
-        .catch(function () { b.disabled = false; });
-    });
-    // "Remove them" on the old capture-date files row: one request (with the tick for places from elsewhere, when there is one), then the page is read again so the row goes or says what is left.
-    document.addEventListener('click', function (e) {
-      var b = e.target.closest ? e.target.closest('[data-olddates-remove]') : null; if (!b) return;
-      var panel = b.closest('#health-panel'); if (!panel) return;
-      var body = new URLSearchParams(); body.set('csrf_token', panel.getAttribute('data-csrf')); body.set('action', 'health_remove_old_dates');
-      var tick = b.parentNode.querySelector('.olddates-others'); if (tick && tick.checked) body.set('others_gone', '1');
-      b.disabled = true;
-      fetch('?admin', { method: 'POST', body: body, credentials: 'same-origin', headers: { 'X-Requested-With': 'gallery-fetch' } })
-        .then(function (r) { return r.json(); })
-        .then(function (j) { if (j.ok) { window.__siteDirty = true; try { sessionStorage.setItem('healthOpen', '1'); } catch (e) {} location.reload(); } else { b.disabled = false; b.parentNode.appendChild(document.createTextNode(' ' + (j.text || 'Not removed.'))); } })
-        .catch(function () { b.disabled = false; });
-    });
     // The backup buttons in the Health check: Back up now, Download (asks for the admin password, then gives a link: a browser may refuse a download a page starts by itself),
     // Restore the log, Set it aside. One request each; after a change the page is read again so the rows say how it is now.
     document.addEventListener('click', function (e) {   // (the numbers across the top that are buttons: Links opens Shares, Visitors opens Visitors, Backup opens the list and shows the Backup row with its buttons)
@@ -26455,7 +25902,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     }
     // Confirm it's you: when the server wants a recent proof for a sensitive change, the device is asked to verify the person with a passkey
     // (a fingerprint, a face or the device's password). Resolves true when that worked.
-    function confirmIt(what) {
+    function confirmIt(what, purpose) {
       if (!navigator.credentials || !navigator.credentials.get) return Promise.resolve(false);
       say('Confirm it\'s you to ' + what + '…', 'busy');   // (the prompt is for this one change: says which, so it isn't approved for something else)
       return post({ action: 'passkey_confirm_begin' }).then(function (j) {
@@ -26463,13 +25910,31 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
         var o = j.options;
         return navigator.credentials.get({ publicKey: { challenge: unb64u(o.challenge), rpId: o.rpId, userVerification: 'required', timeout: o.timeout, allowCredentials: o.allowCredentials.map(function (c) { return { type: c.type, id: unb64u(c.id) }; }) } })
           .then(function (cred) {
-            return post({ action: 'passkey_confirm_finish', id: cred.id, clientDataJSON: b64u(cred.response.clientDataJSON), authenticatorData: b64u(cred.response.authenticatorData), signature: b64u(cred.response.signature) });
+            return post({ action: 'passkey_confirm_finish', purpose: purpose || '', id: cred.id, clientDataJSON: b64u(cred.response.clientDataJSON), authenticatorData: b64u(cred.response.authenticatorData), signature: b64u(cred.response.signature) });
           }).then(function (r) { if (!r.ok) { say(r.text, 'err'); return false; } return true; }, function () { say('Not confirmed: nothing was changed.', 'err'); return false; });
       });
     }
     // A sensitive change: sent; if the server asks for a recent proof, Confirm it's you, then sent once more.
     function sensitive(fields, what) {
       return post(fields).then(function (j) { return j.confirm ? confirmIt(what).then(function (yes) { return yes ? post(fields) : j; }) : j; });
+    }
+    var codeBox = document.getElementById('pk-code'), codeTimer = null;
+    function endCode(text) {
+      if (codeTimer) { clearInterval(codeTimer); codeTimer = null; }
+      if (!codeBox) return;
+      var d = codeBox.querySelector('.pk-code-digits'); d.textContent = '— — —'; d.classList.add('ended');
+      codeBox.querySelector('.pk-code-left').textContent = text;
+      codeBox.querySelector('[data-pk=code-cancel]').hidden = true;
+    }
+    function showCode(code, left) {
+      if (!codeBox) return;
+      var show = codeBox.querySelector('.pk-code-show'), d = codeBox.querySelector('.pk-code-digits'), l = codeBox.querySelector('.pk-code-left');
+      var ends = Date.now() + Math.max(1, Number(left) || 30) * 1000;
+      show.hidden = false; d.classList.remove('ended'); d.textContent = String(code).slice(0, 3) + ' ' + String(code).slice(3);
+      codeBox.querySelector('[data-pk=code-cancel]').hidden = false;
+      if (codeTimer) clearInterval(codeTimer);
+      var tick = function () { var s = Math.ceil((ends - Date.now()) / 1000); if (s <= 0) { endCode('Ended. Make another if you need one.'); return; } l.textContent = 'Type it on the other device within ' + s + ' second' + (s === 1 ? '' : 's') + '.'; };
+      tick(); codeTimer = setInterval(tick, 500);
     }
     function closeConfirms() { [].forEach.call(listBox.querySelectorAll('.pk-confirm, .pk-rename'), function (c) { c.remove(); }); }
     row.addEventListener('click', function (ev) {
@@ -26499,6 +25964,20 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
         }).catch(function (e) { b.disabled = false; fail(e); });
         return;
       }
+      if (what === 'code') {   // Sign in another device: Confirm it's you (made for this, every time), then the six digits and how long they last
+        b.disabled = true; say('', '');
+        post({ action: 'passkey_code_make' }).then(function (j) {
+          if (!j.ok && j.confirm) return confirmIt('make a code for another device', 'code').then(function (yes) { return yes ? post({ action: 'passkey_code_make' }) : null; });
+          return j;
+        }).then(function (j) {
+          b.disabled = false;
+          if (!j) return;
+          if (!j.ok) { say(j.text, 'err'); return; }
+          showCode(j.code, j.left); say('', '');
+        }).catch(function (e) { b.disabled = false; fail(e); });
+        return;
+      }
+      if (what === 'code-cancel') { post({ action: 'passkey_code_cancel' }).then(function () { endCode('Ended. Make another if you need one.'); }).catch(fail); return; }
       if (what === 'name-save') {
         if (!newId) { nameBox.hidden = true; return; }
         sensitive({ action: 'passkey_rename', id: newId, name: nameInput.value }, 'name this passkey').then(function (j) { if (!j.ok) { say(j.text, 'err'); return; } draw(j.list, j.only); nameBox.hidden = true; newId = ''; say('Saved', 'ok'); }).catch(fail);
@@ -27308,7 +26787,7 @@ function run_admin_setup() {
         else {
             $result = admin_setup_claim($pw);
             if (!empty($result['ok'])) {
-                // Signed in as part of setting it up, and the code file (and the marker file older versions used) has done its job.
+                // Signed in as part of setting it up, and the code file has done its job.
                 login_throttle_record_success(__DIR__, 'setup', client_ip());
                 admin_start_session();
                 session_regenerate_id(true);
@@ -27317,7 +26796,6 @@ function run_admin_setup() {
                 admin_session_bind(true);
                 $_SESSION['admin_flash'] = ['type' => 'ok', 'text' => 'Your admin password is set and you\'re signed in. Settings (left) is where the gallery-wide settings live; the password is kept in .gallery-config.php, which survives updating index.php.'];
                 @unlink(admin_setup_code_path());
-                @unlink(__DIR__ . '/.gallery-setup');
                 header('Location: ?admin#site', true, 303);
                 return;
             }
@@ -27399,6 +26877,15 @@ function run_admin_route($dir, $files, $groups, $folderGroupKeys, $explicitGroup
                 admin_reject_saved_credentials();
                 return;
             }
+        } elseif ($formPass !== null && signin_code_shape($formPass)) {   // (six digits: a code from Sign in another device, never a password, which has a letter)
+            if (!signin_code_take($formPass)) {
+                login_throttle_record_failure($dir, 'admin', $ip);
+                render_login_page('Enter your access code', '', 'Out of focus.');
+                return;
+            }
+            owner_signin_complete($dir, false, true);
+            header('Location: ?' . (($_SERVER['QUERY_STRING'] ?? '') !== '' ? $_SERVER['QUERY_STRING'] : 'admin'), true, 303);
+            return;
         } elseif ($formPass !== null) {
             if (!password_matches(ADMIN_PASSWORD, $formPass) | passkeys_only_active()) {   // (checked either way: the time taken says nothing about the switch)
                 login_throttle_record_failure($dir, 'admin', $ip);
@@ -27463,12 +26950,6 @@ function run_admin_route($dir, $files, $groups, $folderGroupKeys, $explicitGroup
     if (isset($_GET['backupdownload'])) { backup_download_route(); return; }
     if (isset($_GET['visits']) || isset($_GET['visitsexport']) || isset($_GET['linkphotos']) || isset($_GET['linkcover']) || isset($_GET['linkspanel']) || isset($_GET['browserspanel'])) {   // the Shares tab's fragments and CSV downloads
         run_links_view_route($dir, $files);
-        return;
-    }
-
-    if (isset($_GET['hidden'])) {
-        // Older link: the hidden-items summary is the "Hidden" tab now.
-        header('Location: ?admin#hidden', true, 302);
         return;
     }
 
@@ -27635,7 +27116,6 @@ function stats_connection($folderPath) {
             // over a hidden item's exact name. The key is a random one kept in a guarded file of this folder's own (.gallery-stats-key.php:
             // fetching it answers 404 whatever the server's rules), so the counts follow the folder wherever it is shown, copied with it,
             // and are not tied to this install's secret. Counts are still kept for every item, hidden or not.
-            $reset = stats_drop_old_counts($pdo);   // (2.6.6: the older table, keyed by an unkeyed hash of the photo's path, is dropped: see LEGACY-REMOVAL.md)
             $pdo->exec('CREATE TABLE IF NOT EXISTS photo_views_k (key TEXT PRIMARY KEY, views INTEGER NOT NULL DEFAULT 0)');
             $conn['key'] = stats_bind_key($folderPath, $pdo, $conn['why']);
             if ($conn['key'] === null) throw new RuntimeException('the folder\'s view-count key: ' . $conn['why']);
@@ -27646,7 +27126,6 @@ function stats_connection($folderPath) {
         }
     }
     $GLOBALS['__stats_pool'][$folderPath] = $conn;
-    stats_import_legacy($folderPath, $conn);
     if ($conn['mode'] === 'sqlite') stats_join_json_store($folderPath, $conn);
     return $conn;
 }
@@ -27732,94 +27211,6 @@ function stats_start_afresh($rel, $dir, $files) {
     @unlink(__DIR__ . '/.gallery-health-cache.php');   // (what Health last found is not true any more)
     if ($failed) return [false, 'Could not delete ' . implode(', ', $failed) . ': the web server is not allowed to. Make the folder writable by it (the same owner as the folder), or delete those files yourself, then check again.'];
     return [true, 'Deleted. Counting starts again from 0 in that folder.'];
-}
-
-/** The one-time reset (2.6.6): a database made by an older version keeps its counts in photo_views_h, keyed by a plain SHA-256 of the photo's path,
- *  which anyone who can fetch the file can test a guessed path against. That table is dropped and the file compacted, so the old hashes don't linger
- *  in free pages: the counts start again, under the folder's own key. True when there was something to drop. */
-function stats_drop_old_counts($pdo) {
-    if (!$pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'photo_views_h'")->fetchColumn()) return false;
-    $pdo->exec('DROP TABLE photo_views_h');
-    $pdo->exec("DELETE FROM stats WHERE key LIKE 'carried:%'");   // (the marks the earlier-views button left: that button is gone)
-    @$pdo->exec('VACUUM');
-    @$pdo->exec('PRAGMA wal_checkpoint(TRUNCATE)');
-    return true;
-}
-
-/**
- * One-time import of what a 1.x install already recorded, so upgrading
- * never zeroes the view counts: the plain-JSON store (.gallery-stats.json)
- * and the old SQLite table with readable filenames (photo_views). Both
- * are folded into the current store and then removed — the JSON file is
- * deleted, and the SQLite table is dropped and the file VACUUMed so the
- * old names don't linger in free pages. Best effort: if the folder isn't
- * writable the old data is simply left where it was.
- */
-function stats_import_legacy($folderPath, $conn) {
-    if ($conn['mode'] === 'failed') return;   // (the database is there but can't be used: what an older version recorded stays where it is)
-    $legacy = ['pageviews' => 0, 'photos' => []];
-    $legacyJson = $folderPath . '/.gallery-stats.json';
-    $removeJson = false;
-    if (is_file($legacyJson)) {
-        $decoded = json_decode((string) @file_get_contents($legacyJson), true);
-        if (is_array($decoded)) {
-            $legacy['pageviews'] += (int) ($decoded['pageviews'] ?? 0);
-            foreach ((array) ($decoded['photos'] ?? []) as $name => $views) {
-                $legacy['photos'][(string) $name] = ($legacy['photos'][(string) $name] ?? 0) + (int) $views;
-            }
-            $removeJson = true;
-        }
-    }
-    $dropLegacyTable = false;
-    if ($conn['mode'] === 'sqlite') {
-        try {
-            $hasLegacyTable = (bool) $conn['pdo']->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'photo_views'")->fetchColumn();
-            if ($hasLegacyTable) {
-                foreach ($conn['pdo']->query('SELECT filename, views FROM photo_views') as $row) {
-                    $legacy['photos'][(string) $row['filename']] = ($legacy['photos'][(string) $row['filename']] ?? 0) + (int) $row['views'];
-                }
-                $dropLegacyTable = true;
-            }
-        } catch (Exception $e) {
-            return;
-        }
-    }
-    if (!$removeJson && !$dropLegacyTable) return;
-
-    if ($conn['mode'] === 'sqlite') {
-        $pdo = $conn['pdo'];
-        try {
-            $pdo->beginTransaction();
-            if ($legacy['pageviews'] > 0) {
-                $pdo->prepare("INSERT INTO stats(key, value) VALUES('pageviews', :v) ON CONFLICT(key) DO UPDATE SET value = value + :v")
-                    ->execute([':v' => $legacy['pageviews']]);
-            }
-            $ins = $pdo->prepare('INSERT INTO photo_views_k(key, views) VALUES(:k, :v) ON CONFLICT(key) DO UPDATE SET views = views + :v');
-            foreach ($legacy['photos'] as $name => $views) {
-                $ins->execute([':k' => stats_key($name, $conn['key']), ':v' => $views]);
-            }
-            if ($dropLegacyTable) $pdo->exec('DROP TABLE photo_views');
-            $pdo->commit();
-            if ($dropLegacyTable) {
-                $pdo->exec('VACUUM');
-                $pdo->exec('PRAGMA wal_checkpoint(TRUNCATE)');
-            }
-        } catch (Exception $e) {
-            if ($pdo->inTransaction()) $pdo->rollBack();
-            return;
-        }
-    } else {
-        stats_update_file($conn['file'], function (&$data) use ($legacy) {
-            $data['pageviews'] = (int) ($data['pageviews'] ?? 0) + $legacy['pageviews'];
-            foreach ($legacy['photos'] as $name => $views) {
-                $data['photos'][$name] = (int) ($data['photos'][$name] ?? 0) + $views;
-            }
-        });
-        // If the new store couldn't be created (unwritable folder), keep
-        // the old file: deleting it now would lose the only copy.
-        if (!file_exists($conn['file'])) return;
-    }
-    if ($removeJson) @unlink($legacyJson);
 }
 
 /** Can this view-count database be written to right now? '' when it can, else why not (read-only file or side files, a lock held, a folder that
@@ -31110,12 +30501,6 @@ send_viewer_aware_cache_headers();
   }
   .lb-sharepop { position: fixed; z-index: 150; top: 66px; right: 12px; box-sizing: border-box; width: min(460px, calc(100vw - 24px)); padding: 14px 16px; background: #1b1b1e; border: 1px solid #38383f; border-radius: 12px; color: #eaeaea; box-shadow: 0 14px 44px rgba(0,0,0,0.6); font-size: 0.92rem; line-height: 1.45; }
   .lb-sharepop p { margin: 6px 0 12px; color: #c2c2c9; }
-  .lb-sharepop .lsp-h { display: flex; align-items: center; gap: 8px; font-size: 1.02rem; font-weight: 700; color: #fff; }
-  .lb-sharepop .lsp-h .ico { color: #ed4245; }
-  .lb-sharepop .lsp-btns { display: flex; gap: 8px; }
-  .lb-sharepop .lsp-btns button { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 8px 12px; background: #26262b; border: 1px solid #3a3a42; border-radius: 9px; color: #eaeaea; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
-  .lb-sharepop .lsp-btns .lsp-share { flex: 1.6 1 0; background: #5865f2; border-color: #5865f2; color: #fff; }
-  .lb-sharepop .lsp-btns .lsp-share:hover { background: #6b77f0; }
   /* The owner's menu of links to a photo: a list of rows, each a short name with one grey line under it. */
   .lb-sharepop.lm-menu { width: min(300px, calc(100vw - 24px)); padding: 6px; right: auto; --lm-x: 50%; }
   /* The pointer: a small square turned on its corner, on the edge nearest the button, over the middle of it (below the button: it points up; above it: it points down). */
@@ -31129,9 +30514,6 @@ send_viewer_aware_cache_headers();
   .lm-menu .lm-tx strong { font-size: 0.95rem; color: #fff; }
   .lm-menu .lm-note { margin: 4px 10px 6px; padding-top: 8px; border-top: 1px solid #34343a; font-size: 0.78rem; line-height: 1.35; color: #d6b36a; }
   .lm-menu .lm-tx small { margin-top: 1px; font-size: 0.78rem; line-height: 1.3; color: #a8a8b0; }
-  .lb-sharepop .lsp-btns .lsp-copy:hover { background: #303036; }
-  .lb-sharepop .lsp-btns .ico { width: 16px; height: 16px; vertical-align: 0; }
-  .lb-sharepop .lsp-fine { margin: 10px 0 0; font-size: 0.82rem; color: #8e8e96; }
   .select-bar .sb-share { display: inline-flex; align-items: center; gap: 5px; }
   /* A copy both ways refused: the address in a box that is already selected, to copy by hand (shown over everything, the viewer included) */
   .copy-addrbox { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(24px + env(safe-area-inset-bottom, 0px)); width: min(520px, 92vw); display: flex; gap: 8px; align-items: center; background: #1b1b20; border: 1px solid #3a3a42; border-radius: 12px; padding: 10px; z-index: 100002; box-shadow: 0 10px 40px rgba(0,0,0,.5); }

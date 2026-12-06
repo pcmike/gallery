@@ -394,7 +394,7 @@ function public_download_folder_covers($file) {
 }
 
 /** Is downloading switched on for the folder at this path? The list in the settings holds folders by their hidden id (so renaming or moving a folder keeps its switch, as it keeps a link's);
- *  a path in it (what an older version wrote) still counts, until the owner next opens the admin and it is changed to an id. A folder whose id a copy also carries is left out: the id points at nothing. */
+ *  a path in it (a folder that could not be given an id: it is not writable) counts too. A folder whose id a copy also carries is left out: the id points at nothing. */
 function public_download_folder_on($folderPath) {
     if (!PUBLIC_DOWNLOAD_FOLDERS) return false;
     if (in_array($folderPath, PUBLIC_DOWNLOAD_FOLDERS, true)) return true;

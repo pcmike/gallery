@@ -159,7 +159,7 @@ function sort_priority_summary($order, $on, $siteOrder = null, $siteOn = null) {
 
 /** The site's own spec, from the settings. */
 function media_sort_site_spec() {
-    return ['order' => PHOTO_SORT_ORDER === 'mtime' ? 'modified' : (PHOTO_SORT_ORDER === 'taken' ? 'taken' : 'name'), 'desc' => (bool) PHOTO_SORT_DESC,
+    return ['order' => PHOTO_SORT_ORDER === 'taken' ? 'taken' : 'name', 'desc' => (bool) PHOTO_SORT_DESC,
             'private' => (bool) SORT_PRIVATE_FIRST, 'video' => (bool) SORT_VIDEOS_FIRST, 'located' => (bool) SORT_LOCATED_FIRST];
 }
 
@@ -411,16 +411,10 @@ function media_capture_time($path) {
 /** When each photo of a folder was taken, as a number to sort by: the capture date in the file (see media_capture_time), else
  *  its modified time. Reading dates out of many files is slow, so with the thumbnail cache on what is found is kept (by file name,
  *  size and modified time) in the folder's .gallery-cache, in a guarded file (it holds file names, so a request for it by its address is answered 404,
- *  like meta1.php); with the cache off the dates are read from the files each time and nothing is written. The plain files earlier versions made
- *  (taken3.json in every release up to 2.6.4; taken.json and taken2.json before it; taken4.json only on the development branch of 2.6.6) hold the same
- *  names and can be read by their address, so they are taken away whenever a folder of this gallery is looked at, whatever the switch says. */
+ *  like meta1.php); with the cache off the dates are read from the files each time and nothing is written. */
 function media_taken_times($folderReal, $names) {
     $cacheDir = $folderReal . '/.gallery-cache';
     $cacheOk = !is_link($cacheDir);
-    $ownRoot = rtrim((string) (realpath(__DIR__) ?: __DIR__), '/') . '/';
-    if ($cacheOk && strpos(rtrim((string) (realpath($folderReal) ?: $folderReal), '/') . '/', $ownRoot) === 0) {   // (a place from elsewhere on the server may be shown by another gallery that still uses its files: left alone, as the thumbnail clean-up does)
-        foreach (old_dates_names() as $plain) if (is_file("$cacheDir/$plain") && !is_link("$cacheDir/$plain")) @unlink("$cacheDir/$plain");
-    }
     $cachePath = $cacheDir . '/' . MEDIA_TAKEN_FILE;
     $useCache = ENABLE_THUMBNAIL_CACHE && $cacheOk;
     $known = [];

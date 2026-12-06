@@ -424,7 +424,22 @@ function passkey_admin_action($action) {
         if ($cid === '' || !$cver) admin_json_exit(['ok' => false, 'text' => $cwhy === 'not verified' ? 'Your device didn\'t check that it was you, so nothing was confirmed.' : 'That didn\'t confirm it: try again.']);
         session_regenerate_id(true);   // (a new session id, as at a sign-in: a copy of this session's cookie taken earlier stays unproven)
         $_SESSION['signin_fresh'] = time();
+        if (($_POST['purpose'] ?? '') === 'code') $_SESSION['code_ok'] = time();   // (a confirm made for a code, and for nothing else, lets one code be made: see passkey_code_make)
         admin_json_exit(['ok' => true, 'text' => 'Confirmed.']);
+    }
+    // Sign in another device: one code, after a Confirm it's you made for it (a passkey, the device checking the person) in the last two minutes.
+    if ($action === 'passkey_code_make') {
+        if ($why !== '' || !passkeys_read()['keys']) admin_json_exit(['ok' => false, 'text' => $why !== '' ? $why : 'Add a passkey first: a code is made after you confirm it\'s you with one.']);
+        $ok = is_int($_SESSION['code_ok'] ?? null) && time() - $_SESSION['code_ok'] <= 120 && $_SESSION['code_ok'] <= time();
+        if (!$ok) passkey_needs_confirm('Confirm it\'s you with a passkey first.');
+        unset($_SESSION['code_ok']);   // (one confirm, one code)
+        $made = signin_code_make();
+        if ($made === null) admin_json_exit(['ok' => false, 'text' => data_write_failure_text('the gallery\'s folder')]);
+        admin_json_exit(['ok' => true, 'code' => $made[0], 'left' => $made[1] - time()]);
+    }
+    if ($action === 'passkey_code_cancel') {
+        signin_code_cancel();
+        admin_json_exit(['ok' => true, 'text' => 'Code ended.']);
     }
     if ($action === 'passkey_reg_begin') {
         if ($why !== '') admin_json_exit(['ok' => false, 'text' => $why]);
@@ -478,12 +493,12 @@ function passkey_admin_action($action) {
 
 /** The one step every owner sign-in ends in (the admin password at ?admin or at ?reveal, or a passkey): a fresh admin session (a new id), the
  *  browser's token, the lockout cleared, and the time of the sign-in (owner_signin_is_fresh). */
-function owner_signin_complete($dir, $verified = true) {   // ($verified: false for a passkey the device let through without checking the person)
+function owner_signin_complete($dir, $verified = true, $byCode = false) {   // ($verified: false for a passkey the device let through without checking the person)
     admin_start_session();
     session_regenerate_id(true);
     $_SESSION['admin_auth'] = admin_session_marker();
     if ($verified) $_SESSION['signin_fresh'] = time(); else unset($_SESSION['signin_fresh']);
     login_throttle_record_success($dir, 'admin', client_ip());
-    set_admin_reveal_cookie();
+    set_admin_reveal_cookie(null, $byCode);
     admin_session_bind(true);
 }

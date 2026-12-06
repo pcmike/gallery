@@ -76,8 +76,6 @@ function visitlog_open($file, $new) {
     if ($ver < 3) {   // (the tables are made once, not on every connection; version 2 added the log of disk activity, version 3 the count of times a photo was on a visitor's screen)
         if ($ver < 1) visitlog_schema($pdo);
         if ($ver < 2) changes_schema($pdo);
-        $hasSn = false; foreach ($pdo->query('PRAGMA table_info(items)') as $col) if ($col['name'] === 'sn') $hasSn = true;
-        if (!$hasSn) $pdo->exec('ALTER TABLE items ADD COLUMN sn INTEGER NOT NULL DEFAULT 0');   // (rows kept from before count nothing: blank in the views, not a made-up number)
         $pdo->exec('PRAGMA user_version = 3');
     }
     if ($emptied) { try { $pdo->exec('INSERT OR REPLACE INTO meta (k, v) VALUES (\'emptied\', \'' . time() . '\')'); } catch (Throwable $e) { /* (a disk with no room: Health already says the log can't be written) */ } }

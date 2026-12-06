@@ -97,9 +97,6 @@ function render_admin_thumbnails_panel($csrfToken) {
     if (!ENABLE_THUMBNAIL_CACHE) return;   // (nothing to keep what is made in: the Thumbnails switch above says so)
     $r = media_readiness($GLOBALS['dir'], $GLOBALS['__admin_files'] ?? []);
     $left = $r['left'];
-    $tidyTot = media_meta_enabled() ? media_tidy_run($GLOBALS['dir'], $GLOBALS['__admin_files'] ?? [], true, false)['totals'] : null;
-    $tidyAny = $tidyTot !== null && ($tidyTot['copies'] + $tidyTot['refreshed'] + $tidyTot['marks'] + $tidyTot['unread']) > 0;   // (the "refresh" reading is the wider one; saved locations of files not read yet can't be compared, so Prepare media comes first and the box stays)
-    $backups = media_tidy_backups($GLOBALS['dir'], $GLOBALS['__admin_files'] ?? []);
 ?>
     <section class="media-panel in-group" id="media-panel" data-csrf="<?= $csrfToken ?>" data-left="<?= (int) $left ?>" data-total="<?= (int) $r['total'] ?>">
       <?php $hiddenFiles = 0; if (!AUTO_GROUP_BY_FOLDER) foreach ($GLOBALS['__admin_files'] ?? [] as $hf) if (strpos($hf, '/') !== false) $hiddenFiles++; ?>
@@ -124,21 +121,9 @@ function render_admin_thumbnails_panel($csrfToken) {
           <p><button type="button" class="secondary media-leftover-go" disabled>Remove the leftover thumbnails</button> <span class="media-leftover-out" aria-live="polite"></span></p>
         </details>
       </div>
-      <h3 class="subhead media-tidy-head"<?= $tidyAny || $backups ? '' : ' hidden' ?>>Tidy up</h3>
-      <details class="media-tidy-box"<?= $tidyAny ? '' : ' hidden' ?>>
-        <summary>Tidy up saved locations</summary>
-        <p class="hint">Older versions copied each photo's location into the folder's data; now the files are read once into the cache, so the copies can go. <strong>Captions, links, private flags, covers and each photo's Location switch are never touched</strong>, and each folder that changes is copied first (<code>.gallery-items.before-tidy-&hellip;.php</code>). Run <em>Prepare the rest</em> first. The first button only shows what would change.</p>
-        <div class="media-tidy-modes">
-          <label class="check"><input type="radio" name="media-tidy-mode" value="careful" checked> <strong>Careful.</strong> Remove only saved locations that match the file and have no label; the rest are kept and listed.</label>
-          <label class="check"><input type="radio" name="media-tidy-mode" value="refresh"> <strong>Refresh from the files.</strong> I never typed a location: use the file's wherever it has one, even where the saved one differs. One with a label, or that the file can't confirm, is still kept. Old &ldquo;checked&rdquo; marks are cleared too.</label>
-        </div>
-        <p><button type="button" class="secondary media-tidy-preview">Show what would change</button></p>
-        <div class="media-tidy-out" aria-live="polite"></div>
-      </details>
-      <div class="media-backups"><?= render_media_backups_html($backups) ?></div>
       <details class="media-again-box">
         <summary>Read everything again</summary>
-        <p class="hint">Reads every file again, in case files were replaced or you want to be sure. It also re-reads photos an earlier version marked "checked, nothing found", which can make a location from the file show where there was none. A location you typed in or removed yourself is never changed.</p>
+        <p class="hint">Reads every file again, in case files were replaced or you want to be sure. A location you typed in or removed yourself is never changed.</p>
         <p><label class="check"><input type="checkbox" class="media-remake"> Also make the thumbnails again</label></p>
         <p><button type="button" class="secondary media-again">Read everything again</button></p>
       </details>
@@ -187,6 +172,13 @@ function render_admin_passkey_row() {
               <div class="pk-only-head"><label class="switch"><input type="checkbox" data-pk="only"<?= $only ? ' checked' : '' ?><?= (!$list && !$only) || $why !== '' ? ' disabled' : '' ?> aria-label="Sign in with passkeys only"><span class="slider"></span></label><b>Sign in with passkeys only</b></div>
               <div class="help pk-only-text"><?= $e(passkey_only_text($only, count($list), $why)) ?></div>
               <div class="pk-only-ask" hidden><div class="warn-note"></div><span class="pk-btns"><button type="button" data-pk="only-yes">Turn on</button><button type="button" class="secondary" data-pk="only-no">Cancel</button></span></div>
+            </div>
+            <div class="pk-code" id="pk-code">
+              <div class="pk-code-head"><b>Sign in another device</b></div>
+              <div class="help">For a browser where passkeys don't work (a car's, an older computer). Confirm it's you here, then type the six digits into that browser's sign-in box within 30 seconds. It is signed in once, for 4 hours.</div>
+              <span class="pk-btns"><button type="button" class="secondary" data-pk="code"<?= !$list || $why !== '' ? ' disabled' : '' ?>>Sign in another device</button></span>
+              <?php if (!$list && $why === ''): ?><div class="help pk-code-need">Add a passkey first: the code is made after you confirm it's you with one.</div><?php endif; ?>
+              <div class="pk-code-show" hidden><output class="pk-code-digits" aria-live="polite"></output><small class="help pk-code-left"></small><span class="pk-btns"><button type="button" class="secondary" data-pk="code-cancel">End it now</button></span><small class="help">Only type it into your own device.</small></div>
             </div>
           </div>
           <div class="ctl col">
@@ -270,7 +262,7 @@ function render_admin_browsers_panel($csrfToken) {
             <?php foreach ($rows as $r): $hs = signin_history_stats($r['id']); ?>
             <tbody class="br-item <?= trim(($r['current'] ? 'br-me ' : '') . ($r['flags'] ? 'br-flagged' : '')) ?>" data-id="<?= $e($r['id']) ?>">
               <tr class="br-main">
-                <td data-label="Browser"><strong class="br-who <?= $e($r['kind']) ?>">You (admin)</strong><?= $r['current'] ? ' <span class="br-this">this browser</span>' : '' ?><span class="br-dev"><?= $e($r['lab'] !== '' ? $r['lab'] : 'A device') ?></span></td>
+                <td data-label="Browser"><strong class="br-who <?= $e($r['kind']) ?>">You (admin)</strong><?= $r['current'] ? ' <span class="br-this">this browser</span>' : '' ?><?= !empty($r['code']) ? ' <span class="br-code">signed in with a code</span>' : '' ?><span class="br-dev"><?= $e($r['lab'] !== '' ? $r['lab'] : 'A device') ?></span></td>
                 <td data-label="Signed in"><span class="br-v"><?= signin_time_html($r['made'], 'md') ?></span></td>
                 <td data-label="Last here"><span class="br-v"><?= $e(signin_ago($r['seen'], $now)) ?><span class="br-sub">stays until <?= signin_time_html($r['exp'], 'md') ?></span></span></td>
                 <td data-label="Last address"><span class="br-v"><?= $r['ip'] !== '' ? '<code>' . $e($r['ip']) . '</code>' . ($r['ccs'] ? ' <span class="br-cc">' . $e(end($r['ccs'])) . '</span>' : '') : '<span class="muted">none yet</span>' ?></span></td>
@@ -473,7 +465,7 @@ function render_admin_site_settings($csrfToken) {
         return 1 + (isset($defByName[$d['requires']]) ? $settingDepth($defByName[$d['requires']]) : 0);
     };
     $effects = setting_effects($GLOBALS['dir'], $GLOBALS['__admin_files'] ?? []);
-    $orderPairKey = function () { return (PHOTO_SORT_ORDER === 'mtime' ? 'taken' : PHOTO_SORT_ORDER) . '_' . (PHOTO_SORT_DESC ? 'desc' : 'asc'); };
+    $orderPairKey = function () { return PHOTO_SORT_ORDER . '_' . (PHOTO_SORT_DESC ? 'desc' : 'asc'); };
     $orderPairOptions = ['taken_asc' => 'Date, oldest first', 'taken_desc' => 'Date, newest first', 'filename_asc' => 'Name, A to Z', 'filename_desc' => 'Name, Z to A'];
 ?>
     <section class="panel site-settings">
@@ -502,17 +494,17 @@ function render_admin_site_settings($csrfToken) {
             if (!empty($d['more']) && !$moreOpen) { $moreOpen = true; echo '<details class="site-more" id="setting-INFO_FIELDS"><summary>Media information</summary>'; }
             elseif (empty($d['more']) && $moreOpen) { $moreOpen = false; echo '</details>'; }
             $name = $d['name']; $now = defined($name) ? constant($name) : ($defaults[$name] ?? null); $def = $defaults[$name] ?? null;
-            if ($name === 'FOLDER_DISPLAY_MODE') $now = in_array($now, ['flat', 'inline'], true) ? 'flat' : 'overview';   // (the older words show as today's two choices)
+            if ($name === 'FOLDER_DISPLAY_MODE') $now = $now === 'flat' ? 'flat' : 'overview';
             // "default: …" is part of the tag beside the name ("your setting · default: off"), shown only while the value differs from the default
             $showDefault = !in_array($d['type'], ['folders', 'sortfirst', 'pathlist'], true) && ($d['check'] ?? '') !== 'ranges';
             $defKey = $nowKey = $defText = ''; $isDef = true;
             if (!$showDefault) { /* (a list: no default line) */ }
-            elseif ($name === 'PHOTO_SORT_ORDER') { $defKey = ($def === 'mtime' ? 'taken' : $def) . '_' . (($defaults['PHOTO_SORT_DESC'] ?? false) ? 'desc' : 'asc'); $nowKey = $orderPairKey(); $defText = $orderPairOptions[$defKey] ?? $defKey; }
+            elseif ($name === 'PHOTO_SORT_ORDER') { $defKey = $def . '_' . (($defaults['PHOTO_SORT_DESC'] ?? false) ? 'desc' : 'asc'); $nowKey = $orderPairKey(); $defText = $orderPairOptions[$defKey] ?? $defKey; }
             else { $defKey = is_bool($def) ? ($def ? '1' : '0') : (string) $def; $nowKey = is_bool($now) ? ($now ? '1' : '0') : (string) $now; $defText = ($d['type'] === 'enum' && isset($d['options'][$def])) ? $d['options'][$def] : $show($def); }
             if ($showDefault) $isDef = $defKey === $nowKey || (is_numeric($defKey) && is_numeric($nowKey) && (float) $defKey === (float) $nowKey); ?>
             <?php $reqOn = $settingOn($d);
               $swOk = true;   // (a row that only matters for one choice of another setting, such as the Flat switches under Folder style, is shown only then)
-              if (!empty($d['shown_when'])) { [$swName, $swWant] = explode('=', $d['shown_when'], 2); $swNow = $swName === 'FOLDER_DISPLAY_MODE' ? (in_array(FOLDER_DISPLAY_MODE, ['flat', 'inline'], true) ? 'flat' : 'overview') : (string) (defined($swName) ? constant($swName) : ''); $swOk = $swNow === $swWant; } ?>
+              if (!empty($d['shown_when'])) { [$swName, $swWant] = explode('=', $d['shown_when'], 2); $swNow = $swName === 'FOLDER_DISPLAY_MODE' ? (FOLDER_DISPLAY_MODE === 'flat' ? 'flat' : 'overview') : (string) (defined($swName) ? constant($swName) : ''); $swOk = $swNow === $swWant; } ?>
             <?php $dimmed = !empty($d['dim_when']) && defined($d['dim_when']) && !constant($d['dim_when']); ?>
             <div class="site-row<?= !empty($d['requires']) ? ' sub-row' . ($settingDepth($d) >= 2 ? ' depth-2' : '') : '' ?><?= $dimmed ? ' site-dim' : '' ?>" id="setting-<?= $esc($name) ?>"<?= !empty($d['dim_when']) ? ' data-dim-when="set_' . $esc($d['dim_when']) . '"' : '' ?><?= !empty($d['requires']) ? ' data-requires="set_' . $esc($d['requires']) . '"' . ($reqOn && $swOk ? '' : ' hidden') : '' ?><?= !empty($d['shown_when']) ? ' data-shown-when="' . $esc($d['shown_when']) . '"' . (empty($d['requires']) && !$swOk ? ' hidden' : '') : '' ?><?= !empty($d['hidden_when']) ? ' data-hidden-when="set_' . $esc($d['hidden_when']) . '"' . (gallery_is_closed() ? ' hidden' : '') : '' ?>>
               <div>

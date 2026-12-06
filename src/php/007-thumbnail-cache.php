@@ -23,11 +23,11 @@ function image_cache_path($cacheDir, $filename, $variant, $srcPath) {
     return $path;
 }
 
-/** Is this the name of a file the gallery makes in a .gallery-cache (or made in an earlier version)? A picture or clip (32 hex digits and .jpg or .mp4), the capture
- *  dates (plain taken.json, taken2.json, taken3.json, taken4.json, and the guarded taken4.php now), which files are no picture (nopic1.php), what was read from the files (meta1.php), each with the note of a failed try or the temporary name of one being
+/** Is this the name of a file the gallery makes in a .gallery-cache? A picture or clip (32 hex digits and .jpg or .mp4), the capture
+ *  dates (taken4.php), which files are no picture (nopic1.php), what was read from the files (meta1.php), each with the note of a failed try or the temporary name of one being
  *  written. Nothing else in a folder of that name is the gallery's, so nothing else is ever deleted from it. */
 function cache_entry_is_gallery_made($name) {
-    return preg_match('/^(?:[0-9a-f]{32}\.(?:jpg|mp4)|taken[0-9]*\.(?:json|php)|nopic[0-9]*\.php|meta[0-9]*\.php)(?:\.failed|\.tmp[0-9a-f]+|\.[0-9a-f]{8}\.php)?$/D', (string) $name) === 1;
+    return preg_match('/^(?:[0-9a-f]{32}\.(?:jpg|mp4)|taken[0-9]*\.php|nopic[0-9]*\.php|meta[0-9]*\.php)(?:\.failed|\.tmp[0-9a-f]+|\.[0-9a-f]{8}\.php)?$/D', (string) $name) === 1;
 }
 
 /** The folders (as the gallery names them) whose .gallery-cache is a link: not used, not swept (see image_cache_path). */
@@ -37,11 +37,11 @@ function cache_link_folders($dir, $files) {
     return $out;
 }
 
-/** What a folder's .gallery-cache holds for its files, by name: [the names this gallery would make or read now (including capture dates
- *  and the file data), the names an unkeyed older version used => the keyed name they become]. $folderFiles are paths as the gallery
+/** What a folder's .gallery-cache holds for its files, by name: the names this gallery would make or read now (including capture dates
+ *  and the file data), as keys. $folderFiles are paths as the gallery
  *  knows them (relative to $dir). Shared by the clean-up (anything else is removed) and by the list of leftovers (see moved_in_leftovers). */
 function image_cache_expected_names($dir, $folderFiles, $imagickAvailable) {
-    $valid = []; $renamed = [];
+    $valid = [];
     foreach ($folderFiles as $file) {
         $ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
         $isHeic = in_array($ext, ['heic', 'heif'], true) && $imagickAvailable;
@@ -52,13 +52,12 @@ function image_cache_expected_names($dir, $folderFiles, $imagickAvailable) {
         $valid['nopic1.php'] = true;   // which files with a picture's name are no picture (see scan_not_a_picture)
         $valid[MEDIA_META_FILE] = true;   // what was read from the files: when taken, where (see media_meta_ensure)
         $valid[RENAME_FP_FILE] = true;   // the fingerprints of the photos that have settings, for the rename check (see items_rename_compute)
-        if (is_video_file($file)) { $valid[cache_name($file, 'preview2', $mtime) . '.mp4'] = true; $renamed[md5($file . '|preview2|' . $mtime) . '.mp4'] = cache_name($file, 'preview2', $mtime) . '.mp4'; }   // and its short clip (see video_preview_path)
+        if (is_video_file($file)) { $valid[cache_name($file, 'preview2', $mtime) . '.mp4'] = true; }   // and its short clip (see video_preview_path)
         foreach ($variants as $variant) {
             $valid[cache_name($file, $variant, $mtime) . '.jpg'] = true;
-            // (a picture an unkeyed pre-2.4.0 version made is no longer moved to its new name: it has no colour profile, so it is made again; see cache_name)
         }
     }
-    return [$valid, $renamed];
+    return $valid;
 }
 
 /**
@@ -92,16 +91,11 @@ function gc_image_cache($dir, $files, $imagickAvailable) {
         // A place from elsewhere on the server may also be shown by another gallery (an older copy still running there): its
         // thumbnails are named with that gallery's own key, so to this one they look like leftovers. Nothing is swept there.
         if (strpos(rtrim((string) (realpath($folderPath) ?: $folderPath), '/') . '/', $ownRoot) !== 0) continue;
-        [$valid, $renamed] = image_cache_expected_names($dir, $folderFiles, $imagickAvailable);
+        $valid = image_cache_expected_names($dir, $folderFiles, $imagickAvailable);
         foreach (scandir($cacheDir) as $entry) {
             if ($entry === '.' || $entry === '..') continue;
             // Only what the gallery makes there is ever deleted: a folder of this name may be the owner's own, with their own files in it.
             if (!cache_entry_is_gallery_made($entry) || is_link($cacheDir . '/' . $entry) || !is_file($cacheDir . '/' . $entry)) continue;
-            // LEGACY (see docs/LEGACY-REMOVAL.md): before 2.4.0 the names were an unkeyed md5; a made file under the old name is moved to the new one, not made again.
-            if (isset($renamed[$entry]) && $renamed[$entry] !== $entry) {
-                if (!file_exists($cacheDir . '/' . $renamed[$entry])) @rename($cacheDir . '/' . $entry, $cacheDir . '/' . $renamed[$entry]);
-                continue;
-            }
             // A video's "didn't work lately" note and a picture still being written belong to a current video.
             $base = preg_replace('/\.(failed|tmp[0-9a-f]*)$/', '', $entry);
             if ($base !== $entry && isset($valid[$base]) && ($base === $entry || time() - (int) @filemtime($cacheDir . '/' . $entry) < 21600)) continue;
@@ -475,7 +469,7 @@ function media_prepare_batch($dir, $files, $from, $budget, $step = 1, $again = f
     $total = count($files);
     $start = microtime(true);
     $made = 0; $failed = 0; $worked = 0; $read = 0; $unreadable = 0; $i = max(0, (int) $from); $step = max(1, (int) $step);
-    $records = []; $unmark = [];   // folderReal => [bare name => record], folderReal => [bare names whose old "read, nothing found" mark goes]
+    $records = [];   // folderReal => [bare name => record]
     $notPictures = [];   // folderReal => [bare name => real path] of photos whose pictures could not be made because the file is not a picture at all
     for (; $i < $total; $i += $step) {
         if ($worked > 0 && microtime(true) - $start > $budget) break;
@@ -519,7 +513,6 @@ function media_prepare_batch($dir, $files, $from, $budget, $step = 1, $again = f
             $records[$folderReal][$bare] = $rec;
             $read++;
             if ($rec['gs'] === 'unreadable') $unreadable++;
-            if ($again) $unmark[$folderReal][] = $bare;
         }
         if ($did) $worked++;
         if ($videoMade) { $i += $step; break; }   // (one video per call: the page asks again at once)
@@ -536,57 +529,8 @@ function media_prepare_batch($dir, $files, $from, $budget, $step = 1, $again = f
     }
     foreach ($records as $folderReal => $recs) {
         media_meta_store($folderReal, $recs);
-        if (!empty($unmark[$folderReal])) {
-            $names = $unmark[$folderReal];
-            items_update($folderReal, function (&$d) use ($names) {
-                foreach ($names as $n) {
-                    if (isset($d['items'][$n]) && empty($d['items'][$n]['location']) && empty($d['items'][$n]['locationCleared'])) unset($d['items'][$n]['gpsChecked']);
-                }
-            });
-        }
     }
     return ['next' => $i, 'total' => $total, 'made' => $made, 'failed' => $failed, 'worked' => $worked, 'read' => $read, 'unreadable' => $unreadable, 'done' => $i >= $total];
-}
-
-/** The short mark a gallery puts on the backups it makes (the end of their names), worked out from its install secret, so that it says which gallery made one
- *  without being the secret. '' while the gallery has no secret yet (nothing to tell it apart by). */
-function tidy_backup_id() {
-    $secret = install_secret();
-    return $secret === '' ? '' : substr(hash_hmac('sha256', 'tidy-backup', $secret), 0, 8);
-}
-
-/** The backups Tidy up made: every .gallery-items.before-tidy-<date>[-<mark>].php that is the gallery's own kind of file (a plain file with the guard line) in the
- *  folders that hold files, newest last. [['folder', 'file', 'at', 'bytes', 'owner' => 'this' | 'other' | 'unknown', 'id'], ...]. In the gallery's own folders every
- *  one is this gallery's. In a place from elsewhere (another gallery may show it too) it is this gallery's when it carries this gallery's mark, 'other' when it carries
- *  another's, and 'unknown' when it carries none (made before backups carried one). */
-function media_tidy_backups($dir, $files) {
-    $ownRoot = rtrim((string) (realpath($dir) ?: $dir), '/') . '/';
-    $mine = tidy_backup_id();
-    $reals = [];
-    foreach ($files as $file) $reals[containing_folder_real_path($dir, $file)] = ($slash = strrpos($file, '/')) === false ? '' : substr($file, 0, $slash);
-    $out = [];
-    foreach ($reals as $real => $folder) {
-        $inside = strpos(rtrim((string) (realpath($real) ?: $real), '/') . '/', $ownRoot) === 0;
-        foreach (glob($real . '/.gallery-items.before-tidy-*.php') ?: [] as $f) {
-            if (!preg_match('/^\.gallery-items\.before-tidy-\d{8}-\d{6}(?:-([0-9a-f]{8}))?\.php$/', basename($f), $m) || !is_file($f) || is_link($f) || !owned_head_ok($f, true)) continue;
-            $id = $m[1] ?? '';
-            $owner = ($inside || ($id !== '' && $id === $mine)) ? 'this' : ($id !== '' ? 'other' : 'unknown');
-            $out[] = ['folder' => $folder, 'file' => $f, 'at' => (int) @filemtime($f), 'bytes' => (int) @filesize($f), 'owner' => $owner, 'id' => $id];
-        }
-    }
-    usort($out, function ($a, $b) { return $a['at'] <=> $b['at'] ?: strcmp($a['file'], $b['file']); });
-    return $out;
-}
-
-/** Removes this gallery's Tidy up backups; with $others also those in places from elsewhere that are another gallery's or carry no mark (the owner has said no other gallery
- *  needs them). Only files named exactly like them with the gallery's guard line, never a link. [how many went, how many in places from elsewhere were left alone]. */
-function media_tidy_backups_delete($dir, $files, $others = false) {
-    $n = 0; $left = 0;
-    foreach (media_tidy_backups($dir, $files) as $b) {
-        if ($b['owner'] !== 'this' && !$others) { $left++; continue; }
-        if (@unlink($b['file'])) $n++;
-    }
-    return ['deleted' => $n, 'left' => $left];
 }
 
 /** What a person might want to look at in the media, in groups: [['key', 'title', 'hint', 'actionable', 'count', 'items' => [file, ...]], ...]
@@ -596,7 +540,7 @@ function media_attention($dir, $files) {
     static $memo = [];
     $key = count($files) . '|' . (string) ($files[0] ?? '') . '|' . (string) ($files[count($files) - 1] ?? '');
     if (isset($memo[$key])) return $memo[$key];
-    $g = ['notpicture' => [], 'unreadable' => [], 'unread' => [], 'legacy' => [], 'videoFailed' => [], 'videoMissing' => [], 'undated' => [], 'differs' => []];
+    $g = ['notpicture' => [], 'unreadable' => [], 'unread' => [], 'videoFailed' => [], 'videoMissing' => [], 'undated' => []];
     $ff = ffmpeg_binary() !== '';
     $byFolder = [];
     foreach ($files as $file) $byFolder[containing_folder_real_path($dir, $file)][] = $file;
@@ -613,7 +557,6 @@ function media_attention($dir, $files) {
                     if (($rec['gs'] ?? '') === 'unreadable') $g['unreadable'][] = $file;
                     if (($rec['t'] ?? null) === null) $g['undated'][] = $file;
                 }
-                if (!empty($entry['gpsChecked']) && empty($entry['location']) && empty($entry['locationCleared'])) $g['legacy'][] = $file;
             }
             if (is_video_file($file) && $ff) {
                 $vs = video_made_state($dir, $file);
@@ -622,20 +565,15 @@ function media_attention($dir, $files) {
             }
         }
     }
-    if (media_meta_enabled() && ENABLE_THUMBNAIL_CACHE) {
-        foreach (media_tidy_run($dir, $files, false, false)['rows'] as $row) foreach ($row['lists']['edited'] ?? [] as $x) $g['differs'][] = ($row['folder'] === '' ? '' : $row['folder'] . '/') . $x['name'];
-    }
     // [title, hint, to deal with (else for information), counted as "needs attention"]: files not read yet and videos not made yet are
     // to be done by the Prepare button, which is routine (every new photo is that until it is first shown), so they are listed but not counted.
     $meta = [
         'notpicture' => ['Pictures that could not be made', 'These are not pictures any program here can open (an empty file, a text file, a damaged one, or a file of another kind with a picture\'s name), so their tiles stay blank. Replace or delete them.', true, true],
         'unreadable' => ['Files that could not be read', 'The gallery could not get a capture date or location from these (a damaged file, or a kind it cannot read). They still show.', true, true],
         'unread' => ['Files not read yet', 'Prepare the rest reads them.', true, false],
-        'legacy' => ['Old "nothing found" marks', 'An earlier version looked at these and found no location; they are left alone. Tidy up and Read everything again deal with them.', true, true],
         'videoFailed' => ['Videos ffmpeg could not make pictures for', 'Not tried again for six hours.', true, true],
         'videoMissing' => ['Videos without a poster frame yet', 'Prepare the rest makes them.', true, false],
         'undated' => ['Files with no capture date', 'They are ordered by when the file was changed. Nothing to fix: screenshots, downloads and some videos carry no date.', false, false],
-        'differs' => ['Saved locations that differ from their file', 'Yours, kept as they are. Tidy up would not touch them in its careful mode.', false, false],
     ];
     $groups = []; $attention = 0;
     foreach ($meta as $k => [$title, $hint, $actionable, $counted]) {

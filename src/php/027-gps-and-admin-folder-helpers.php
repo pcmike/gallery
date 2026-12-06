@@ -826,7 +826,7 @@ function admin_item_json($dir, $files) {
     $vis = $entry['locationVisibility'] ?? 'inherit';
     $loc = $entry['location'] ?? null;
     $auto = null;
-    if ($loc === null && empty($entry['gpsChecked']) && empty($entry['locationCleared']) && ENABLE_PHOTO_LOCATION) {
+    if ($loc === null && empty($entry['locationCleared']) && ENABLE_PHOTO_LOCATION) {
         if (media_meta_enabled()) {
             $rec = media_meta_load($real)[$bare] ?? null;
             $fromFile = media_meta_fresh($rec, $real . '/' . $bare) ? media_file_location($entry, $rec) : null;
@@ -934,8 +934,8 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
     }
 
     // Prepare media: makes the tile pictures and records what the files say about themselves (when taken, where), a few seconds' worth
-    // per request; the page asks again until it is done. ('warm_thumbnails' is the older name of the same action.)
-    if ($action === 'prepare_media' || $action === 'warm_thumbnails') {
+    // per request; the page asks again until it is done.
+    if ($action === 'prepare_media') {
         if (!ENABLE_THUMBNAIL_CACHE) admin_json_exit(['ok' => false, 'text' => 'The thumbnail cache is switched off in Settings, so there is nowhere to keep anything it prepares.']);
         @set_time_limit(60);
         session_write_close();   // the page runs a few of these side by side: none may wait for another's hold on the session
@@ -943,15 +943,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         $r = media_prepare_batch($dir, $files, (int) ($_POST['from'] ?? 0), 1.0, min(8, max(1, (int) ($_POST['step'] ?? 1))), $again, $again && !empty($_POST['remake']));
         $r['ok'] = true; $r['text'] = '';
         admin_json_exit($r);
-    }
-
-    // Tidy up saved locations: what the folders' data holds that the files already say (a preview, or the real thing with a backup first).
-    if ($action === 'media_tidy') {
-        if (!ENABLE_THUMBNAIL_CACHE) admin_json_exit(['ok' => false, 'text' => 'The thumbnail cache is switched off in Settings, so the files can\'t have been read and there is nothing to compare with.']);
-        @set_time_limit(120);
-        $apply = !empty($_POST['apply']);
-        $res = media_tidy_run($dir, $files, ($_POST['mode'] ?? '') === 'refresh', $apply);
-        admin_json_exit(['ok' => true, 'text' => ''] + $res + ['applied' => $apply]);
     }
 
     // The Prepare media panel itself, for the Settings page to put in place the moment the Thumbnails switch is turned on (no reload).
@@ -982,7 +973,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         $out = [];
         foreach (media_report($dir, $files) as $row) $out[] = $row;
         $att = media_attention($dir, $files);
-        admin_json_exit(['ok' => true, 'text' => '', 'cache' => ENABLE_THUMBNAIL_CACHE, 'rows' => $out, 'attention' => $att['attention'], 'backupsHtml' => render_media_backups_html(media_tidy_backups($dir, $files))]);
+        admin_json_exit(['ok' => true, 'text' => '', 'cache' => ENABLE_THUMBNAIL_CACHE, 'rows' => $out, 'attention' => $att['attention']]);
     }
 
     // Moved in from another gallery (Prepare media): the thumbnails another gallery left in these folders, and what to do about them.
@@ -1012,21 +1003,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
     }
     if ($action === 'stats_afresh') { [$ok, $text] = stats_start_afresh((string) ($_POST['rel'] ?? ''), $dir, $files); admin_json_exit(['ok' => $ok, 'text' => $text]); }
     if (in_array($action, ['backup_run', 'backup_accept', 'backup_restore_log', 'backup_new_log', 'backup_download_prepare'], true)) backup_admin_action($action, $dir, $files);
-    if ($action === 'health_remove_old_logs') {   // the visitor logs of versions before 2.6.6 (Health > Left behind): the exact files and the stand-in record, nothing else
-        $n = visitlog_old_leftovers_remove();
-        admin_json_exit($n === null ? ['ok' => false, 'text' => 'Nothing was removed: one of the files didn\'t check out as the gallery\'s own.'] : ['ok' => true, 'removed' => $n, 'text' => 'Removed.']);
-    }
-    if ($action === 'health_remove_old_dates') {   // the plain capture-dates files of earlier versions (Health > Left behind): the gallery's own folders, and places from elsewhere only when ticked
-        [$n, $left] = old_dates_remove($dir, $files, !empty($_POST['others_gone']));
-        admin_json_exit(['ok' => true, 'removed' => $n, 'left' => $left, 'text' => $n ? 'Removed ' . $n . '.' . ($left ? ' ' . $left . ' in places from elsewhere left alone.' : '') : ($left ? 'Nothing removed: ' . $left . ' in places from elsewhere left alone.' : 'There was nothing to remove.')]);
-    }
-    if ($action === 'media_backups_delete') {
-        $r = media_tidy_backups_delete($dir, $files, !empty($_POST['also_others']));
-        $n = $r['deleted']; $left = $r['left'];
-        $text = $n ? 'Deleted ' . $n . ' backup' . ($n === 1 ? '' : 's') . '.' : ($left ? 'Nothing was deleted.' : 'There were no backups.');
-        if ($left) $text .= ' ' . $left . ' in places from elsewhere ' . ($left === 1 ? 'was' : 'were') . ' left alone (another gallery\'s, or made before backups carried a mark): tick the box to delete those too.';
-        admin_json_exit(['ok' => true, 'deleted' => $n, 'left' => $left, 'text' => $text]);
-    }
 
     if ($action === 'save_item') {
         $bare = basename((string) ($_POST['file'] ?? ''));
@@ -1045,12 +1021,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             if ($isFetch) admin_json_exit(['ok' => false, 'text' => $tooLong]);
             return ['type' => 'error', 'text' => $tooLong];
         }
-        // The privacy and location-visibility switches save themselves (set_item_flag); a form that does post them (an
-        // older page, a script) still sets them, and one that doesn't leaves them as they are.
-        $visibility = isset($_POST['loc_visibility']) ? (string) $_POST['loc_visibility'] : null;
-        if ($visibility !== null && !in_array($visibility, ['inherit', 'show', 'hide'], true)) $visibility = 'inherit';
-        $restriction = isset($_POST['restriction']) ? (string) $_POST['restriction'] : null;
-        if ($restriction !== null && !in_array($restriction, ['inherit', 'public', 'private'], true)) $restriction = 'inherit';
+        // (The privacy and location-visibility switches save themselves: set_item_flag. This save leaves them as they are.)
         if ($web !== '' && !preg_match('#^https?://#i', $web)) {
             return ['type' => 'error', 'text' => 'The web link needs to start with http:// or https://.'];
         }
@@ -1067,7 +1038,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             return ['type' => 'error', 'text' => $msg];
         }
         $stale = false; $newHash = null;
-        items_update($adminFolderReal, function (&$data) use ($bare, $caption, $web, $lat, $lng, $locLabel, $visibility, $restriction, $loadedHash, $keepLoc, &$stale, &$newHash) {
+        items_update($adminFolderReal, function (&$data) use ($bare, $caption, $web, $lat, $lng, $locLabel, $loadedHash, $keepLoc, &$stale, &$newHash) {
             $entry = $data['items'][$bare] ?? [];
             if ($loadedHash !== null && !hash_equals(admin_item_record_hash($entry), $loadedHash)) {
                 $stale = true;
@@ -1085,8 +1056,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
                     $entry['locationCleared'] = true;
                 }
             }
-            if ($visibility !== null) $entry['locationVisibility'] = $visibility;
-            if ($restriction === 'inherit') { unset($entry['restriction']); } elseif ($restriction !== null) { $entry['restriction'] = $restriction; }
             $data['items'][$bare] = $entry;
             $newHash = admin_item_record_hash($entry);
         });
@@ -1263,7 +1232,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         items_update($adminFolderReal, function (&$data) use ($hidden) {
             if ($hidden) { $data['restriction'] = 'private'; unset($data['quiet']); } else { unset($data['restriction'], $data['unlisted']); }   // (public again is not "Only me" either; a private folder is not Unlisted: the stricter one stands)
         });
-        own_galleries_recompute($dir, $files);   // (a folder that was Unlisted is a gallery of its own by default; it is not any more, and the gallery's note of whether any folder is must follow)
         return ['type' => 'ok', 'text' => 'This entire folder is now ' . ($hidden ? 'private: only you, and share links that include it, can see it.' : 'public again.'),
                 'counts' => folder_privacy_counts($dir, $files, $adminFolderPath)];
     }
@@ -1297,7 +1265,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             elseif ($level === 'me') { $data['restriction'] = 'private'; $data['unlisted'] = true; }
         });
         if ($level === 'me') { install_secret(true); folder_id_stamp($adminFolderReal); }   // (what a photo's address is worked out from: every photo in it has one from now on)
-        own_galleries_recompute($dir, $files);   // (an Unlisted folder is a "Gallery of its own" unless the owner says otherwise)
         $texts = ['public' => 'This folder is public: it shows on the gallery\'s page like any other.',
                   'unlisted' => 'Unlisted: anyone with the folder\'s address can open it, but it is left out of every list (the gallery\'s page, the folders beside it, the map, counts, notes and ZIPs), and search engines are asked to skip it.',
                   'private' => 'This entire folder is now private: only you, and share links that include it, can see it.',
@@ -1308,22 +1275,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
                 'counts' => folder_privacy_counts($dir, $files, $adminFolderPath), 'text' => $texts[$level]];
     }
 
-    // Only me: private, and the contents are the owner's alone (an "Everything" share link does not see them either). It is
-    // stored as private plus a flag, so a version that doesn't know the flag still keeps the folder private. Turning it off leaves the
-    // folder private; the Private switch is what makes it public.
-    if ($action === 'toggle_folder_unlisted') {
-        if ($adminFolderPath === null) return ['type' => 'error', 'text' => 'Not applicable at the root.'];
-        $on = !empty($_POST['unlisted']);
-        items_update($adminFolderReal, function (&$data) use ($on) {
-            if ($on) { $data['restriction'] = 'private'; $data['unlisted'] = true; unset($data['quiet']); } else { unset($data['unlisted']); }
-        });
-        own_galleries_recompute($dir, $files);   // (see toggle_folder_restriction)
-        if ($on) { install_secret(true); folder_id_stamp($adminFolderReal); }   // (what a photo's address is worked out from: so every photo in it has one from now on, with nothing to press)
-        $private = item_restriction(items_read($adminFolderReal)) === 'private';
-        return ['type' => 'ok', 'private' => $private, 'unlisted' => $on, 'counts' => folder_privacy_counts($dir, $files, $adminFolderPath),
-                'text' => $on ? 'Only me: only you can open this folder. Visitors, and an "Everything" share link, see nothing of it.'
-                              : 'No longer Only me. The folder is still private, so share links that include it can open it.'];
-    }
 
     // An Only me folder's photo has an address (eight letters and digits) that opens that one photo for anyone who has it. This gives the
     // owner the address (the page already carries it, so this is for a folder that has no id yet and for "fresh"), and with "fresh" a new one:
@@ -1357,7 +1308,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             elseif (quiet_flag_of($data)) $data['ownGallery'] = false;   // (an Unlisted folder is one by default: switching it off is a choice to keep)
             else unset($data['ownGallery']);
         });
-        own_galleries_recompute($dir, $files);
         $ownData = items_read($adminFolderReal); $ownLevel = folder_visibility_level($ownData); $ownExplicit = is_bool($ownData['ownGallery'] ?? null) ? $ownData['ownGallery'] : null;
         return ['type' => 'ok', 'text' => $on ? 'Visitors who arrive inside this folder are offered nothing above it.' : 'Back to ordinary: visitors who arrive inside this folder can go up as usual.',
             'own' => ['on' => $ownExplicit !== null ? $ownExplicit : $ownLevel === 'unlisted', 'explicit' => $ownExplicit === null ? -1 : ($ownExplicit ? 1 : 0), 'note' => own_gallery_note($ownLevel, $ownExplicit)]];   // (the line under the switch follows it: an Unlisted folder's "on because it is Unlisted" goes when its owner switches it off)
@@ -1458,7 +1408,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         }
         items_update($adminFolderReal, function (&$data) use ($bare) {
             $data['cover'] = $bare;
-            unset($data['coverFollow'], $data['coverFollowId']);   // (the latest choice is the one that counts)
+            unset($data['coverFollowId']);   // (the latest choice is the one that counts)
         });
         return ['type' => 'ok', 'text' => '"' . $bare . '" set as ' . ($adminFolderPath === null ? 'the front page\'s cover photo (a shared link\'s preview may use it).' : 'this folder\'s cover photo.')];
     }
@@ -1515,11 +1465,11 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         $prefix = $isRoot ? '' : $adminFolderPath . '/'; $mode = (string) ($_POST['mode'] ?? '');
         $targetReal = $isRoot ? $dir : $adminFolderReal;
         if ($mode === 'auto') {
-            items_update($targetReal, function (&$data) { unset($data['cover'], $data['coverFollow'], $data['coverFollowId']); });
+            items_update($targetReal, function (&$data) { unset($data['cover'], $data['coverFollowId']); });
             $text = 'The cover is automatic again.';
         } elseif ($mode === 'latest' || $mode === 'random') {
             $word = $mode === 'latest' ? COVER_LATEST : COVER_RANDOM;
-            items_update($targetReal, function (&$data) use ($word) { $data['cover'] = $word; unset($data['coverFollow'], $data['coverFollowId']); });
+            items_update($targetReal, function (&$data) use ($word) { $data['cover'] = $word; unset($data['coverFollowId']); });
             $text = $mode === 'latest' ? 'The cover is now the most recent photo.' : 'The cover is now a random photo, a different one each day.';
         } elseif ($mode === 'follow') {
             $child = trim((string) ($_POST['child'] ?? ''), '/');
@@ -1530,14 +1480,14 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
                 if (!$ok) return ['type' => 'error', 'text' => 'That folder is not public (or holds no public photo): the front page can follow only a public folder. Nothing was changed.'];
                 $fid = folder_id_stamp(resolve_real_path($dir, $child));
                 if ($fid === '') return ['type' => 'error', 'text' => 'Nothing was saved: that folder isn\'t writable by the web server, so the gallery can\'t remember it.'];
-                items_update($targetReal, function (&$data) use ($fid) { unset($data['cover'], $data['coverFollow']); $data['coverFollowId'] = $fid; });
+                items_update($targetReal, function (&$data) use ($fid) { unset($data['cover']); $data['coverFollowId'] = $fid; });
                 $text = 'The front page now shows the cover of that folder.';
             } else {
                 $has = false; foreach ($files as $f) if (strncmp($f, $prefix . $child . '/', strlen($prefix . $child) + 1) === 0) { $has = true; break; }
                 if ($child === '' || strpbrk($child, "/\\") !== false || !$has) return ['type' => 'error', 'text' => 'Unknown folder: nothing was changed.'];
                 $fid = folder_id_stamp(resolve_real_path($dir, $prefix . $child));
                 if ($fid === '') return ['type' => 'error', 'text' => 'Nothing was saved: that folder isn\'t writable by the web server, so the gallery can\'t remember it.'];
-                items_update($targetReal, function (&$data) use ($fid) { unset($data['cover'], $data['coverFollow']); $data['coverFollowId'] = $fid; });   // (by the folder's hidden id: renaming it keeps the choice)
+                items_update($targetReal, function (&$data) use ($fid) { unset($data['cover']); $data['coverFollowId'] = $fid; });   // (by the folder's hidden id: renaming it keeps the choice)
                 $text = 'This folder now shows the cover of that folder.';
             }
         } elseif ($mode === 'pin') {
@@ -1546,7 +1496,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             if (strncmp($rel, 'follow:', 7) === 0) return ['type' => 'error', 'text' => 'A name starting with "follow:" can\'t be a cover (the gallery would read it as "follow a folder"). Rename it first: nothing was changed.'];
             if ($isRoot && !root_cover_allows($dir, $rel)) return ['type' => 'error', 'text' => 'Only a public photo can be the front page\'s cover: nothing was changed.'];
             if (!$isRoot && is_video_file($rel)) return ['type' => 'error', 'text' => 'A video can\'t be a cover: nothing was changed.'];
-            items_update($targetReal, function (&$data) use ($rel) { $data['cover'] = $rel; unset($data['coverFollow'], $data['coverFollowId']); });
+            items_update($targetReal, function (&$data) use ($rel) { $data['cover'] = $rel; unset($data['coverFollowId']); });
             $text = '"' . basename($rel) . '" is now ' . ($isRoot ? 'the front page\'s cover.' : 'this folder\'s cover.');
         } else return ['type' => 'error', 'text' => 'Unknown choice.'];
         return ['type' => 'ok', 'text' => $text, 'cover' => admin_cover_state($dir, $files, $adminFolderPath)];

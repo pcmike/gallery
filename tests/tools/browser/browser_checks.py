@@ -33,6 +33,10 @@ s = socket.socket(); s.bind(("127.0.0.1", 0)); PORT = s.getsockname()[1]; s.clos
 subprocess.run(["php", HERE + "/../fuzz/build_fixture.php", SITE], check=True, stdout=subprocess.DEVNULL)
 srv = subprocess.Popen([os.environ.get("PHP_SERVER", "php"), "-S", f"127.0.0.1:{PORT}", "-t", SITE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 fails = 0; skips = 0
+def pw_hash(plain):
+    """The admin password as the gallery keeps it (a hash): a plain one in the settings file signs nobody in."""
+    return subprocess.run(["php", "-r", "echo password_hash($argv[1], PASSWORD_BCRYPT, ['cost' => 4]);", plain], capture_output=True, text=True).stdout
+
 def stored_password_is(cfg_text, name, plain):
     """The settings file keeps passwords as bcrypt hashes: does the one stored under NAME belong to PLAIN? (PHP checks it.)"""
     m = re.search(r'"' + name + r'":\s*"([^"]*)"', cfg_text)
@@ -73,7 +77,7 @@ try:
     b.js("document.getElementById('goback').click()"); b.drain(1.0)
     ok(b.js("location.search") == "?folder=Asia", "[sign-in] opened directly, with no earlier page, the icon drawing still lands on the gallery page it belongs to", b.js("location.href"))
     b.goto(B + "/?reveal", 1.0)
-    b.js("document.querySelector('input[name=lens]').focus()"); b.call("Input.insertText", {"text": "viewer-pw"}); b.js("document.querySelector('form').requestSubmit()"); b.drain(1.5)
+    b.js("document.querySelector('input[name=lens]').focus()"); b.call("Input.insertText", {"text": "adm-pw"}); b.js("document.querySelector('form').requestSubmit()"); b.drain(1.5)
     ok(b.js("document.querySelector('.lock-link') === null") and b.js("document.querySelector('form#lock-form') !== null") and "reveal" not in b.js("location.search"), "[lock] after entering the password the page is the plain gallery address, signed in (a small sign-out form, no lock icon)", b.js("location.href"))
     shot(b, "01c-lock-open")
     b.js("(() => { const f = document.querySelector('form#lock-form'), i = document.createElement('input'); i.type = 'hidden'; i.name = 'logout'; i.value = '1'; f.appendChild(i); f.submit(); })()"); b.drain(1.5)
@@ -543,7 +547,7 @@ try:
         d = {"items": {n + ".jpg": {"location": {"lat": la, "lng": ln, "label": ""}, "locationVisibility": "show", "caption": n} for n, la, ln in lst}, "groups": [], "locationEnabled": True}
         if folder: d.update({"mapEnabled": True, "mapRadius": 0, "sortOrder": 1})
         open(SITEM + "/" + (folder + "/" if folder else "") + ".gallery-items.php", "w").write(gp + json.dumps(d) + "\n")
-    open(SITEM + "/.gallery-config.php", "w").write(gp + json.dumps({"ENABLE_PHOTO_LOCATION": True, "AUTO_GROUP_BY_FOLDER": True, "ADMIN_PASSWORD": "map-admin-pw-1"}) + "\n")
+    open(SITEM + "/.gallery-config.php", "w").write(gp + json.dumps({"ENABLE_PHOTO_LOCATION": True, "AUTO_GROUP_BY_FOLDER": True, "ADMIN_PASSWORD": pw_hash("map-admin-pw-1")}) + "\n")
     sm_ = socket.socket(); sm_.bind(("127.0.0.1", 0)); PORTM = sm_.getsockname()[1]; sm_.close(); BM = f"http://127.0.0.1:{PORTM}"
     srvM = subprocess.Popen([os.environ.get("PHP_SERVER", "php"), "-S", f"127.0.0.1:{PORTM}", "-t", SITEM], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
@@ -668,7 +672,7 @@ try:
     for i in range(1, 4):
         subprocess.run(["php", "-r", "$i=imagecreatetruecolor(300,200); imagefill($i,0,0,imagecolorallocate($i,%d,90,160)); imagejpeg($i,$argv[1]);" % (40 + i * 30), SITEB + "/p%d.jpg" % i], check=True)
     open(SITEB + "/index.php", "w").write(open(HERE + "/../../../index.php").read().replace("gallery_setting('AUTO_GROUP_BY_FOLDER', true)", "gallery_setting('AUTO_GROUP_BY_FOLDER', false)"))   # (this site starts with subfolders off: they are on by default since 2.5.0)
-    open(SITEB + "/.gallery-config.php", "w").write("<?php http_response_code(404); exit; ?>\n" + json.dumps({"ADMIN_PASSWORD": "back-admin-pw-1"}) + "\n")
+    open(SITEB + "/.gallery-config.php", "w").write("<?php http_response_code(404); exit; ?>\n" + json.dumps({"ADMIN_PASSWORD": pw_hash("back-admin-pw-1")}) + "\n")
     open(SITEB + "/.gallery-items.php", "w").write("<?php http_response_code(404); exit; ?>\n" + json.dumps({"items": {"p1.jpg": {"restriction": "private"}}, "groups": []}) + "\n")
     sb_ = socket.socket(); sb_.bind(("127.0.0.1", 0)); PORTB = sb_.getsockname()[1]; sb_.close(); BB = f"http://127.0.0.1:{PORTB}"
     srvB = subprocess.Popen([os.environ.get("PHP_SERVER", "php"), "-S", f"127.0.0.1:{PORTB}", "-t", SITEB], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -768,7 +772,7 @@ try:
     for i in range(1, 3):
         subprocess.run(["php", "-r", "$i=imagecreatetruecolor(300,200); imagefill($i,0,0,imagecolorallocate($i,%d,90,160)); imagejpeg($i,$argv[1]);" % (40 + i * 30), SITEF + "/Trip/p%d.jpg" % i], check=True)
     shutil.copy(HERE + "/../../../index.php", SITEF + "/index.php")
-    open(SITEF + "/.gallery-config.php", "w").write("<?php http_response_code(404); exit; ?>\n" + json.dumps({"ADMIN_PASSWORD": "fold-admin-pw-1", "AUTO_GROUP_BY_FOLDER": True}) + "\n")
+    open(SITEF + "/.gallery-config.php", "w").write("<?php http_response_code(404); exit; ?>\n" + json.dumps({"ADMIN_PASSWORD": pw_hash("fold-admin-pw-1"), "AUTO_GROUP_BY_FOLDER": True}) + "\n")
     sf_ = socket.socket(); sf_.bind(("127.0.0.1", 0)); PORTF = sf_.getsockname()[1]; sf_.close(); BF = f"http://127.0.0.1:{PORTF}"
     srvF = subprocess.Popen([os.environ.get("PHP_SERVER", "php"), "-S", f"127.0.0.1:{PORTF}", "-t", SITEF], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
@@ -1223,7 +1227,7 @@ try:
             if expect:
                 ok(st is not None and st["locked"] and not st["open"] and "ok" in st["cls"].split() and "are refused" in st["status"] and st["again"], "[lock check] with the server refusing direct requests for photos and cache files, the warning is replaced by the \"Private is locked\" state", str(st))
                 b.js("document.querySelector('.side-hidden').click()"); b.drain(0.5)
-                ok(b.js("document.getElementById('lock-banner').hidden") and b.js("(() => { const t = document.querySelector('.tab-panel[data-tab=hidden]'); return !!t && [...t.querySelectorAll('.flash')].every(e => e.offsetParent === null); })()"), "[lock check] ...and the Edited tab shows no banner at all when private is locked (the Health check says it)")
+                ok(b.js("document.getElementById('lock-banner').hidden") and b.js("(() => { const t = document.querySelector('.tab-panel[data-tab=edited]'); return !!t && [...t.querySelectorAll('.flash')].every(e => e.offsetParent === null); })()"), "[lock check] ...and the Edited tab shows no banner at all when private is locked (the Health check says it)")
                 ok(st["panelHidden"] and "ok" in st["chips"]["lock"]["cls"].split() and st["chips"]["lock"]["text"].endswith("Private photos locked") and st["msgs"]["lock"]["hidden"], "[lock check] ...and the Edited tab's button to the rules goes away, and the Web server rules in Settings say in green that private photos are locked, with no sentence under it", str(st))
                 ok("note-text" in st["accelCls"] and "Not using it yet" in st["accel"] and "/trip" in st["accel"], "[nginx redirect check] with the nginx location in place but the setting empty, Settings points that out and offers to set it", str([st["accelCls"], st["accel"]]))
                 ar = b.js("""(() => { const w = document.querySelector('[data-accel-risk]'), f = document.querySelector('.wr-fold[data-wr-fold=nginx]'); return {riskHidden: w ? w.hidden : null, rule: f ? f.querySelector('pre').textContent : '', copy: f ? !!f.querySelector('.copy-rules') : false, old: !!document.querySelector('.accel-rule'), chip: (document.querySelector('[data-wr-chip=accel]') || {}).textContent, chipHidden: (document.querySelector('[data-wr-chip=accel]') || {}).hidden}; })()""")
@@ -1647,7 +1651,7 @@ try:
     b.goto(B + "/?admin&folder=Europe", 1.0)
     ok(b.js(vis) == ["settings"], "the chosen tab is remembered when you move to another folder", str(b.js(vis)))
     b.js("document.querySelector('.side-hidden').click()"); b.drain(0.3); shot(b, "10-admin-hidden-tab")
-    ok(b.js(vis) == ["hidden"] and b.js("document.querySelector('.hidden-warning') !== null"), "clicking Hidden shows the explanation")
+    ok(b.js(vis) == ["edited"] and b.js("document.querySelector('.hidden-warning') !== null"), "clicking Edited (its tab is #edited) shows the explanation")
     ok(b.js("document.querySelector('.side-hidden').classList.contains('active') && !document.querySelector('.admin-tabs a.active')"), "...with Hidden highlighted and no folder tab selected (it is not a folder section)")
     ok(b.js("document.getElementById('admin-folder-head').hidden") and b.js("getComputedStyle(document.getElementById('admin-folder-head')).display") == "none", "[admin nav] on a whole-gallery page (Edited, Share, Settings) the folder's heading and tabs are not shown")
     b.js("document.querySelector('.admin-tabs a[data-tab=settings]').click()"); b.drain(0.3)
@@ -1673,7 +1677,7 @@ try:
             ok(opened and "folder=" in before and "photo=" in before, "the Edit button opens the viewer with the editor, in the photo's own folder (the folder is in the address)", before)
             ok(not after["open"] and "folder=" in after["search"] and after["cards"] > 0, "...and closing the viewer leaves you on that folder's grid (the page is the folder, not the main page)", str(after))
     b.goto(B + "/?admin&folder=Asia", 1.0)
-    ok(b.js(vis) != ["hidden"], "moving to another folder doesn't land you back on Hidden", str(b.js(vis)))
+    ok(b.js(vis) != ["edited"], "moving to another folder doesn't land you back on Edited", str(b.js(vis)))
     # ---------------- the folder settings' line about what the gallery has read from the files ----------------
     print("== what the gallery has read from a folder's files")
     b.goto(B + "/?admin", 1.2)
@@ -1682,17 +1686,13 @@ try:
     ok(st is not None and re.search(r"What the gallery has read from the files here: \d+ with a location, \d+ without", st["text"]) and "Prepare media" in st["text"] and st["link"], "[locations] a folder with locations on says, under the switch, what the gallery has read from its files, and points to Prepare media", str(st))
     b.js("document.querySelector('.loc-status a').click()"); b.drain(0.5)
     ok(b.js("location.hash") == "#site" and b.js("(() => { const e = document.getElementById('media-panel'); return !!e && e.offsetParent !== null; })()"), "[locations] ...and the link takes you to Prepare media on the Site tab", str(b.js("location.hash")))
-    # Prepare media, then a tidy-up preview over a gallery whose data holds a copy of a file's location (geo1.jpg) and a labelled one (Asia/geo2.jpg)
+    # Prepare media
     if b.js("!document.querySelector('#media-panel .media-go').hidden"):
         b.js("document.querySelector('#media-panel .media-go').click()")
         for _ in range(60):
             b.drain(0.5)
             if b.js("/^Everything is prepared/.test(document.querySelector('#media-panel .media-count').textContent)"): break
-    b.js("document.querySelector('#media-panel .media-tidy-box').open = true")
-    b.js("document.querySelector('#media-panel .media-tidy-preview').click()"); b.drain(2)
-    tp = b.js("(() => { const o = document.querySelector('#media-panel .media-tidy-out'); return {text: o.textContent, go: !!o.querySelector('button'), folders: o.querySelectorAll('details.media-tidy-folder').length}; })()")
-    ok(tp["text"].startswith("Would remove") and "Has a label" in tp["text"] and tp["go"], "[prepare media] 'Tidy up saved locations' previews what would change (copies of the files' locations), lists what it keeps, and offers 'Tidy up now'", str(tp)[:300])
-    ok(b.js("(() => { const x = document.querySelector('#media-panel .media-tidy-box'); return !x.hidden && x.offsetParent !== null; })()"), "[prepare media] the Tidy up box is shown while there are saved copies to tidy")
+    ok(b.js("!document.querySelector('#media-panel .media-tidy-box') && !document.querySelector('#media-panel .media-backups')"), "[prepare media] there is no Tidy up box and no backups line any more")
     ok(b.js("!document.querySelector('#media-panel .media-attention') && !/Needs attention/.test(document.getElementById('media-panel').innerText) && !document.querySelector('#media-panel .media-videos')"), "[prepare media] the panel has no Needs attention part and no separate Videos line: that is the Health check's Media rows")
     hm = b.js("""(() => { const g = [...document.querySelectorAll('#health-panel .health-group')].find(x => x.querySelector('.subhead') && x.querySelector('.subhead').textContent === 'Media'); if (!g) return null; return {rows: [...g.querySelectorAll('.health-row')].map(r => r.className.replace(/\\s+/g, ' ') + ' | ' + r.querySelector('.health-label').textContent), link: !!g.querySelector('a[onclick*="media-panel"]')}; })()""")
     ok(hm is not None and hm["rows"] and hm["link"], "[health] the Health check's Media group has its rows (amber ones for what needs attention, quiet ones for the rest) and a link to Prepare media", str(hm))
@@ -1703,16 +1703,6 @@ try:
     ok(jmp["tab"] and -2 <= jmp["top"] < jmp["h"] * 0.6, "[health] \"Open Prepare media\" ends on the Settings tab with the Prepare media panel in view (it used to fall back to the folder's Settings tab)", str(jmp))
     shot(b, "10b-prepare-media-attention")
     b.js("window.confirm = () => true; document.querySelectorAll('details.media-outer').forEach(d => { d.open = true; })")
-    b.js("[...document.querySelectorAll('#media-panel .media-tidy-out button')].find(x => x.textContent === 'Tidy up now').click()"); b.drain(3)
-    dn = b.js("document.querySelector('#media-panel .media-tidy-out').innerText")
-    ok(dn.startswith("Done."), "[prepare media] 'Tidy up now' does it (after a yes) and says so", dn[:200])
-    bk = b.js("(() => { const l = document.querySelector('#media-panel .media-backups-line'); return l ? {text: l.innerText.replace(/\\s+/g, ' '), btn: !!l.querySelector('.media-backups-delete')} : null; })()")
-    ok(bk is not None and re.search(r"\d+ backups? from Tidy up", bk["text"]) and bk["btn"], "[prepare media] a line under the panel says how many backups Tidy up made, with a button to delete them", str(bk))
-    # (the tick-box for backups in places from elsewhere is only drawn when such backups exist, which this fixture has none of: it is put on the page here, ticked, to see what the button then posts)
-    b.js("window.__posted = ''; const _f = window.fetch; window.fetch = (u, o) => { if (o && o.body && String(o.body).indexOf('media_backups_delete') >= 0) window.__posted = String(o.body); return _f(u, o); }; const cb = document.createElement('input'); cb.type = 'checkbox'; cb.className = 'media-backups-others'; cb.checked = true; document.querySelector('#media-panel .media-backups').appendChild(cb)")
-    b.js("document.querySelector('#media-panel .media-backups-delete').click()"); b.drain(2)
-    ok("also_others=1" in b.js("window.__posted"), "[tidy backups] with the tick-box for backups in places from elsewhere ticked, the button asks for those too (also_others); without it (below) it does not", b.js("window.__posted"))
-    ok(re.search(r"Deleted \d+ backups?\.", b.js("document.querySelector('#media-panel .media-backups').innerText") or "") and not b.js("!!document.querySelector('#media-panel .media-backups-line')"), "[prepare media] Delete the backups (after a yes) removes them and the line says so")
     ok(not b.problems(IGN), "...with no console or CSP errors in Prepare media", "; ".join(b.problems(IGN))[:300])
     # ---------------- the folder tree in the sidebar ----------------
     print("== folder tree")
@@ -1798,7 +1788,7 @@ try:
     cfgfile = SITE2 + "/.gallery-config.php"
     guard = "<?php http_response_code(404); exit; ?>\n"
     # (the Health check's daily look for a new version would call GitHub from the one-at-a-time test server just as the next click's request arrives: point it at a closed port, which refuses at once)
-    open(cfgfile, "w").write(guard + '{"ADMIN_PASSWORD": "site-admin-pw-1", "UPDATE_FEED_URL": "http://127.0.0.1:1/feed.json"}\n')
+    open(cfgfile, "w").write(guard + json.dumps({"ADMIN_PASSWORD": pw_hash("site-admin-pw-1"), "UPDATE_FEED_URL": "http://127.0.0.1:1/feed.json"}) + '\n')
     s2 = socket.socket(); s2.bind(("127.0.0.1", 0)); PORT2 = s2.getsockname()[1]; s2.close(); B2 = f"http://127.0.0.1:{PORT2}"
     srv2 = subprocess.Popen([os.environ.get("PHP_SERVER", "php"), "-S", f"127.0.0.1:{PORT2}", "-t", SITE2], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
@@ -2015,7 +2005,7 @@ try:
     ok(b.js("getComputedStyle(document.querySelector('#setting-PHOTO_SORT_ORDER .src')).display") != "none", "[declutter] ...and the order row now says what its default was")
     b.js("document.querySelector('input[name=pair_PHOTO_ORDER][value=taken_asc]').click()"); b.drain(1.2)
     ok('"PHOTO_SORT_DESC"' not in open(SITE2 + "/.gallery-config.php").read(), "[declutter] and \"Date, oldest first\" puts the direction back (no longer stored: it is the default)")
-    chv = b.js("(() => { const out = {}; for (const d of document.querySelectorAll('details.media-more, details.media-tidy-box, details.media-again-box, .site-rules details, details.fold')) { const s = d.querySelector(':scope > summary'); if (!s || s.getBoundingClientRect().height === 0) continue; const c = getComputedStyle(s, '::before'); out[s.textContent.trim().slice(0, 24)] = {w: c.width, h: Math.round(s.getBoundingClientRect().height), content: c.content}; } return out; })()")
+    chv = b.js("(() => { const out = {}; for (const d of document.querySelectorAll('details.media-more, details.media-again-box, .site-rules details, details.fold')) { const s = d.querySelector(':scope > summary'); if (!s || s.getBoundingClientRect().height === 0) continue; const c = getComputedStyle(s, '::before'); out[s.textContent.trim().slice(0, 24)] = {w: c.width, h: Math.round(s.getBoundingClientRect().height), content: c.content}; } return out; })()")
     ok(len(chv) >= 4 and all(v["w"] == "20px" and v["h"] >= 40 and v["content"] not in ("none", "normal") for v in chv.values()), "[declutter] every plain fold (Prepare media's, the server rules) has the bold 20 px chevron on a tap-sized row", str(chv)[:300])
     b.js("document.querySelector('.site-rules details summary').click()"); b.drain(0.2)
     ok(b.js("getComputedStyle(document.querySelector('.site-rules details'), null).getPropertyValue('--x') === ''") and b.js("(() => { const d = document.querySelector('.site-rules details'); return d.open && getComputedStyle(d.querySelector('summary'), '::before').transform !== 'none'; })()"), "[declutter] an open fold turns its chevron")
@@ -2232,11 +2222,6 @@ try:
         pr = b.js("(() => { const t = document.querySelector('#media-panel .media-table'); const td = t.querySelector('tbody td:nth-child(3)'); return {headHidden: getComputedStyle(t.querySelector('thead')).display === 'none', label: getComputedStyle(td, '::before').content, fits: t.getBoundingClientRect().right <= innerWidth + 1, page: document.documentElement.scrollWidth <= innerWidth + 1}; })()")
         ok(pr["headHidden"] and "Thumbnails" in pr["label"] and pr["fits"] and pr["page"], "[prepare media] on a phone the list of folders is stacked blocks with labelled lines, and nothing runs off the side of the screen", str(pr))
         b.viewport(1280, 900); b.drain(0.4)
-        # tidy up: a preview that says there is nothing to tidy when no saved location is a copy of a file's
-        ok(b.js("document.querySelector('#media-panel .media-tidy-box').hidden") and b.js("!document.querySelector('#media-panel .media-backups-line')"), "[prepare media] with nothing to tidy, the Tidy up box is not shown, and there is no backups line")
-        b.js("document.querySelector('#media-panel .media-tidy-box').open = true")
-        b.js("document.querySelector('#media-panel .media-tidy-preview').click()"); b.drain(1.5)
-        ok(b.js("document.querySelector('#media-panel .media-tidy-out').textContent").startswith("Nothing to tidy") and b.js("!document.querySelector('#media-panel .media-tidy-out button')"), "[prepare media] 'Tidy up saved locations' previews, here saying there is nothing to tidy (and offering no button to do it)", str(b.js("document.querySelector('#media-panel .media-tidy-out').textContent")))
         b.js("window.confirm = function (t) { window.__asked = t; return true; }")
         b.js("document.querySelector('#media-panel .media-again').click()")
         for _ in range(40):
@@ -2571,7 +2556,7 @@ try:
         raw = open(SITE17 + "/.gallery-items.php").read(); guard, js_ = raw.split("\n", 1); d17 = json.loads(js_)
         if not isinstance(d17.get("items"), dict): d17["items"] = {}
         e17 = d17["items"].get("b.jpg"); e17 = e17 if isinstance(e17, dict) else {}
-        e17.update({"location": {"lat": 48.8584, "lng": 2.2945, "label": ""}, "gpsChecked": True}); d17["items"]["b.jpg"] = e17; d17["locationEnabled"] = True
+        e17.update({"location": {"lat": 48.8584, "lng": 2.2945, "label": ""}}); d17["items"]["b.jpg"] = e17; d17["locationEnabled"] = True
         open(SITE17 + "/.gallery-items.php", "w").write(guard + "\n" + json.dumps(d17))
         rawc = open(SITE17 + "/.gallery-config.php").read(); gc, jc = rawc.split("\n", 1); c17 = json.loads(jc); c17.update({"ENABLE_PHOTO_LOCATION": True})
         open(SITE17 + "/.gallery-config.php", "w").write(gc + "\n" + json.dumps(c17) + "\n")
@@ -3351,7 +3336,7 @@ try:
         # the Private tab: one line per folder, opening to its photos, with locks that work
         b.call("Emulation.setTouchEmulationEnabled", {"enabled": False}); b.viewport(1100, 1000)
         jitems = lambda sub: json.loads(open(SITE19 + "/" + sub + "/.gallery-items.php").read().split("\n", 1)[1])
-        b.goto(B19 + "/?admin#hidden", 1.5)
+        b.goto(B19 + "/?admin#edited", 1.5)
         # the Edited tab: only what was set by hand, a closed card per folder, filter chips, and the private folders list closed underneath
         ed = b.js("""(() => ({label: document.querySelector('.side-hidden').textContent.trim().replace(/\\s+/g, ' '), cards: [...document.querySelectorAll('.ed-folder')].map(c => c.dataset.path), open: document.querySelectorAll('.ed-folder.open').length, bodies: [...document.querySelectorAll('.ed-body')].filter(x => x.offsetParent !== null).length, chips: [...document.querySelectorAll('.ed-chip')].map(c => c.textContent.trim().replace(/\\s+/g, ' ')), sum: document.querySelector('.ed-sum').innerText.replace(/\\s+/g, ' ')}))()""")
         ok(ed["label"].startswith("Edited") and ed["cards"] == ["Eurotrip/Florence", "Eurotrip/Many", "Eurotrip/Pisa", "Eurotrip/Rome"] and ed["open"] == 0 and ed["bodies"] == 0, "[edited tab] the sidebar says Edited; one card per folder that has anything set (the others are not there), and every card closed", str(ed))
@@ -3421,7 +3406,7 @@ try:
         ok(b.js(C("Eurotrip/Rome") + ".querySelector('.ed-head .ed-hid') !== null") and jitems("Eurotrip/Rome")["items"]["p4.jpg"]["restriction"] == "private", "...while the photos marked private stay private, and the other private folder keeps its tag")
         b.call("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True})
         b.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5})
-        b.goto(B19 + "/?admin&n=9#hidden", 1.5)
+        b.goto(B19 + "/?admin&n=9#edited", 1.5)
         b.js("document.querySelectorAll('.ed-folder').forEach(c => c.querySelector('.ed-head').click())"); b.drain(0.3)
         ok(b.js("document.documentElement.scrollWidth <= window.innerWidth + 1") and b.js("document.querySelectorAll('.ed-folder.open').length") == b.js("document.querySelectorAll('.ed-folder').length") >= 2, "[edited tab] on a phone, with every card open, the tab fits the width", str(b.js("document.documentElement.scrollWidth")))
         shot(b, "19-edited-tab-phone")
@@ -3779,7 +3764,7 @@ try:
         b.js("document.querySelector('.side-link[data-tab=visits]').click()"); b.drain(3.5)
         ok(b.js("document.querySelector('.side-link[data-tab=visits] .count').className") == "count", "[live refresh] ...and opening the Visitors tab makes it grey again")
         # ---- the Shares list is drawn again when the window comes back, unless the person is in the middle of something there
-        ljar2 = http.cookiejar.CookieJar(); lhttp(BL + "/?admin", {"access_code": LPW}, jar=ljar2)
+        ljar2 = http.cookiejar.CookieJar(); lhttp(BL + "/?admin", {"lens": LPW}, jar=ljar2)
         lcsrf = re.search(r'name="csrf_token" value="([0-9a-f]+)"', lhttp(BL + "/?admin", jar=ljar2)[1]).group(1)
         b.goto(BL + "/?admin&classic=1&sl2=1#links", 3.0); b.js("window.__live.min = 0")
         lrow = lambda: b.js("(() => { const r = document.querySelector('details.sl-row'); return r ? r.querySelector('summary').innerText.replace(/\\s+/g, ' ') : null; })()")
@@ -3906,10 +3891,10 @@ try:
         b.goto(BL + "/?admin&classic=1&p4=1#site", 3.0); b.js("window.__live.min = 0")
         b.js("adminReveal('browsers-row')"); b.drain(1.0)
         nbr = lambda: b.js("document.querySelectorAll('#browsers-row tbody[data-id]').length")
-        n0 = nbr(); lhttp(BL + "/?admin", {"access_code": LPW}, jar=http.cookiejar.CookieJar()); comes_back()
+        n0 = nbr(); lhttp(BL + "/?admin", {"lens": LPW}, jar=http.cookiejar.CookieJar()); comes_back()
         ok(nbr() == n0 + 1, "[live refresh] with Settings open, a browser that signs in meanwhile shows in 'Browsers signed in' when the window comes back", f"{n0} -> {nbr()}")
         b.js("document.querySelector('#browsers-row [data-br=details]').click()"); b.drain(0.8)
-        lhttp(BL + "/?admin", {"access_code": LPW}, jar=http.cookiejar.CookieJar()); comes_back()
+        lhttp(BL + "/?admin", {"lens": LPW}, jar=http.cookiejar.CookieJar()); comes_back()
         held = nbr()
         b.js("document.querySelector('#browsers-row [data-br=details]').click()"); b.drain(3.0)
         ok(held == n0 + 1 and nbr() == n0 + 2, "[live refresh] ...while one browser's history is open the list is left alone, and it catches up when that is closed", f"{held} then {nbr()}")
@@ -4429,7 +4414,7 @@ try:
         both = link_named("Both"); ok(both is not None and both["scope"]["type"] == "photos" and len(both["scope"]["photos"]) == 2, "[select] ...covering exactly those two photos", str(both))
         b.js("document.querySelector('.gs-card [data-gs=done]').click()")
         # the Private tab's Share…
-        b.goto(BL + "/?admin&shared=2", 1.5); b.js("location.hash = '#hidden'"); b.drain(1.2); b.js("var d = document.getElementById('ed-priv'); if (d) d.open = true")
+        b.goto(BL + "/?admin&shared=2", 1.5); b.js("location.hash = '#edited'"); b.drain(1.2); b.js("var d = document.getElementById('ed-priv'); if (d) d.open = true")
         ok(b.js("document.querySelectorAll('a[data-gs-folder]').length") >= 2, "[private tab] each private folder's row has a Share… link")
         b.js("document.querySelector('a[data-gs-folder]').click()"); b.drain(0.5)
         ok(b.js("document.querySelector('.gs-title').textContent").startswith("Share "), "[private tab] it opens the short form for that folder")
@@ -5415,10 +5400,10 @@ try:
         except urllib.error.HTTPError as e: r = e
         return [h.split(";")[0] for h in r.headers.get_all("Set-Cookie") or []]
     try:
-        ck1 = hit(BH + "/?reveal", UA_PHONE, "198.51.100.7", "US", urllib.parse.urlencode({"access_code": "hist-admin-pw"}).encode())
+        ck1 = hit(BH + "/?reveal", UA_PHONE, "198.51.100.7", "US", urllib.parse.urlencode({"lens": "hist-admin-pw"}).encode())
         ck1 = "; ".join(ck1)
         hit(BH + "/?img=a.jpg&size=thumb", UA_WIN, "192.0.2.44", "DE", cookie=ck1)    # the same browser, as another kind of device, from another country
-        ck2 = "; ".join(hit(BH + "/?reveal", UA_PHONE, "203.0.113.200", "US", urllib.parse.urlencode({"access_code": "hist-admin-pw"}).encode()))
+        ck2 = "; ".join(hit(BH + "/?reveal", UA_PHONE, "203.0.113.200", "US", urllib.parse.urlencode({"lens": "hist-admin-pw"}).encode()))
         b.viewport(1280, 900); b.goto(BH + "/?admin&classic=1", 1.2)
         b.js("document.querySelector('input[name=lens]').focus()"); b.call("Input.insertText", {"text": "hist-admin-pw"}); b.js("document.querySelector('form').requestSubmit()"); b.drain(2.0)
         b.goto(BH + "/?admin&classic=1#site", 1.5)
@@ -5838,7 +5823,7 @@ try:
     try:
         time.sleep(1.0)
         pjar = _cj.CookieJar(); pop = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(pjar))
-        pop.open(urllib.request.Request(BP + "/?admin", data=urllib.parse.urlencode({"access_code": "nl-admin-pw"}).encode()), timeout=20).read()
+        pop.open(urllib.request.Request(BP + "/?admin", data=urllib.parse.urlencode({"lens": "nl-admin-pw"}).encode()), timeout=20).read()
         ptok = json.loads(pop.open(BP + "/?admin&csrf=1", timeout=20).read())["token"]
         pr = json.loads(pop.open(urllib.request.Request(BP + "/?admin&folder=Drawer", data=urllib.parse.urlencode({"csrf_token": ptok, "action": "photo_address", "file": "d1.jpg"}).encode(), headers={"X-Requested-With": "gallery-fetch"}), timeout=20).read())
         pcode = pr.get("code", "")
@@ -6085,6 +6070,19 @@ chdir($root); require $root . '/index.php'; return true;
         ok(not pk_owner() and b.js("(document.querySelector('.miss') || {}).textContent") == "Out of focus.", "[passkeys only] then the admin password typed in the box is refused like a wrong one")
         pk_signout(); b.goto(BPK + "/?admin", 1.5); pk_enter(); b.drain(3.0)
         ok(pk_owner(), "[passkeys only] ...and the passkey still signs in")
+        # Sign in another device: the button asks Confirm it's you (the device verifies the person), then shows six digits counting down;
+        # typed into the sign-in box of a browser with no passkey (cookies gone, the flag gone), they sign it in, with passkeys only still on
+        b.goto(BPK + "/?admin&classic=1&r=4#settings", 2.0)
+        b.js("document.querySelector('[data-pk=code]').click()"); b.drain(3.5)
+        cd_ = b.js("(() => { const s = document.querySelector('.pk-code-show'), d = document.querySelector('.pk-code-digits'), l = document.querySelector('.pk-code-left'); return {shown: !s.hidden, digits: d.textContent, left: l.textContent}; })()")
+        ok(cd_["shown"] and re.match(r"^[0-9]{3} [0-9]{3}$", cd_["digits"] or "") and "within" in cd_["left"] and "second" in cd_["left"], "[code] Sign in another device asks Confirm it's you, then shows the six digits (as 123 456) and how many seconds are left", str(cd_))
+        code_ = (cd_["digits"] or "").replace(" ", "")
+        shot(b, "52-sign-in-another-device")
+        pk_signout(); pk_flag(False); b.goto(BPK + "/?reveal", 1.5)
+        b.js("document.getElementById('lens').focus()"); b.call("Input.insertText", {"text": code_}); b.js("document.querySelector('form').requestSubmit()"); b.drain(2.0)
+        b.goto(BPK + "/?admin&classic=1#settings", 2.0)
+        ok(pk_owner() and b.js("document.body.textContent.indexOf('signed in with a code') >= 0"), "[code] ...typed into another browser's sign-in box (passkeys only is on), the code signs it in, and Browsers signed in says so", b.js("location.href"))
+        pk_signout(); b.goto(BPK + "/?admin", 1.5); pk_enter(); b.drain(3.0)
         # the phone: the list's buttons go under the text, nothing squeezed
         b.viewport(390, 844, True); b.goto(BPK + "/?admin&classic=1&r=3#settings", 2.0)
         ph_ = b.js("(() => { const m = document.querySelector('.pk-item .pk-main').getBoundingClientRect(), bt = document.querySelector('.pk-item .pk-btns').getBoundingClientRect(), it = document.querySelector('.pk-item').getBoundingClientRect(); return {main: Math.round(m.width), item: Math.round(it.width), below: bt.top >= m.bottom - 1, wide: document.documentElement.scrollWidth > innerWidth}; })()")

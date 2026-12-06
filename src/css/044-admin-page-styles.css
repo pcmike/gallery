@@ -30,7 +30,7 @@
   .js-tabs .tab-panel.active { display:block; }
   /* (the script at the top of <main> sets data-early to the section the address or the last visit names: it shows while the page loads, until the tab script takes over and removes the attribute) */
   html[data-early="features"] .js-tabs .tab-panel[data-tab="features"],
-  html[data-early="hidden"] .js-tabs .tab-panel[data-tab="hidden"],
+  html[data-early="edited"] .js-tabs .tab-panel[data-tab="edited"],
   html[data-early="links"] .js-tabs .tab-panel[data-tab="links"],
   html[data-early="visits"] .js-tabs .tab-panel[data-tab="visits"],
   html[data-early="changes"] .js-tabs .tab-panel[data-tab="changes"],
@@ -642,16 +642,11 @@
   .media-table th, .media-table td { text-align:left; vertical-align:top; padding:6px 10px; border-bottom:1px solid #2c2c31; }
   .media-table th { color:#9a9aa2; font-weight:600; white-space:nowrap; }
   .media-table .media-folder { word-break:break-word; }
-  .media-tidy-box, .media-leftover-box { margin-top:12px; }
-  .media-tidy-box > summary, .media-leftover-box > summary { cursor:pointer; font-weight:600; }
-  .media-tidy-modes label { display:block; margin:8px 0; }
-  .media-tidy-folder { margin:8px 0; padding:6px 10px; border:1px solid #2c2c31; border-radius:8px; }
-  .media-tidy-folder > summary { cursor:pointer; }
-  .media-tidy-folder ul { margin:4px 0 8px 18px; padding:0; font-size:0.85rem; }
+  .media-leftover-box { margin-top:12px; }
+  .media-leftover-box > summary { cursor:pointer; font-weight:600; }
   .media-attn { margin:6px 0; padding:6px 10px; border:1px solid #2c2c31; border-radius:8px; }
   .media-attn > summary { cursor:pointer; }
   .media-attn-list { margin:4px 0 8px 18px; padding:0; font-size:0.85rem; overflow-wrap:anywhere; }
-  .media-backups-line { margin:10px 0; }
   @media (max-width:640px) {
     .media-table, .media-table tbody, .media-table tr, .media-table td { display:block; width:auto; min-width:0; }
     .media-table thead { display:none; }
@@ -789,6 +784,13 @@
   .pk-name-line input { flex:1; min-width:0; }
   .pk-only { margin-top:12px; padding:10px 11px; border:1px solid #2c2c33; border-radius:9px; background:#141418; display:flex; flex-direction:column; gap:6px; }
   .pk-only.on { border-color:#6b5a1e; }
+  .pk-code { margin-top:12px; padding:10px 11px; border:1px solid #2c2c33; border-radius:9px; background:#141418; display:flex; flex-direction:column; gap:6px; align-items:flex-start; }
+  .pk-code-head b { color:#e8e8ee; }
+  .pk-code-show { display:flex; flex-direction:column; gap:6px; }
+  .pk-code-show[hidden] { display:none; }
+  .pk-code-digits { font: 700 2.1rem/1.1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing:0.12em; color:#fff; font-variant-numeric: tabular-nums; }
+  .pk-code-digits.ended { color:#8e8e96; }
+  .br-code { margin-left:6px; font-size:0.78rem; color:#d6b36a; }
   .pk-only-head { display:flex; gap:10px; align-items:center; }
   .pk-only-head b { color:#e8e8ee; }
   .pk-only-text { margin:0; }
@@ -865,12 +867,12 @@
   /* For someone who asked their system for less motion: nothing slides, grows or flashes (a highlighted target stays marked, without the fade). */
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
   /* One clear chevron for every plain fold (Prepare media's, the server rules, "How to read this", ...): bold, in the accent colour, turning when open, on a tap-sized row. */
-  details:is(.fold, .media-more, .media-tidy-box, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:8px; min-height:44px; padding:0 4px; border-radius:8px; font-weight:600; }
-  details:is(.fold, .media-more, .media-tidy-box, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::-webkit-details-marker { display:none; }
-  details:is(.fold, .media-more, .media-tidy-box, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::before { content:""; flex:none; width:20px; height:20px; background:#aab2ff; -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 5l7 7-7 7' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 5l7 7-7 7' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; transition:transform .15s; }
-  details:is(.fold, .media-more, .media-tidy-box, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details)[open] > summary::before { transform:rotate(90deg); }
-  @media (hover: hover) { details:is(.fold, .media-more, .media-tidy-box, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary:hover { background:rgba(255,255,255,0.05); } }
-  @media (prefers-reduced-motion: reduce) { details:is(.fold, .media-more, .media-tidy-box, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::before { transition:none; } }
+  details:is(.fold, .media-more, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:8px; min-height:44px; padding:0 4px; border-radius:8px; font-weight:600; }
+  details:is(.fold, .media-more, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::-webkit-details-marker { display:none; }
+  details:is(.fold, .media-more, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::before { content:""; flex:none; width:20px; height:20px; background:#aab2ff; -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 5l7 7-7 7' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 5l7 7-7 7' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; transition:transform .15s; }
+  details:is(.fold, .media-more, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details)[open] > summary::before { transform:rotate(90deg); }
+  @media (hover: hover) { details:is(.fold, .media-more, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary:hover { background:rgba(255,255,255,0.05); } }
+  @media (prefers-reduced-motion: reduce) { details:is(.fold, .media-more, .media-leftover-box, .media-again-box, .media-attn, .md-file, .sort-details) > summary::before { transition:none; } }
   @media (hover: hover) { .site-settings .site-row:hover { background:rgba(255,255,255,0.035); box-shadow:-10px 0 0 rgba(255,255,255,0.035), 10px 0 0 rgba(255,255,255,0.035); border-radius:4px; } }
   .site-row.sub-row.depth-2 { margin-left:52px; }
   .site-row.sub-row { margin-left:26px; padding-left:16px; border-left:2px solid #2c2c30; border-top:0; }

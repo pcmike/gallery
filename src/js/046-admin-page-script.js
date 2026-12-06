@@ -164,9 +164,6 @@
       if (!panel || !panel.dataset.csrf) return;
       const go = panel.querySelector('.media-go'), stop = panel.querySelector('.media-stop'), count = panel.querySelector('.media-count'), bar = panel.querySelector('.media-bar'), fill = bar.firstElementChild;
       const again = panel.querySelector('.media-again'), remake = panel.querySelector('.media-remake'), more = panel.querySelector('.media-more'), reportBox = panel.querySelector('.media-report');
-      const backupsBox = panel.querySelector('.media-backups');
-      const tidyHead = panel.querySelector('.media-tidy-head');   // ("Tidy up": there while Tidy up saved locations or the backups line is)
-      const syncTidyHead = function () { if (!tidyHead) return; const box = panel.querySelector('.media-tidy-box'); tidyHead.hidden = (!box || box.hidden) && !(backupsBox && backupsBox.querySelector('.media-backups-line')); };
       // Three requests work side by side, each on every third file, and each asks again the moment it is answered; a request
       // lasts about a second and a half, so the percentage moves several times a second. The percentage is of the files that
       // needed something when the page opened (or when the button was pressed): every file for "Read everything again".
@@ -193,7 +190,6 @@
         fetch('?admin', { method: 'POST', body: body, credentials: 'same-origin', headers: { 'X-Requested-With': 'gallery-fetch' } })
           .then(function (r) { return r.json(); })
           .then(function (j) {
-            if (j.ok && backupsBox && typeof j.backupsHtml === 'string') { backupsBox.innerHTML = j.backupsHtml; syncTidyHead(); }
             reportBox.textContent = '';
             if (!j.ok || !j.rows.length) { reportBox.appendChild(text('p', 'muted', j.ok ? 'There are no photos or videos yet.' : (j.text || 'The list could not be loaded.'))); return; }
             const wrap = text('div', 'media-table-wrap', ''), table = document.createElement('table'), thead = document.createElement('thead'), head = document.createElement('tr'), tbody = document.createElement('tbody');
@@ -201,7 +197,6 @@
             table.className = 'media-table';
             heads.forEach(function (h) { head.appendChild(text('th', '', h)); });
             thead.appendChild(head); table.appendChild(thead); table.appendChild(tbody);
-            let legacy = 0;
             j.rows.forEach(function (r) {
               const tr = document.createElement('tr'), loc = [];
               if (r.found) loc.push(r.found + ' found');
@@ -210,8 +205,6 @@
               const own = [];
               if (r.own) own.push(r.own + ' location' + (r.own === 1 ? '' : 's'));
               if (r.cleared) own.push(r.cleared + ' removed on purpose');
-              if (r.legacy) own.push(r.legacy + ' old "nothing found" mark' + (r.legacy === 1 ? '' : 's'));
-              legacy += r.legacy;
               tr.appendChild(text('td', 'media-folder', r.folder === '' ? '(top level)' : r.folder));
               tr.appendChild(text('td', '', fmt(r.files)));
               tr.appendChild(text('td', r.photos && r.tiles < r.photos ? 'note-text' : '', r.photos ? r.tiles + ' of ' + many(r.photos, 'photo') : '—'));
@@ -225,8 +218,7 @@
               tbody.appendChild(tr);
             });
             wrap.appendChild(table); reportBox.appendChild(wrap);
-            reportBox.appendChild(text('p', 'hint', 'Saved are locations kept next to the captions: copies an older version made from the files, or ones you set. "Tidy up saved locations" (below) compares them with the files.'));
-            if (legacy) reportBox.appendChild(text('p', 'hint', 'An old mark means an earlier version of the gallery looked at that photo and found no location. They are left alone; "Tidy up" and "Read everything again" deal with them.'));
+            reportBox.appendChild(text('p', 'hint', 'Saved are locations you set yourself, kept next to the captions.'));
           })
           .catch(function () { reportBox.textContent = ''; reportBox.appendChild(text('p', 'warn-text', 'The list could not be loaded.')); });
       };
@@ -266,82 +258,6 @@
         }).catch(function () { leftOut.textContent = 'The server did not answer.'; leftGo.disabled = !leftOk.checked; });
       });
       more.addEventListener('toggle', function () { if (more.open) loadReport(); });
-      // Tidy up saved locations: a preview first, then the real thing (every folder that changes is backed up first).
-      const tidyOut = panel.querySelector('.media-tidy-out'), tidyBtn = panel.querySelector('.media-tidy-preview');
-      const tidyMode = function () { const c = panel.querySelector('input[name=media-tidy-mode]:checked'); return c ? c.value : 'careful'; };
-      const tidyAsk = function (apply) {
-        const body = new URLSearchParams();
-        body.set('csrf_token', panel.dataset.csrf); body.set('action', 'media_tidy'); body.set('mode', tidyMode()); if (apply) body.set('apply', '1');
-        return fetch('?admin', { method: 'POST', body: body, credentials: 'same-origin', headers: { 'X-Requested-With': 'gallery-fetch' } }).then(function (r) { return r.json(); });
-      };
-      const coords = function (c) { return c ? c[0].toFixed(5) + ', ' + c[1].toFixed(5) : 'none'; };
-      const tidyShow = function (j) {
-        tidyOut.textContent = '';
-        if (!j.ok) { tidyOut.appendChild(text('p', 'warn-text', j.text || 'That did not work.')); return; }
-        const t = j.totals, gone = t.copies + t.refreshed;
-        if (j.applied) {
-          tidyOut.appendChild(text('p', gone || t.marks ? 'ok-text' : 'muted', gone || t.marks ? 'Done. Removed ' + many(gone, 'saved location') + ' that the files already say and ' + many(t.marks, 'old mark') + ', in ' + many(t.folders, 'folder') + '. ' + many(j.backups, 'backup') + ' made (.gallery-items.before-tidy-….php in each folder).' : 'Nothing needed tidying.'));
-          j.errors.forEach(function (e) { tidyOut.appendChild(text('p', 'warn-text', e)); });
-        } else if (!gone && !t.marks) {
-          tidyOut.appendChild(text('p', 'ok-text', 'Nothing to tidy: no saved location is a copy of what a file says.'));
-        } else {
-          tidyOut.appendChild(text('p', '', 'Would remove ' + many(t.copies, 'saved location') + ' that match their file' + (t.refreshed ? ' and ' + many(t.refreshed, 'one') + ' that differ (the file\'s location is used instead)' : '') + ', and clear ' + many(t.marks, 'old mark') + ', in ' + many(t.folders, 'folder') + '. Nothing else changes.'));
-        }
-        const kept = [];
-        if (t.edited) kept.push(many(t.edited, 'location') + ' differ from the file and are kept');
-        if (t.labelled) kept.push(many(t.labelled, 'location') + ' with a label are kept');
-        if (t.noFile) kept.push(many(t.noFile, 'location') + " can't be confirmed by the file and are kept");
-        if (t.ambiguous) kept.push(many(t.ambiguous, 'old mark') + ' left (the file has a location but the mark may mean you removed it)');
-        if (t.unread) kept.push(many(t.unread, 'photo') + " haven't been read yet (Prepare the rest first)");
-        if (kept.length) tidyOut.appendChild(text('p', 'hint', (j.applied ? 'Left as they were: ' : 'Kept: ') + kept.join('; ') + '.'));
-        const names = { edited: 'Differs from the file', labelled: 'Has a label', noFile: 'The file can\'t confirm', ambiguous: 'Old mark, the file has a location' };
-        j.rows.forEach(function (r) {
-          const parts = [], keptKinds = Object.keys(names).filter(function (k) { return r.lists[k].length; });
-          if (r.n.copies + r.n.refreshed) parts.push((j.applied ? 'removed ' : 'would remove ') + many(r.n.copies + r.n.refreshed, 'location'));
-          if (r.n.marks) parts.push(many(r.n.marks, 'mark') + (j.applied ? ' cleared' : ' to clear'));
-          if (!parts.length && !keptKinds.length) return;
-          const box = document.createElement('details'); box.className = 'media-tidy-folder';
-          const sum = document.createElement('summary'); sum.textContent = (r.folder === '' ? '(top level)' : r.folder) + ': ' + (parts.join(', ') || 'nothing to change') + (keptKinds.length ? ' (' + keptKinds.length + ' list' + (keptKinds.length === 1 ? '' : 's') + ' of what is kept)' : '');
-          box.appendChild(sum);
-          Object.keys(names).forEach(function (k) {
-            if (!r.lists[k].length) return;
-            box.appendChild(text('p', 'hint', names[k] + ' (' + r.n[k] + '):'));
-            const ul = document.createElement('ul');
-            r.lists[k].forEach(function (x) { ul.appendChild(text('li', '', x.name + (x.saved ? ' (saved ' + coords(x.saved) + ')' : '') + (k === 'edited' || k === 'labelled' || k === 'ambiguous' ? ' (file ' + coords(x.file) + ')' : ''))); });
-            box.appendChild(ul);
-          });
-          tidyOut.appendChild(box);
-        });
-        if (!j.applied && (gone || t.marks)) {
-          const go2 = document.createElement('button'); go2.type = 'button'; go2.className = 'secondary'; go2.textContent = 'Tidy up now';
-          go2.addEventListener('click', function () {
-            if (!confirm('Tidy up ' + many(t.folders, 'folder') + '?\n\nEach folder is copied first (.gallery-items.before-tidy-….php). Captions, links, private flags and every other setting stay exactly as they are.')) return;
-            go2.disabled = true; tidyBtn.disabled = true;
-            tidyAsk(true).then(function (r) { tidyBtn.disabled = false; tidyShow(r); loadReport(); }).catch(function () { tidyBtn.disabled = false; go2.disabled = false; tidyOut.appendChild(text('p', 'warn-text', 'The server did not answer.')); });
-          });
-          tidyOut.appendChild(go2);
-        }
-      };
-      tidyBtn.addEventListener('click', function () {
-        tidyBtn.disabled = true; tidyOut.textContent = ''; tidyOut.appendChild(text('p', 'muted', 'Comparing…'));
-        tidyAsk(false).then(function (j) { tidyBtn.disabled = false; tidyShow(j); }).catch(function () { tidyBtn.disabled = false; tidyOut.textContent = ''; tidyOut.appendChild(text('p', 'warn-text', 'The server did not answer.')); });
-      });
-      // The Tidy up backups: delete them all, after a yes.
-      panel.addEventListener('click', function (e) {
-        const del = e.target.closest ? e.target.closest('.media-backups-delete') : null;
-        if (!del) return;
-        const othersBox = backupsBox ? backupsBox.querySelector('.media-backups-others') : null;
-        const alsoOthers = !!(othersBox && othersBox.checked);
-        if (!confirm((alsoOthers ? 'Delete the backups Tidy up made, and the ones in places from elsewhere too?\n\nThe second kind may belong to another gallery that shows the same folders. ' : 'Delete the backups Tidy up made?\n\n') + 'They are copies of the folders\' data (captions, links, private flags) from before the tidy. Do it once you have looked through the gallery and everything is as it should be.')) return;
-        del.disabled = true;
-        const body = new URLSearchParams();
-        body.set('csrf_token', panel.dataset.csrf); body.set('action', 'media_backups_delete');
-        if (alsoOthers) body.set('also_others', '1');
-        fetch('?admin', { method: 'POST', body: body, credentials: 'same-origin', headers: { 'X-Requested-With': 'gallery-fetch' } })
-          .then(function (r) { return r.json(); })
-          .then(function (j) { backupsBox.textContent = ''; backupsBox.appendChild(text('p', 'hint ' + (j.ok ? 'ok-text' : 'warn-text'), j.text || 'Done.')); syncTidyHead(); })
-          .catch(function () { del.disabled = false; const o = backupsBox.querySelector('.media-backups-out'); if (o) o.textContent = 'The server did not answer.'; });
-      });
       const finish = function () {
         if (active > 0) return;
         running = false; stop.hidden = true; stop.disabled = false; again.disabled = false;
@@ -390,7 +306,7 @@
       go.addEventListener('click', function () { start(false); });
       again.addEventListener('click', function () {
         if (running) return;
-        if (confirm('Read every file again' + (remake.checked ? ' and make every thumbnail again' : '') + '?\n\nThis also checks photos that an earlier version marked as "nothing found", so a location in the file may start to show where there was none. Anything you typed in or removed yourself is kept. It can take a while on a big gallery; you can stop it and carry on later.')) start(true);
+        if (confirm('Read every file again' + (remake.checked ? ' and make every thumbnail again' : '') + '?\n\nAnything you typed in or removed yourself is kept. It can take a while on a big gallery; you can stop it and carry on later.')) start(true);
       });
       stop.addEventListener('click', function () { if (!running || stopping) return; stopping = true; stop.disabled = true; paint(); });
     };
@@ -792,7 +708,7 @@
       });
       // On Settings or Private nothing in the folder list is selected: the folder you came from stays marked, quietly.
       var lay = document.querySelector('.admin-layout');
-      var whole = name === 'site' || name === 'hidden' || name === 'links' || name === 'features' || name === 'visits' || name === 'collections' || name === 'changes';
+      var whole = name === 'site' || name === 'edited' || name === 'links' || name === 'features' || name === 'visits' || name === 'collections' || name === 'changes';
       if (lay) lay.classList.toggle('off-folder', whole);
       // The phone's Menu and bottom bar say the same thing as the sidebar: the page you are on is the one blue entry; the folder stays marked, quietly, on a whole-gallery page.
       [].forEach.call(document.querySelectorAll('.pb-w[data-pb-tab]'), function (a) { var on = a.getAttribute('data-pb-tab') === name; a.classList.toggle('cur', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
@@ -806,7 +722,7 @@
       if (name !== 'changes' && window.__chLeft) window.__chLeft();
       if (name === 'changes') { if (window.__chRefresh) window.__chRefresh(); setTimeout(function () { if (window.__chSeen) window.__chSeen(); }, 1500); }   // (the list is asked for first, so what is new is drawn amber before it counts as seen)
       if (window.__live) window.__live.shown(name);   // (looked up when the time is up: on a page that opens on this tab the Visitors script has not run yet at this moment)
-      if (name !== 'hidden' && name !== 'site' && name !== 'links' && name !== 'features' && name !== 'visits' && name !== 'collections' && name !== 'changes') { try { sessionStorage.setItem(KEY, name); } catch (e) {} }   // (a whole-gallery page is not the tab a folder opens on)
+      if (name !== 'edited' && name !== 'site' && name !== 'links' && name !== 'features' && name !== 'visits' && name !== 'collections' && name !== 'changes') { try { sessionStorage.setItem(KEY, name); } catch (e) {} }   // (a whole-gallery page is not the tab a folder opens on)
       return name;
     }
     function fromLocation() {
@@ -829,7 +745,7 @@
         var target = t.getAttribute('data-tab');
         if (window.__siteDirty && target !== 'site') {
           // Something in Settings changed what the gallery shows: reload so the sidebar, counts and photos are current.
-          if (target !== 'hidden' && target !== 'links' && target !== 'features' && target !== 'visits') { try { sessionStorage.setItem(KEY, target); } catch (e) {} }
+          if (target !== 'edited' && target !== 'links' && target !== 'features' && target !== 'visits') { try { sessionStorage.setItem(KEY, target); } catch (e) {} }
           if (history.replaceState) history.replaceState(null, '', '#' + target);
           location.reload();
           return;
@@ -2539,29 +2455,6 @@
       var a = e.target.closest ? e.target.closest('[data-vt-go]') : null; if (!a) return;
       e.preventDefault(); if (window.__vtShow) window.__vtShow(a.getAttribute('data-vt-go')); adminGoTo('visits');
     });
-    // "Remove them" on the older visitor logs row: one request, then the page is read again so the row goes.
-    document.addEventListener('click', function (e) {
-      var b = e.target.closest ? e.target.closest('[data-oldlogs-remove]') : null; if (!b) return;
-      var panel = b.closest('#health-panel'); if (!panel) return;
-      var body = new URLSearchParams(); body.set('csrf_token', panel.getAttribute('data-csrf')); body.set('action', 'health_remove_old_logs');
-      b.disabled = true;
-      fetch('?admin', { method: 'POST', body: body, credentials: 'same-origin', headers: { 'X-Requested-With': 'gallery-fetch' } })
-        .then(function (r) { return r.json(); })
-        .then(function (j) { if (j.ok) { window.__siteDirty = true; try { sessionStorage.setItem('healthOpen', '1'); } catch (e) {} location.reload(); } else { b.disabled = false; b.parentNode.appendChild(document.createTextNode(' ' + (j.text || 'Not removed.'))); } })
-        .catch(function () { b.disabled = false; });
-    });
-    // "Remove them" on the old capture-date files row: one request (with the tick for places from elsewhere, when there is one), then the page is read again so the row goes or says what is left.
-    document.addEventListener('click', function (e) {
-      var b = e.target.closest ? e.target.closest('[data-olddates-remove]') : null; if (!b) return;
-      var panel = b.closest('#health-panel'); if (!panel) return;
-      var body = new URLSearchParams(); body.set('csrf_token', panel.getAttribute('data-csrf')); body.set('action', 'health_remove_old_dates');
-      var tick = b.parentNode.querySelector('.olddates-others'); if (tick && tick.checked) body.set('others_gone', '1');
-      b.disabled = true;
-      fetch('?admin', { method: 'POST', body: body, credentials: 'same-origin', headers: { 'X-Requested-With': 'gallery-fetch' } })
-        .then(function (r) { return r.json(); })
-        .then(function (j) { if (j.ok) { window.__siteDirty = true; try { sessionStorage.setItem('healthOpen', '1'); } catch (e) {} location.reload(); } else { b.disabled = false; b.parentNode.appendChild(document.createTextNode(' ' + (j.text || 'Not removed.'))); } })
-        .catch(function () { b.disabled = false; });
-    });
     // The backup buttons in the Health check: Back up now, Download (asks for the admin password, then gives a link: a browser may refuse a download a page starts by itself),
     // Restore the log, Set it aside. One request each; after a change the page is read again so the rows say how it is now.
     document.addEventListener('click', function (e) {   // (the numbers across the top that are buttons: Links opens Shares, Visitors opens Visitors, Backup opens the list and shows the Backup row with its buttons)
@@ -3174,7 +3067,7 @@
     }
     // Confirm it's you: when the server wants a recent proof for a sensitive change, the device is asked to verify the person with a passkey
     // (a fingerprint, a face or the device's password). Resolves true when that worked.
-    function confirmIt(what) {
+    function confirmIt(what, purpose) {
       if (!navigator.credentials || !navigator.credentials.get) return Promise.resolve(false);
       say('Confirm it\'s you to ' + what + '…', 'busy');   // (the prompt is for this one change: says which, so it isn't approved for something else)
       return post({ action: 'passkey_confirm_begin' }).then(function (j) {
@@ -3182,13 +3075,31 @@
         var o = j.options;
         return navigator.credentials.get({ publicKey: { challenge: unb64u(o.challenge), rpId: o.rpId, userVerification: 'required', timeout: o.timeout, allowCredentials: o.allowCredentials.map(function (c) { return { type: c.type, id: unb64u(c.id) }; }) } })
           .then(function (cred) {
-            return post({ action: 'passkey_confirm_finish', id: cred.id, clientDataJSON: b64u(cred.response.clientDataJSON), authenticatorData: b64u(cred.response.authenticatorData), signature: b64u(cred.response.signature) });
+            return post({ action: 'passkey_confirm_finish', purpose: purpose || '', id: cred.id, clientDataJSON: b64u(cred.response.clientDataJSON), authenticatorData: b64u(cred.response.authenticatorData), signature: b64u(cred.response.signature) });
           }).then(function (r) { if (!r.ok) { say(r.text, 'err'); return false; } return true; }, function () { say('Not confirmed: nothing was changed.', 'err'); return false; });
       });
     }
     // A sensitive change: sent; if the server asks for a recent proof, Confirm it's you, then sent once more.
     function sensitive(fields, what) {
       return post(fields).then(function (j) { return j.confirm ? confirmIt(what).then(function (yes) { return yes ? post(fields) : j; }) : j; });
+    }
+    var codeBox = document.getElementById('pk-code'), codeTimer = null;
+    function endCode(text) {
+      if (codeTimer) { clearInterval(codeTimer); codeTimer = null; }
+      if (!codeBox) return;
+      var d = codeBox.querySelector('.pk-code-digits'); d.textContent = '— — —'; d.classList.add('ended');
+      codeBox.querySelector('.pk-code-left').textContent = text;
+      codeBox.querySelector('[data-pk=code-cancel]').hidden = true;
+    }
+    function showCode(code, left) {
+      if (!codeBox) return;
+      var show = codeBox.querySelector('.pk-code-show'), d = codeBox.querySelector('.pk-code-digits'), l = codeBox.querySelector('.pk-code-left');
+      var ends = Date.now() + Math.max(1, Number(left) || 30) * 1000;
+      show.hidden = false; d.classList.remove('ended'); d.textContent = String(code).slice(0, 3) + ' ' + String(code).slice(3);
+      codeBox.querySelector('[data-pk=code-cancel]').hidden = false;
+      if (codeTimer) clearInterval(codeTimer);
+      var tick = function () { var s = Math.ceil((ends - Date.now()) / 1000); if (s <= 0) { endCode('Ended. Make another if you need one.'); return; } l.textContent = 'Type it on the other device within ' + s + ' second' + (s === 1 ? '' : 's') + '.'; };
+      tick(); codeTimer = setInterval(tick, 500);
     }
     function closeConfirms() { [].forEach.call(listBox.querySelectorAll('.pk-confirm, .pk-rename'), function (c) { c.remove(); }); }
     row.addEventListener('click', function (ev) {
@@ -3218,6 +3129,20 @@
         }).catch(function (e) { b.disabled = false; fail(e); });
         return;
       }
+      if (what === 'code') {   // Sign in another device: Confirm it's you (made for this, every time), then the six digits and how long they last
+        b.disabled = true; say('', '');
+        post({ action: 'passkey_code_make' }).then(function (j) {
+          if (!j.ok && j.confirm) return confirmIt('make a code for another device', 'code').then(function (yes) { return yes ? post({ action: 'passkey_code_make' }) : null; });
+          return j;
+        }).then(function (j) {
+          b.disabled = false;
+          if (!j) return;
+          if (!j.ok) { say(j.text, 'err'); return; }
+          showCode(j.code, j.left); say('', '');
+        }).catch(function (e) { b.disabled = false; fail(e); });
+        return;
+      }
+      if (what === 'code-cancel') { post({ action: 'passkey_code_cancel' }).then(function () { endCode('Ended. Make another if you need one.'); }).catch(fail); return; }
       if (what === 'name-save') {
         if (!newId) { nameBox.hidden = true; return; }
         sensitive({ action: 'passkey_rename', id: newId, name: nameInput.value }, 'name this passkey').then(function (j) { if (!j.ok) { say(j.text, 'err'); return; } draw(j.list, j.only); nameBox.hidden = true; newId = ''; say('Saved', 'ok'); }).catch(fail);

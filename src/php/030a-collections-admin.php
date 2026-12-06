@@ -67,18 +67,6 @@ function collection_as_items($r) {
             'sortOrder' => $r['position'], 'photoSort' => $r['photoSort'] ?: null, 'subfolderStyle' => $r['subfolderStyle'], 'flatNames' => $r['flatNames'], 'flatNotes' => $r['flatNotes']];
 }
 
-/** Does any folder or collection use "Gallery of its own"? The gallery's own record keeps the answer so that a gallery that uses none reads nothing more. */
-function own_galleries_recompute($dir, $files) {
-    $any = false;
-    foreach (all_folder_paths($files) as $p) { if ($p !== '' && folder_own_gallery_cached($dir, $p)) { $any = true; break; } }
-    if (!$any) foreach (collections_list() as $r) if ($r['ownGallery']) { $any = true; break; }
-    // This note is only kept for an older version to read (this one works the answer out from the folders). A failure to write it must not turn the action that called this into
-    // "Nothing was saved" when what the owner asked for was saved: the flag is put back as it was.
-    $failedBefore = !empty($GLOBALS['__data_write_failed']);
-    items_update($dir, function (&$data) use ($any) { if ($any) $data['ownGalleries'] = true; else unset($data['ownGalleries']); });
-    $GLOBALS['__data_write_failed'] = $failedBefore;
-}
-
 function collection_fail_warn($text) { admin_json_exit(['ok' => true, 'text' => '', 'warn' => $text]); }
 function collection_fail($text) { admin_json_exit(['ok' => false, 'text' => $text]); }
 function collection_saved_or_fail() { if (!empty($GLOBALS['__data_write_failed'])) collection_fail(data_write_failure_text('the gallery\'s folder')); }
@@ -138,7 +126,6 @@ function collections_admin_action($action, $dir, $adminFolderPath, $files) {
         $GLOBALS['__data_write_failed'] = false; $GLOBALS['__data_refused'] = []; $GLOBALS['__data_write_cause'] = [];
         collections_update(function (&$d) use ($id) { $d['collections'] = array_values(array_filter((array) $d['collections'], function ($r) use ($id) { return !is_array($r) || ($r['id'] ?? '') !== $id; })); });
         collection_saved_or_fail();
-        own_galleries_recompute($dir, $files);
         admin_json_exit(['ok' => true, 'text' => 'Collection deleted. Nothing in it was touched.']);
     }
     if ($action === 'collection_photos') {   // the photos directly in a folder, for the picker (names, thumbnails, whether each is public)
@@ -166,7 +153,6 @@ function collections_admin_action($action, $dir, $adminFolderPath, $files) {
         }
         collections_update(function (&$d) use ($id, $field, $on) { foreach ($d['collections'] as &$r) if (is_array($r) && ($r['id'] ?? '') === $id) $r[$field] = $on; });
         collection_saved_or_fail();
-        if ($field === 'ownGallery') own_galleries_recompute($dir, $files);
         $now = collection_find_by_id($id);
         admin_json_exit(['ok' => true, 'private' => $now['private'], 'text' => $field === 'front' ? ($on ? 'It shows on the front page too.' : 'It no longer shows on the front page.') : ($field === 'private' ? ($on ? 'Private: visitors see nothing of this collection (its folders and photos stay as they are).' : 'Public again.') : ($on ? 'Visitors who arrive in this collection are offered nothing above it.' : 'Back to ordinary.'))]);
     }

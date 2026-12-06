@@ -46,7 +46,6 @@ function stats_connection($folderPath) {
             // over a hidden item's exact name. The key is a random one kept in a guarded file of this folder's own (.gallery-stats-key.php:
             // fetching it answers 404 whatever the server's rules), so the counts follow the folder wherever it is shown, copied with it,
             // and are not tied to this install's secret. Counts are still kept for every item, hidden or not.
-            $reset = stats_drop_old_counts($pdo);   // (2.6.6: the older table, keyed by an unkeyed hash of the photo's path, is dropped: see LEGACY-REMOVAL.md)
             $pdo->exec('CREATE TABLE IF NOT EXISTS photo_views_k (key TEXT PRIMARY KEY, views INTEGER NOT NULL DEFAULT 0)');
             $conn['key'] = stats_bind_key($folderPath, $pdo, $conn['why']);
             if ($conn['key'] === null) throw new RuntimeException('the folder\'s view-count key: ' . $conn['why']);
@@ -57,7 +56,6 @@ function stats_connection($folderPath) {
         }
     }
     $GLOBALS['__stats_pool'][$folderPath] = $conn;
-    stats_import_legacy($folderPath, $conn);
     if ($conn['mode'] === 'sqlite') stats_join_json_store($folderPath, $conn);
     return $conn;
 }
@@ -143,94 +141,6 @@ function stats_start_afresh($rel, $dir, $files) {
     @unlink(__DIR__ . '/.gallery-health-cache.php');   // (what Health last found is not true any more)
     if ($failed) return [false, 'Could not delete ' . implode(', ', $failed) . ': the web server is not allowed to. Make the folder writable by it (the same owner as the folder), or delete those files yourself, then check again.'];
     return [true, 'Deleted. Counting starts again from 0 in that folder.'];
-}
-
-/** The one-time reset (2.6.6): a database made by an older version keeps its counts in photo_views_h, keyed by a plain SHA-256 of the photo's path,
- *  which anyone who can fetch the file can test a guessed path against. That table is dropped and the file compacted, so the old hashes don't linger
- *  in free pages: the counts start again, under the folder's own key. True when there was something to drop. */
-function stats_drop_old_counts($pdo) {
-    if (!$pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'photo_views_h'")->fetchColumn()) return false;
-    $pdo->exec('DROP TABLE photo_views_h');
-    $pdo->exec("DELETE FROM stats WHERE key LIKE 'carried:%'");   // (the marks the earlier-views button left: that button is gone)
-    @$pdo->exec('VACUUM');
-    @$pdo->exec('PRAGMA wal_checkpoint(TRUNCATE)');
-    return true;
-}
-
-/**
- * One-time import of what a 1.x install already recorded, so upgrading
- * never zeroes the view counts: the plain-JSON store (.gallery-stats.json)
- * and the old SQLite table with readable filenames (photo_views). Both
- * are folded into the current store and then removed — the JSON file is
- * deleted, and the SQLite table is dropped and the file VACUUMed so the
- * old names don't linger in free pages. Best effort: if the folder isn't
- * writable the old data is simply left where it was.
- */
-function stats_import_legacy($folderPath, $conn) {
-    if ($conn['mode'] === 'failed') return;   // (the database is there but can't be used: what an older version recorded stays where it is)
-    $legacy = ['pageviews' => 0, 'photos' => []];
-    $legacyJson = $folderPath . '/.gallery-stats.json';
-    $removeJson = false;
-    if (is_file($legacyJson)) {
-        $decoded = json_decode((string) @file_get_contents($legacyJson), true);
-        if (is_array($decoded)) {
-            $legacy['pageviews'] += (int) ($decoded['pageviews'] ?? 0);
-            foreach ((array) ($decoded['photos'] ?? []) as $name => $views) {
-                $legacy['photos'][(string) $name] = ($legacy['photos'][(string) $name] ?? 0) + (int) $views;
-            }
-            $removeJson = true;
-        }
-    }
-    $dropLegacyTable = false;
-    if ($conn['mode'] === 'sqlite') {
-        try {
-            $hasLegacyTable = (bool) $conn['pdo']->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'photo_views'")->fetchColumn();
-            if ($hasLegacyTable) {
-                foreach ($conn['pdo']->query('SELECT filename, views FROM photo_views') as $row) {
-                    $legacy['photos'][(string) $row['filename']] = ($legacy['photos'][(string) $row['filename']] ?? 0) + (int) $row['views'];
-                }
-                $dropLegacyTable = true;
-            }
-        } catch (Exception $e) {
-            return;
-        }
-    }
-    if (!$removeJson && !$dropLegacyTable) return;
-
-    if ($conn['mode'] === 'sqlite') {
-        $pdo = $conn['pdo'];
-        try {
-            $pdo->beginTransaction();
-            if ($legacy['pageviews'] > 0) {
-                $pdo->prepare("INSERT INTO stats(key, value) VALUES('pageviews', :v) ON CONFLICT(key) DO UPDATE SET value = value + :v")
-                    ->execute([':v' => $legacy['pageviews']]);
-            }
-            $ins = $pdo->prepare('INSERT INTO photo_views_k(key, views) VALUES(:k, :v) ON CONFLICT(key) DO UPDATE SET views = views + :v');
-            foreach ($legacy['photos'] as $name => $views) {
-                $ins->execute([':k' => stats_key($name, $conn['key']), ':v' => $views]);
-            }
-            if ($dropLegacyTable) $pdo->exec('DROP TABLE photo_views');
-            $pdo->commit();
-            if ($dropLegacyTable) {
-                $pdo->exec('VACUUM');
-                $pdo->exec('PRAGMA wal_checkpoint(TRUNCATE)');
-            }
-        } catch (Exception $e) {
-            if ($pdo->inTransaction()) $pdo->rollBack();
-            return;
-        }
-    } else {
-        stats_update_file($conn['file'], function (&$data) use ($legacy) {
-            $data['pageviews'] = (int) ($data['pageviews'] ?? 0) + $legacy['pageviews'];
-            foreach ($legacy['photos'] as $name => $views) {
-                $data['photos'][$name] = (int) ($data['photos'][$name] ?? 0) + $views;
-            }
-        });
-        // If the new store couldn't be created (unwritable folder), keep
-        // the old file: deleting it now would lose the only copy.
-        if (!file_exists($conn['file'])) return;
-    }
-    if ($removeJson) @unlink($legacyJson);
 }
 
 /** Can this view-count database be written to right now? '' when it can, else why not (read-only file or side files, a lock held, a folder that
