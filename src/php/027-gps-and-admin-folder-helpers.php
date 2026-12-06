@@ -304,6 +304,7 @@ function items_dir_pass($folderPath, $data) {
                 if ($moves) {
                     photo_refs_after_rename($folderPath, $rel, $moves);
                     changes_record_carried($rel, $moves);
+                    foreach ($moves as $o => $nw) changes_kept_state($rel, $o, 'renamed', $nw);
                     $GLOBALS['__rename_notices'][] = count($moves) === 1 ? 'A renamed photo kept its settings.' : count($moves) . ' renamed photos kept their settings.';
                 }
                 if ($heldNames) $GLOBALS['__rename_notices'][] = (count($heldNames) === 1 ? 'A file in ' : count($heldNames) . ' files in ') . ($rel === '' ? 'the top folder' : $rel) . (count($heldNames) === 1 ? ' is held back: it may be a private photo renamed.' : ' are held back: they may be private photos renamed.') . ' Open the folder to decide.';
@@ -403,6 +404,10 @@ function gc_items_data($dir, $files, &$galleryNotices) {
             foreach ($data['items'] as $bare => $entry) {
                 if (!isset($validBareNames[$bare]) && empty($entry['waiting']) && !photo_entry_is_mark_only($entry) && !file_exists($folderPath . '/' . $bare)) $gone[$bare] = $entry;
             }
+            // what the Changes tab already shows on the photo's REMOVED line (kept while it waited) goes quietly: no second entry, no notice
+            $quiet = changes_kept_waiting($folderRel, array_keys($gone));
+            foreach (array_keys($quiet) as $bare) { unset($data['items'][$bare], $gone[$bare]); changes_kept_state($folderRel, $bare, 'done'); }
+            if (!$gone) { $orphanCount = 0; return; }
             // (written in the Changes tab first, inside this save so that only one request does it; where no log is kept they go as before; where one is kept and can't take it, they stay)
             $rec = changes_record_removed_data($folderRel, $gone);
             if ($rec === false) { $keptCount = count($gone); $orphanCount = 0; return; }
@@ -901,6 +906,29 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
     if ($action === 'changes_trim') {   // Trim the log…: how many entries are older than that (apply off), or take them out (apply on)
         $days = (string) ($_POST['days'] ?? ''); $cutoff = $days === 'all' ? PHP_INT_MAX : time() - max(1, (int) $days) * 86400;
         admin_json_exit(['ok' => true, 'n' => changes_trim($cutoff, !empty($_POST['apply'])), 'cutoff' => $cutoff === PHP_INT_MAX ? 'all' : $cutoff, 'applied' => !empty($_POST['apply'])]);
+    }
+    if ($action === 'changes_forget') {   // Forget on a REMOVED line: what was typed for photos that went missing leaves their folder's settings now (see changes_kept_add)
+        $rel = (string) ($_POST['folder'] ?? ''); $names = json_decode((string) ($_POST['names'] ?? ''), true);
+        $real = moves_real($rel);
+        if ($real === null || !is_array($names) || !$names) admin_json_exit(['ok' => false, 'text' => 'Nothing to forget.']);
+        $names = array_values(array_unique(array_filter($names, function ($n) { return is_string($n) && $n !== '' && strpos($n, '/') === false && $n[0] !== '.'; })));
+        $waiting = changes_kept_waiting($rel, $names);
+        $gone = []; $priv = [];
+        $fb = $GLOBALS['__data_write_failed'] ?? false; $GLOBALS['__data_write_failed'] = false;
+        items_update($real, function (&$d) use ($names, $waiting, $real, &$gone, &$priv) {
+            foreach ($names as $n) {
+                if (!isset($waiting[$n]) || is_file($real . '/' . $n) || !is_array($d['items'][$n] ?? null)) continue;   // (only a photo that is still missing and still waiting)
+                if (($d['items'][$n]['restriction'] ?? '') === 'private') $priv[] = $n;
+                unset($d['items'][$n]); $gone[] = $n;
+            }
+        });
+        $saved = empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $fb;
+        if (!$saved) admin_json_exit(['ok' => false, 'text' => 'The folder\'s settings could not be saved, so nothing was forgotten.']);
+        // a private one stays watched for (by its size) until its 14 days end: a copy of it that turns up is still held
+        if ($priv) { $kept = changes_kept_rows([$rel])[$rel] ?? []; moves_update(function (&$d) use ($rel, $priv, $kept) { foreach ($priv as $n) $d['keep'][$rel . "\0" . $n] = (int) ($kept[$n][0]['t'] ?? time()); }); }
+        foreach ($gone as $n) changes_kept_state($rel, $n, 'forgot');
+        folder_restriction_cached(null, null, true);
+        admin_json_exit(['ok' => true, 'n' => count($gone)]);
     }
     if ($action === 'visits_seen') { if (visitlog_usable() && lockout_unseen_count() > 0) lockout_mark_seen(); admin_json_exit(['ok' => true]); }   // (the Visitors tab was opened: the lockouts up to now are seen, and the sidebar number stops being red)
     if ($action === 'visits_trim') visits_trim_action();   // the Visitors tab's Trim the log (answers JSON and ends the request)
@@ -1465,7 +1493,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             $result = 'ok';
         });
         if ($result === 'not held') return ['type' => 'error', 'text' => 'That file is not held back any more.'];
-        if ($result === 'ok' && $choice === 'same' && $pickedOld !== null && !$oldBack) photo_refs_after_rename($adminFolderReal, $folderRel, [$pickedOld => $bare]);
+        if ($result === 'ok' && $choice === 'same' && $pickedOld !== null && !$oldBack) { photo_refs_after_rename($adminFolderReal, $folderRel, [$pickedOld => $bare]); changes_kept_state($folderRel, $pickedOld, 'renamed', $bare); }
         if ($result === 'ok' && $choice === 'same') { $side = rename_side_load($adminFolderReal); $fp = file_fingerprint($adminFolderReal . '/' . $bare); if ($fp !== '') { $side['fp'][$bare] = [$fp, time()]; if ($pickedOld !== null) unset($side['fp'][$pickedOld]); rename_side_store($adminFolderReal, $side); } }
         if ($result === 'nolog') return ['type' => 'error', 'text' => 'The Changes tab can\'t take what was typed for the old photo, so nothing was changed.'];
         return ['type' => 'ok', 'text' => $choice === 'same' ? '"' . $bare . '" keeps the old photo\'s settings: it stays private.' : '"' . $bare . '" is now an ordinary photo of this folder.'];

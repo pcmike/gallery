@@ -285,6 +285,9 @@ function moves_sync_folder($folderPath, array $items, array $fp) {
         if ($lost) $d['lost'][$rel] = $lost; else unset($d['lost'][$rel]);
         if ($sig !== '') $d['sig'][$rel] = $sig; else unset($d['sig'][$rel]);
     });
+    // the Changes tab: what was typed for a photo that has just gone missing is shown at once (on its REMOVED line, kept until its 14 days end); one that is back says so
+    foreach ($lost as $n => $r) if (!isset($hadLost[$n])) changes_kept_add($rel, $n, $r['e'], (int) $r['at']);
+    foreach ($hadLost as $n => $r) if (!isset($lost[$n]) && is_file($folderPath . '/' . $n)) changes_kept_state($rel, $n, 'back');
 }
 
 /**
@@ -453,6 +456,7 @@ function moves_carry($srcRel, $srcName, $destRel, $destName) {
     if ($srcReal !== null && empty($rec['noRefs'])) moves_refs_after_move($srcReal, $srcRel, $srcName, $destReal, $destRel, $destName);
     $srcPath = ($srcRel === '' ? '' : $srcRel . '/') . $srcName; $destPath = ($destRel === '' ? '' : $destRel . '/') . $destName;
     changes_record_moved($srcPath, $destPath, $destRel);
+    changes_kept_state($srcRel, $srcName, 'moved', $destPath);
     $GLOBALS['__rename_notices'][] = 'A photo moved into another folder kept its settings. See the Changes tab.';
     folder_restriction_cached(null, null, true);
     return true;
@@ -563,6 +567,7 @@ function moves_held_resolve($folderReal, $folderRel, $bare, $choice, $old) {
         });
         if ($oReal !== null) moves_refs_after_move($oReal, $oRel, $oName, $folderReal, $folderRel, $bare);
         changes_record_moved(($oRel === '' ? '' : $oRel . '/') . $oName, ($folderRel === '' ? '' : $folderRel . '/') . $bare, $folderRel);
+        changes_kept_state($oRel, $oName, 'moved', ($folderRel === '' ? '' : $folderRel . '/') . $bare);
     }
     folder_restriction_cached(null, null, true);
     $where = ($oRel === '' ? '' : $oRel . '/') . $oName;

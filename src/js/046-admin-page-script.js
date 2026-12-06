@@ -3722,6 +3722,16 @@
         .then(function (j) { if (!j.ok) throw new Error(j.text || 'not saved'); location.reload(); })
         .catch(function (e) { state.textContent = e && e.message === 'signed out' ? 'Your admin session ended: sign in again.' : 'Not saved: ' + (e && e.message ? e.message : 'try again'); });
     });
+    // Forget on a REMOVED line: what was typed for a photo that went missing leaves its folder's settings now (it stays readable on the line)
+    list.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.ch-forget') : null; if (!b) return;
+      var box = b.closest('.ch-kept-list'), state = box ? box.querySelector('.rowstate') : null; b.disabled = true;
+      if (state) state.textContent = 'Forgetting\u2026';
+      post({ action: 'changes_forget', folder: box.getAttribute('data-folder'), names: b.getAttribute('data-names') }).then(function (j) {
+        if (!j || !j.ok) throw new Error(j && j.text ? j.text : 'not saved');
+        lastHtml = ''; return refreshList();
+      }).catch(function (e) { b.disabled = false; if (state) state.textContent = 'Not forgotten: ' + (e && e.message ? e.message : 'try again'); });
+    });
     // Trim the log…
     var trim = root.querySelector('.ch-trim'), sel = root.querySelector('.ch-trim-sel'), tn = root.querySelector('.ch-trim-n');
     function preview() { tn.textContent = 'Counting…'; post({ action: 'changes_trim', days: sel.value }).then(function (j) { tn.textContent = j && j.ok ? (j.n === 0 ? 'Nothing to remove.' : j.n + (j.n === 1 ? ' entry' : ' entries') + ' would go.') : 'Could not count.'; }).catch(function () { tn.textContent = 'Could not count.'; }); }

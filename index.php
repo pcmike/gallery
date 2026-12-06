@@ -11080,6 +11080,7 @@ function items_dir_pass($folderPath, $data) {
                 if ($moves) {
                     photo_refs_after_rename($folderPath, $rel, $moves);
                     changes_record_carried($rel, $moves);
+                    foreach ($moves as $o => $nw) changes_kept_state($rel, $o, 'renamed', $nw);
                     $GLOBALS['__rename_notices'][] = count($moves) === 1 ? 'A renamed photo kept its settings.' : count($moves) . ' renamed photos kept their settings.';
                 }
                 if ($heldNames) $GLOBALS['__rename_notices'][] = (count($heldNames) === 1 ? 'A file in ' : count($heldNames) . ' files in ') . ($rel === '' ? 'the top folder' : $rel) . (count($heldNames) === 1 ? ' is held back: it may be a private photo renamed.' : ' are held back: they may be private photos renamed.') . ' Open the folder to decide.';
@@ -11179,6 +11180,10 @@ function gc_items_data($dir, $files, &$galleryNotices) {
             foreach ($data['items'] as $bare => $entry) {
                 if (!isset($validBareNames[$bare]) && empty($entry['waiting']) && !photo_entry_is_mark_only($entry) && !file_exists($folderPath . '/' . $bare)) $gone[$bare] = $entry;
             }
+            // what the Changes tab already shows on the photo's REMOVED line (kept while it waited) goes quietly: no second entry, no notice
+            $quiet = changes_kept_waiting($folderRel, array_keys($gone));
+            foreach (array_keys($quiet) as $bare) { unset($data['items'][$bare], $gone[$bare]); changes_kept_state($folderRel, $bare, 'done'); }
+            if (!$gone) { $orphanCount = 0; return; }
             // (written in the Changes tab first, inside this save so that only one request does it; where no log is kept they go as before; where one is kept and can't take it, they stay)
             $rec = changes_record_removed_data($folderRel, $gone);
             if ($rec === false) { $keptCount = count($gone); $orphanCount = 0; return; }
@@ -11677,6 +11682,29 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
     if ($action === 'changes_trim') {   // Trim the log…: how many entries are older than that (apply off), or take them out (apply on)
         $days = (string) ($_POST['days'] ?? ''); $cutoff = $days === 'all' ? PHP_INT_MAX : time() - max(1, (int) $days) * 86400;
         admin_json_exit(['ok' => true, 'n' => changes_trim($cutoff, !empty($_POST['apply'])), 'cutoff' => $cutoff === PHP_INT_MAX ? 'all' : $cutoff, 'applied' => !empty($_POST['apply'])]);
+    }
+    if ($action === 'changes_forget') {   // Forget on a REMOVED line: what was typed for photos that went missing leaves their folder's settings now (see changes_kept_add)
+        $rel = (string) ($_POST['folder'] ?? ''); $names = json_decode((string) ($_POST['names'] ?? ''), true);
+        $real = moves_real($rel);
+        if ($real === null || !is_array($names) || !$names) admin_json_exit(['ok' => false, 'text' => 'Nothing to forget.']);
+        $names = array_values(array_unique(array_filter($names, function ($n) { return is_string($n) && $n !== '' && strpos($n, '/') === false && $n[0] !== '.'; })));
+        $waiting = changes_kept_waiting($rel, $names);
+        $gone = []; $priv = [];
+        $fb = $GLOBALS['__data_write_failed'] ?? false; $GLOBALS['__data_write_failed'] = false;
+        items_update($real, function (&$d) use ($names, $waiting, $real, &$gone, &$priv) {
+            foreach ($names as $n) {
+                if (!isset($waiting[$n]) || is_file($real . '/' . $n) || !is_array($d['items'][$n] ?? null)) continue;   // (only a photo that is still missing and still waiting)
+                if (($d['items'][$n]['restriction'] ?? '') === 'private') $priv[] = $n;
+                unset($d['items'][$n]); $gone[] = $n;
+            }
+        });
+        $saved = empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $fb;
+        if (!$saved) admin_json_exit(['ok' => false, 'text' => 'The folder\'s settings could not be saved, so nothing was forgotten.']);
+        // a private one stays watched for (by its size) until its 14 days end: a copy of it that turns up is still held
+        if ($priv) { $kept = changes_kept_rows([$rel])[$rel] ?? []; moves_update(function (&$d) use ($rel, $priv, $kept) { foreach ($priv as $n) $d['keep'][$rel . "\0" . $n] = (int) ($kept[$n][0]['t'] ?? time()); }); }
+        foreach ($gone as $n) changes_kept_state($rel, $n, 'forgot');
+        folder_restriction_cached(null, null, true);
+        admin_json_exit(['ok' => true, 'n' => count($gone)]);
     }
     if ($action === 'visits_seen') { if (visitlog_usable() && lockout_unseen_count() > 0) lockout_mark_seen(); admin_json_exit(['ok' => true]); }   // (the Visitors tab was opened: the lockouts up to now are seen, and the sidebar number stops being red)
     if ($action === 'visits_trim') visits_trim_action();   // the Visitors tab's Trim the log (answers JSON and ends the request)
@@ -12241,7 +12269,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             $result = 'ok';
         });
         if ($result === 'not held') return ['type' => 'error', 'text' => 'That file is not held back any more.'];
-        if ($result === 'ok' && $choice === 'same' && $pickedOld !== null && !$oldBack) photo_refs_after_rename($adminFolderReal, $folderRel, [$pickedOld => $bare]);
+        if ($result === 'ok' && $choice === 'same' && $pickedOld !== null && !$oldBack) { photo_refs_after_rename($adminFolderReal, $folderRel, [$pickedOld => $bare]); changes_kept_state($folderRel, $pickedOld, 'renamed', $bare); }
         if ($result === 'ok' && $choice === 'same') { $side = rename_side_load($adminFolderReal); $fp = file_fingerprint($adminFolderReal . '/' . $bare); if ($fp !== '') { $side['fp'][$bare] = [$fp, time()]; if ($pickedOld !== null) unset($side['fp'][$pickedOld]); rename_side_store($adminFolderReal, $side); } }
         if ($result === 'nolog') return ['type' => 'error', 'text' => 'The Changes tab can\'t take what was typed for the old photo, so nothing was changed.'];
         return ['type' => 'ok', 'text' => $choice === 'same' ? '"' . $bare . '" keeps the old photo\'s settings: it stays private.' : '"' . $bare . '" is now an ordinary photo of this folder.'];
@@ -12797,6 +12825,9 @@ function moves_sync_folder($folderPath, array $items, array $fp) {
         if ($lost) $d['lost'][$rel] = $lost; else unset($d['lost'][$rel]);
         if ($sig !== '') $d['sig'][$rel] = $sig; else unset($d['sig'][$rel]);
     });
+    // the Changes tab: what was typed for a photo that has just gone missing is shown at once (on its REMOVED line, kept until its 14 days end); one that is back says so
+    foreach ($lost as $n => $r) if (!isset($hadLost[$n])) changes_kept_add($rel, $n, $r['e'], (int) $r['at']);
+    foreach ($hadLost as $n => $r) if (!isset($lost[$n]) && is_file($folderPath . '/' . $n)) changes_kept_state($rel, $n, 'back');
 }
 
 /**
@@ -12965,6 +12996,7 @@ function moves_carry($srcRel, $srcName, $destRel, $destName) {
     if ($srcReal !== null && empty($rec['noRefs'])) moves_refs_after_move($srcReal, $srcRel, $srcName, $destReal, $destRel, $destName);
     $srcPath = ($srcRel === '' ? '' : $srcRel . '/') . $srcName; $destPath = ($destRel === '' ? '' : $destRel . '/') . $destName;
     changes_record_moved($srcPath, $destPath, $destRel);
+    changes_kept_state($srcRel, $srcName, 'moved', $destPath);
     $GLOBALS['__rename_notices'][] = 'A photo moved into another folder kept its settings. See the Changes tab.';
     folder_restriction_cached(null, null, true);
     return true;
@@ -13075,6 +13107,7 @@ function moves_held_resolve($folderReal, $folderRel, $bare, $choice, $old) {
         });
         if ($oReal !== null) moves_refs_after_move($oReal, $oRel, $oName, $folderReal, $folderRel, $bare);
         changes_record_moved(($oRel === '' ? '' : $oRel . '/') . $oName, ($folderRel === '' ? '' : $folderRel . '/') . $bare, $folderRel);
+        changes_kept_state($oRel, $oName, 'moved', ($folderRel === '' ? '' : $folderRel . '/') . $bare);
     }
     folder_restriction_cached(null, null, true);
     $where = ($oRel === '' ? '' : $oRel . '/') . $oName;
@@ -17689,6 +17722,9 @@ function changes_schema($pdo) {
     $pdo->exec('CREATE TABLE IF NOT EXISTS changes (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, t0 INTEGER NOT NULL, t1 INTEGER NOT NULL, kind TEXT NOT NULL, folder TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, names TEXT NOT NULL DEFAULT \'[]\', more INTEGER NOT NULL DEFAULT 0, gone TEXT NOT NULL DEFAULT \'[]\')');
     $pdo->exec('CREATE INDEX IF NOT EXISTS changes_t ON changes (t)');
     $pdo->exec('CREATE TABLE IF NOT EXISTS changes_snap (folder TEXT PRIMARY KEY, n INTEGER NOT NULL, fp TEXT NOT NULL, names TEXT NOT NULL) WITHOUT ROWID');
+    // What was typed for a photo that went missing, kept while its settings wait (see changes_kept_add): shown on the REMOVED line at once
+    $pdo->exec('CREATE TABLE IF NOT EXISTS changes_kept (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, until INTEGER NOT NULL, folder TEXT NOT NULL, name TEXT NOT NULL, line TEXT NOT NULL, priv INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, info TEXT NOT NULL DEFAULT \'\', at INTEGER NOT NULL DEFAULT 0)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS changes_kept_fn ON changes_kept (folder, name)');
 }
 
 /** What decides which files are scanned at all: when it changes the snapshot is taken again quietly (files appearing because a place was added are not "added"). */
@@ -17902,6 +17938,53 @@ function changes_record_carried($folderRel, array $pairs) {
     }) === true;
 }
 
+/**
+ * What was typed for a photo that went missing (its caption, link, place, location: changes_data_line), written down the moment its entry
+ * starts to wait (the rename check keeps it 14 days, for a move), so the Changes tab can show it on the REMOVED line at once, with Forget.
+ * Its state follows what happens: 'wait', 'moved' (info: where to), 'renamed' (info: the new name), 'back', 'forgot', 'done' (the 14 days
+ * passed and it was let go, quietly: no separate entry, no notice). Nothing here decides anything: the folder's settings do.
+ */
+function changes_kept_add($folderRel, $name, $entry, $t) {
+    if (!changes_tab_wanted() || photo_entry_is_mark_only($entry)) return;
+    $line = changes_data_line((string) $name, $entry); $priv = (int) (is_array($entry) && ($entry['restriction'] ?? '') === 'private');
+    visitlog_tx(function ($db) use ($folderRel, $name, $line, $priv, $t) {
+        $has = $db->prepare("SELECT 1 FROM changes_kept WHERE folder = ? AND name = ? AND state = 'wait' LIMIT 1"); $has->execute([(string) $folderRel, (string) $name]);
+        if ($has->fetchColumn() !== false) return true;
+        $db->prepare('INSERT INTO changes_kept (t, until, folder, name, line, priv, state, info, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute([(int) $t, (int) $t + rename_grace_seconds(), (string) $folderRel, (string) $name, $line, $priv, 'wait', '', time()]);
+        return true;
+    });
+}
+
+/** What became of a kept photo: its waiting row (if there is one) takes the new state. */
+function changes_kept_state($folderRel, $name, $state, $info = '') {
+    if (!changes_tab_wanted()) return;
+    visitlog_tx(function ($db) use ($folderRel, $name, $state, $info) {
+        $db->prepare("UPDATE changes_kept SET state = ?, info = ?, at = ? WHERE folder = ? AND name = ? AND state = 'wait'")->execute([(string) $state, (string) $info, time(), (string) $folderRel, (string) $name]);
+        return true;
+    });
+}
+
+/** The names of a folder that have a waiting row: name => true (for the clean-up, which lets them go quietly). */
+function changes_kept_waiting($folderRel, array $names) {
+    if (!$names || !changes_tab_wanted()) return [];
+    return changes_read(function ($db) use ($folderRel, $names) {
+        $o = []; $st = $db->prepare("SELECT name FROM changes_kept WHERE folder = ? AND state = 'wait'"); $st->execute([(string) $folderRel]);
+        $want = array_fill_keys(array_map('strval', $names), true);
+        foreach ($st->fetchAll() as $r) if (isset($want[(string) $r['name']])) $o[(string) $r['name']] = true;
+        return $o;
+    }, []);
+}
+
+/** For the list: the rows of the folders named, folder => name => [row, ...] (newest first). */
+function changes_kept_rows(array $folders) {
+    if (!$folders) return [];
+    return changes_read(function ($db) use ($folders) {
+        $o = []; $st = $db->prepare('SELECT * FROM changes_kept WHERE folder = ? ORDER BY id DESC');
+        foreach (array_unique(array_map('strval', $folders)) as $f) { $st->execute([$f]); foreach ($st->fetchAll() as $r) $o[$f][(string) $r['name']][] = $r; }
+        return $o;
+    }, []);
+}
+
 /** A photo moved into another folder kept its settings (see moves_carry): one entry, in the new folder, naming where it was. */
 function changes_record_moved($srcPath, $destPath, $destRel) {
     if (!changes_tab_wanted()) return false;
@@ -17972,11 +18055,12 @@ function changes_list($limit = 500) {
     return changes_read(function ($db) use ($limit) { return $db->query('SELECT id, t, t0, t1, kind, folder, n, names, more, gone FROM changes ORDER BY id DESC LIMIT ' . (int) $limit)->fetchAll(); }, []);
 }
 
-/** Entries older than $cutoff: how many there are, or (apply) removed. */
+/** Entries older than $cutoff: how many there are, or (apply) removed (with what was kept of the photos they name, once it is no longer waiting). */
 function changes_trim($cutoff, $apply) {
     $r = visitlog_tx(function ($db) use ($cutoff, $apply) {
         $st = $db->prepare('SELECT COUNT(*) FROM changes WHERE t < ?'); $st->execute([(int) $cutoff]); $n = (int) $st->fetchColumn();
         if ($apply && $n > 0) { $d = $db->prepare('DELETE FROM changes WHERE t < ?'); $d->execute([(int) $cutoff]); }
+        if ($apply) { $d = $db->prepare("DELETE FROM changes_kept WHERE t < ? AND state <> 'wait'"); $d->execute([(int) $cutoff]); }
         return $n;
     });
     return is_int($r) ? $r : 0;
@@ -19785,6 +19869,10 @@ function changes_entries_html($rows, $seen) {
     $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
     $groupOf = ['add' => 'add', 'rem' => 'rem', 'ren' => 'ren', 'carry' => 'ren', 'move' => 'ren', 'new' => 'folder', 'gone' => 'folder', 'data' => 'data'];
     $media = function ($n) { return number_format($n) . ' media'; };
+    // what was typed for the photos a REMOVED (or renamed-or-replaced) line names, kept while their settings wait (changes_kept_add)
+    $keptFolders = []; foreach ($rows as $r) if (in_array((string) $r['kind'], ['rem', 'ren'], true)) $keptFolders[] = (string) $r['folder'];
+    $kept = changes_kept_rows($keptFolders);
+    $keptFor = function ($folder, $name, $t) use ($kept) { foreach ($kept[$folder][$name] ?? [] as $k) if (abs((int) $k['t'] - (int) $t) <= 172800) return $k; return null; };
     ob_start();
 ?>
 <?php foreach ($rows as $r):
@@ -19810,6 +19898,35 @@ function changes_entries_html($rows, $seen) {
         $hayNames = $lazy ? array_map(function ($x) { $q = strpos((string) $x, ' — '); return $q === false ? (string) $x : substr((string) $x, 0, $q); }, $names) : $names;
         $hay = strtolower($where . ' ' . implode(' ', $hayNames) . ' ' . implode(' ', $gone));
         $list = function ($ns, $extra) use ($esc) { $o = ''; foreach ($ns as $x) $o .= '<code>' . $esc($x) . '</code>'; if ($extra > 0) $o .= '<em class="muted">and ' . number_format($extra) . ' more</em>'; return $o; };
+        // the photos of this line that had something typed for them: what it was, and what became of it
+        $keptHere = []; $keptWait = []; $until = 0;
+        if (in_array($kind, ['rem', 'ren'], true)) foreach ($kind === 'rem' ? $names : $gone as $x) { $k = $keptFor($folder, (string) $x, (int) $r['t']); if ($k === null) continue; $keptHere[(string) $x] = $k; if ($k['state'] === 'wait') { $keptWait[] = (string) $x; $until = max($until, (int) $k['until']); } }
+        if ($keptWait) $text .= ' <span class="ch-kept-note">— what you typed for ' . (count($keptWait) === 1 && count($keptHere) === 1 && $n === 1 ? 'it' : number_format(count($keptWait)) . ' of them') . ' is kept until ' . $esc(gmdate('j M', $until)) . ', in case ' . (count($keptWait) === 1 ? 'it turns' : 'they turn') . ' up again</span>';
+        foreach ($keptHere as $k) $hay .= ' ' . strtolower((string) $k['line']);
+        $keptList = function ($ns, $extra) use ($esc, $keptHere, $folder, $list) {
+            if (!$keptHere) return $list($ns, $extra);
+            $o = '<div class="ch-kept-list" data-folder="' . $esc($folder) . '">'; $waits = 0;
+            foreach ($ns as $x) {
+                $k = $keptHere[(string) $x] ?? null;
+                if ($k === null) { $o .= '<div class="ch-kept"><code>' . $esc($x) . '</code></div>'; continue; }
+                $line = (string) $k['line']; $q = strpos($line, ' — '); $typed = $q === false ? '' : substr($line, $q + strlen(' — '));
+                $until = gmdate('j M', (int) $k['until']); $st = (string) $k['state'];
+                if ($st === 'wait') { $waits++; $say = 'kept until ' . $until . ', in case it turns up again' . ((int) $k['priv'] ? ' (it was private: until then a file of its size that turns up anywhere is held back, even if you forget this)' : ''); }
+                elseif ($st === 'moved') $say = 'found again in <b>' . $esc(dirname((string) $k['info']) === '.' ? 'the front page' : dirname((string) $k['info'])) . '</b> as <b>' . $esc(basename((string) $k['info'])) . '</b>: what was typed went with it';
+                elseif ($st === 'renamed') $say = 'renamed to <b>' . $esc((string) $k['info']) . '</b>: what was typed went with it';
+                elseif ($st === 'back') $say = 'back again: what was typed is on it again';
+                elseif ($st === 'forgot') $say = 'forgotten on ' . $esc(gmdate('j M', (int) $k['at']));
+                else $say = 'kept until ' . $until . ', then let go';
+                $o .= '<div class="ch-kept ch-kept-' . $esc($st) . '"><div><code>' . $esc($x) . '</code>' . ($typed !== '' ? ' <span class="ch-kept-typed">' . $esc($typed) . '</span>' : '') . '</div>'
+                    . '<div class="ch-kept-say muted">' . ($st === 'wait' ? $esc($say) : $say) . '</div>'
+                    . ($st === 'wait' ? '<button type="button" class="linklike ch-forget" data-names="' . $esc(json_encode([(string) $x], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) . '">' . ((int) $k['priv'] ? 'Forget its caption' : 'Forget now') . '</button>' : '') . '</div>';
+            }
+            if ($extra > 0) $o .= '<em class="muted">and ' . number_format($extra) . ' more</em>';
+            $all = array_values(array_filter(array_keys($keptHere), function ($x) use ($keptHere) { return $keptHere[$x]['state'] === 'wait'; }));
+            if (count($all) > 1) $o .= '<div class="ch-kept-all"><button type="button" class="linklike ch-forget" data-names="' . $esc(json_encode($all, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) . '">Forget all ' . count($all) . '</button> <span class="rowstate" role="status" aria-live="polite"></span></div>';
+            elseif ($waits) $o .= '<span class="rowstate" role="status" aria-live="polite"></span>';
+            return $o . '</div>';
+        };
     ?>
       <div class="ch-e<?= (int) $r['id'] > $seen ? ' ch-new' : '' ?>" data-id="<?= (int) $r['id'] ?>" data-g="<?= $esc($groupOf[$kind] ?? '') ?>" data-t="<?= (int) $r['t'] ?>" data-text="<?= $esc($hay) ?>">
         <div class="ch-h">
@@ -19819,9 +19936,11 @@ function changes_entries_html($rows, $seen) {
         </div>
         <div class="ch-x" hidden>
           <?php if ($kind === 'ren'): ?>
-            <div class="ch-cols"><div class="ch-col ch-gone"><h4>Gone (<?= number_format($n) ?>)</h4><?= $list($gone, max(0, $n - count($gone))) ?></div><div class="ch-col ch-came"><h4>New (<?= number_format($n) ?>)</h4><?= $list($names, $more) ?></div></div>
+            <div class="ch-cols"><div class="ch-col ch-gone"><h4>Gone (<?= number_format($n) ?>)</h4><?= $keptList($gone, max(0, $n - count($gone))) ?></div><div class="ch-col ch-came"><h4>New (<?= number_format($n) ?>)</h4><?= $list($names, $more) ?></div></div>
           <?php elseif ($lazy): ?>
             <div class="ch-names ch-lazy" data-id="<?= (int) $r['id'] ?>"></div>
+          <?php elseif ($kind === 'rem'): ?>
+            <div class="ch-names"><?= $keptList($names, $more) ?></div>
           <?php else: ?>
             <div class="ch-names"><?= $list($names, $more) ?></div>
           <?php endif; ?>
@@ -23210,6 +23329,14 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
   .ch-held-card .ch-h { display:flex; gap:12px; align-items:flex-start; }
   .ch-held-body { display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap; padding:10px 0 2px; }
   .ch-held-thumb { width:150px; max-width:100%; border-radius:8px; flex:none; }
+  .ch-kept-list { display:flex; flex-direction:column; gap:8px; }
+  .ch-kept { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; min-width:0; }
+  .ch-kept > div { min-width:0; overflow-wrap:anywhere; }
+  .ch-kept-typed { color:#e6e6ec; }
+  .ch-kept-say { flex:1 1 220px; font-size:0.85rem; }
+  .ch-kept-say b { color:#e6e6ec; font-weight:600; }
+  .ch-kept-forgot .ch-kept-typed, .ch-kept-done .ch-kept-typed { color:#9a9aa3; }
+  .ch-kept-note { color:#9a9aa3; }
   .ch-held-say { flex:1 1 320px; min-width:0; color:#c9c9d1; font-size:0.9rem; }
   .ch-held-say p { margin:0 0 10px; } .ch-held-say b { color:#fff; overflow-wrap:anywhere; }
   .ch-held-which { display:block; margin:0 0 10px; } .ch-held-which select { margin-left:6px; }
@@ -27178,6 +27305,16 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
         .then(function (r) { if ((r.headers.get('content-type') || '').indexOf('json') < 0) throw new Error('signed out'); return r.json(); })
         .then(function (j) { if (!j.ok) throw new Error(j.text || 'not saved'); location.reload(); })
         .catch(function (e) { state.textContent = e && e.message === 'signed out' ? 'Your admin session ended: sign in again.' : 'Not saved: ' + (e && e.message ? e.message : 'try again'); });
+    });
+    // Forget on a REMOVED line: what was typed for a photo that went missing leaves its folder's settings now (it stays readable on the line)
+    list.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.ch-forget') : null; if (!b) return;
+      var box = b.closest('.ch-kept-list'), state = box ? box.querySelector('.rowstate') : null; b.disabled = true;
+      if (state) state.textContent = 'Forgetting\u2026';
+      post({ action: 'changes_forget', folder: box.getAttribute('data-folder'), names: b.getAttribute('data-names') }).then(function (j) {
+        if (!j || !j.ok) throw new Error(j && j.text ? j.text : 'not saved');
+        lastHtml = ''; return refreshList();
+      }).catch(function (e) { b.disabled = false; if (state) state.textContent = 'Not forgotten: ' + (e && e.message ? e.message : 'try again'); });
     });
     // Trim the log…
     var trim = root.querySelector('.ch-trim'), sel = root.querySelector('.ch-trim-sel'), tn = root.querySelector('.ch-trim-n');

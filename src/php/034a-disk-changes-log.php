@@ -19,6 +19,9 @@ function changes_schema($pdo) {
     $pdo->exec('CREATE TABLE IF NOT EXISTS changes (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, t0 INTEGER NOT NULL, t1 INTEGER NOT NULL, kind TEXT NOT NULL, folder TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, names TEXT NOT NULL DEFAULT \'[]\', more INTEGER NOT NULL DEFAULT 0, gone TEXT NOT NULL DEFAULT \'[]\')');
     $pdo->exec('CREATE INDEX IF NOT EXISTS changes_t ON changes (t)');
     $pdo->exec('CREATE TABLE IF NOT EXISTS changes_snap (folder TEXT PRIMARY KEY, n INTEGER NOT NULL, fp TEXT NOT NULL, names TEXT NOT NULL) WITHOUT ROWID');
+    // What was typed for a photo that went missing, kept while its settings wait (see changes_kept_add): shown on the REMOVED line at once
+    $pdo->exec('CREATE TABLE IF NOT EXISTS changes_kept (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, until INTEGER NOT NULL, folder TEXT NOT NULL, name TEXT NOT NULL, line TEXT NOT NULL, priv INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, info TEXT NOT NULL DEFAULT \'\', at INTEGER NOT NULL DEFAULT 0)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS changes_kept_fn ON changes_kept (folder, name)');
 }
 
 /** What decides which files are scanned at all: when it changes the snapshot is taken again quietly (files appearing because a place was added are not "added"). */
@@ -232,6 +235,53 @@ function changes_record_carried($folderRel, array $pairs) {
     }) === true;
 }
 
+/**
+ * What was typed for a photo that went missing (its caption, link, place, location: changes_data_line), written down the moment its entry
+ * starts to wait (the rename check keeps it 14 days, for a move), so the Changes tab can show it on the REMOVED line at once, with Forget.
+ * Its state follows what happens: 'wait', 'moved' (info: where to), 'renamed' (info: the new name), 'back', 'forgot', 'done' (the 14 days
+ * passed and it was let go, quietly: no separate entry, no notice). Nothing here decides anything: the folder's settings do.
+ */
+function changes_kept_add($folderRel, $name, $entry, $t) {
+    if (!changes_tab_wanted() || photo_entry_is_mark_only($entry)) return;
+    $line = changes_data_line((string) $name, $entry); $priv = (int) (is_array($entry) && ($entry['restriction'] ?? '') === 'private');
+    visitlog_tx(function ($db) use ($folderRel, $name, $line, $priv, $t) {
+        $has = $db->prepare("SELECT 1 FROM changes_kept WHERE folder = ? AND name = ? AND state = 'wait' LIMIT 1"); $has->execute([(string) $folderRel, (string) $name]);
+        if ($has->fetchColumn() !== false) return true;
+        $db->prepare('INSERT INTO changes_kept (t, until, folder, name, line, priv, state, info, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute([(int) $t, (int) $t + rename_grace_seconds(), (string) $folderRel, (string) $name, $line, $priv, 'wait', '', time()]);
+        return true;
+    });
+}
+
+/** What became of a kept photo: its waiting row (if there is one) takes the new state. */
+function changes_kept_state($folderRel, $name, $state, $info = '') {
+    if (!changes_tab_wanted()) return;
+    visitlog_tx(function ($db) use ($folderRel, $name, $state, $info) {
+        $db->prepare("UPDATE changes_kept SET state = ?, info = ?, at = ? WHERE folder = ? AND name = ? AND state = 'wait'")->execute([(string) $state, (string) $info, time(), (string) $folderRel, (string) $name]);
+        return true;
+    });
+}
+
+/** The names of a folder that have a waiting row: name => true (for the clean-up, which lets them go quietly). */
+function changes_kept_waiting($folderRel, array $names) {
+    if (!$names || !changes_tab_wanted()) return [];
+    return changes_read(function ($db) use ($folderRel, $names) {
+        $o = []; $st = $db->prepare("SELECT name FROM changes_kept WHERE folder = ? AND state = 'wait'"); $st->execute([(string) $folderRel]);
+        $want = array_fill_keys(array_map('strval', $names), true);
+        foreach ($st->fetchAll() as $r) if (isset($want[(string) $r['name']])) $o[(string) $r['name']] = true;
+        return $o;
+    }, []);
+}
+
+/** For the list: the rows of the folders named, folder => name => [row, ...] (newest first). */
+function changes_kept_rows(array $folders) {
+    if (!$folders) return [];
+    return changes_read(function ($db) use ($folders) {
+        $o = []; $st = $db->prepare('SELECT * FROM changes_kept WHERE folder = ? ORDER BY id DESC');
+        foreach (array_unique(array_map('strval', $folders)) as $f) { $st->execute([$f]); foreach ($st->fetchAll() as $r) $o[$f][(string) $r['name']][] = $r; }
+        return $o;
+    }, []);
+}
+
 /** A photo moved into another folder kept its settings (see moves_carry): one entry, in the new folder, naming where it was. */
 function changes_record_moved($srcPath, $destPath, $destRel) {
     if (!changes_tab_wanted()) return false;
@@ -302,11 +352,12 @@ function changes_list($limit = 500) {
     return changes_read(function ($db) use ($limit) { return $db->query('SELECT id, t, t0, t1, kind, folder, n, names, more, gone FROM changes ORDER BY id DESC LIMIT ' . (int) $limit)->fetchAll(); }, []);
 }
 
-/** Entries older than $cutoff: how many there are, or (apply) removed. */
+/** Entries older than $cutoff: how many there are, or (apply) removed (with what was kept of the photos they name, once it is no longer waiting). */
 function changes_trim($cutoff, $apply) {
     $r = visitlog_tx(function ($db) use ($cutoff, $apply) {
         $st = $db->prepare('SELECT COUNT(*) FROM changes WHERE t < ?'); $st->execute([(int) $cutoff]); $n = (int) $st->fetchColumn();
         if ($apply && $n > 0) { $d = $db->prepare('DELETE FROM changes WHERE t < ?'); $d->execute([(int) $cutoff]); }
+        if ($apply) { $d = $db->prepare("DELETE FROM changes_kept WHERE t < ? AND state <> 'wait'"); $d->execute([(int) $cutoff]); }
         return $n;
     });
     return is_int($r) ? $r : 0;

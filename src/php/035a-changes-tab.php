@@ -119,6 +119,10 @@ function changes_entries_html($rows, $seen) {
     $esc = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
     $groupOf = ['add' => 'add', 'rem' => 'rem', 'ren' => 'ren', 'carry' => 'ren', 'move' => 'ren', 'new' => 'folder', 'gone' => 'folder', 'data' => 'data'];
     $media = function ($n) { return number_format($n) . ' media'; };
+    // what was typed for the photos a REMOVED (or renamed-or-replaced) line names, kept while their settings wait (changes_kept_add)
+    $keptFolders = []; foreach ($rows as $r) if (in_array((string) $r['kind'], ['rem', 'ren'], true)) $keptFolders[] = (string) $r['folder'];
+    $kept = changes_kept_rows($keptFolders);
+    $keptFor = function ($folder, $name, $t) use ($kept) { foreach ($kept[$folder][$name] ?? [] as $k) if (abs((int) $k['t'] - (int) $t) <= 172800) return $k; return null; };
     ob_start();
 ?>
 <?php foreach ($rows as $r):
@@ -144,6 +148,35 @@ function changes_entries_html($rows, $seen) {
         $hayNames = $lazy ? array_map(function ($x) { $q = strpos((string) $x, ' — '); return $q === false ? (string) $x : substr((string) $x, 0, $q); }, $names) : $names;
         $hay = strtolower($where . ' ' . implode(' ', $hayNames) . ' ' . implode(' ', $gone));
         $list = function ($ns, $extra) use ($esc) { $o = ''; foreach ($ns as $x) $o .= '<code>' . $esc($x) . '</code>'; if ($extra > 0) $o .= '<em class="muted">and ' . number_format($extra) . ' more</em>'; return $o; };
+        // the photos of this line that had something typed for them: what it was, and what became of it
+        $keptHere = []; $keptWait = []; $until = 0;
+        if (in_array($kind, ['rem', 'ren'], true)) foreach ($kind === 'rem' ? $names : $gone as $x) { $k = $keptFor($folder, (string) $x, (int) $r['t']); if ($k === null) continue; $keptHere[(string) $x] = $k; if ($k['state'] === 'wait') { $keptWait[] = (string) $x; $until = max($until, (int) $k['until']); } }
+        if ($keptWait) $text .= ' <span class="ch-kept-note">— what you typed for ' . (count($keptWait) === 1 && count($keptHere) === 1 && $n === 1 ? 'it' : number_format(count($keptWait)) . ' of them') . ' is kept until ' . $esc(gmdate('j M', $until)) . ', in case ' . (count($keptWait) === 1 ? 'it turns' : 'they turn') . ' up again</span>';
+        foreach ($keptHere as $k) $hay .= ' ' . strtolower((string) $k['line']);
+        $keptList = function ($ns, $extra) use ($esc, $keptHere, $folder, $list) {
+            if (!$keptHere) return $list($ns, $extra);
+            $o = '<div class="ch-kept-list" data-folder="' . $esc($folder) . '">'; $waits = 0;
+            foreach ($ns as $x) {
+                $k = $keptHere[(string) $x] ?? null;
+                if ($k === null) { $o .= '<div class="ch-kept"><code>' . $esc($x) . '</code></div>'; continue; }
+                $line = (string) $k['line']; $q = strpos($line, ' — '); $typed = $q === false ? '' : substr($line, $q + strlen(' — '));
+                $until = gmdate('j M', (int) $k['until']); $st = (string) $k['state'];
+                if ($st === 'wait') { $waits++; $say = 'kept until ' . $until . ', in case it turns up again' . ((int) $k['priv'] ? ' (it was private: until then a file of its size that turns up anywhere is held back, even if you forget this)' : ''); }
+                elseif ($st === 'moved') $say = 'found again in <b>' . $esc(dirname((string) $k['info']) === '.' ? 'the front page' : dirname((string) $k['info'])) . '</b> as <b>' . $esc(basename((string) $k['info'])) . '</b>: what was typed went with it';
+                elseif ($st === 'renamed') $say = 'renamed to <b>' . $esc((string) $k['info']) . '</b>: what was typed went with it';
+                elseif ($st === 'back') $say = 'back again: what was typed is on it again';
+                elseif ($st === 'forgot') $say = 'forgotten on ' . $esc(gmdate('j M', (int) $k['at']));
+                else $say = 'kept until ' . $until . ', then let go';
+                $o .= '<div class="ch-kept ch-kept-' . $esc($st) . '"><div><code>' . $esc($x) . '</code>' . ($typed !== '' ? ' <span class="ch-kept-typed">' . $esc($typed) . '</span>' : '') . '</div>'
+                    . '<div class="ch-kept-say muted">' . ($st === 'wait' ? $esc($say) : $say) . '</div>'
+                    . ($st === 'wait' ? '<button type="button" class="linklike ch-forget" data-names="' . $esc(json_encode([(string) $x], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) . '">' . ((int) $k['priv'] ? 'Forget its caption' : 'Forget now') . '</button>' : '') . '</div>';
+            }
+            if ($extra > 0) $o .= '<em class="muted">and ' . number_format($extra) . ' more</em>';
+            $all = array_values(array_filter(array_keys($keptHere), function ($x) use ($keptHere) { return $keptHere[$x]['state'] === 'wait'; }));
+            if (count($all) > 1) $o .= '<div class="ch-kept-all"><button type="button" class="linklike ch-forget" data-names="' . $esc(json_encode($all, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) . '">Forget all ' . count($all) . '</button> <span class="rowstate" role="status" aria-live="polite"></span></div>';
+            elseif ($waits) $o .= '<span class="rowstate" role="status" aria-live="polite"></span>';
+            return $o . '</div>';
+        };
     ?>
       <div class="ch-e<?= (int) $r['id'] > $seen ? ' ch-new' : '' ?>" data-id="<?= (int) $r['id'] ?>" data-g="<?= $esc($groupOf[$kind] ?? '') ?>" data-t="<?= (int) $r['t'] ?>" data-text="<?= $esc($hay) ?>">
         <div class="ch-h">
@@ -153,9 +186,11 @@ function changes_entries_html($rows, $seen) {
         </div>
         <div class="ch-x" hidden>
           <?php if ($kind === 'ren'): ?>
-            <div class="ch-cols"><div class="ch-col ch-gone"><h4>Gone (<?= number_format($n) ?>)</h4><?= $list($gone, max(0, $n - count($gone))) ?></div><div class="ch-col ch-came"><h4>New (<?= number_format($n) ?>)</h4><?= $list($names, $more) ?></div></div>
+            <div class="ch-cols"><div class="ch-col ch-gone"><h4>Gone (<?= number_format($n) ?>)</h4><?= $keptList($gone, max(0, $n - count($gone))) ?></div><div class="ch-col ch-came"><h4>New (<?= number_format($n) ?>)</h4><?= $list($names, $more) ?></div></div>
           <?php elseif ($lazy): ?>
             <div class="ch-names ch-lazy" data-id="<?= (int) $r['id'] ?>"></div>
+          <?php elseif ($kind === 'rem'): ?>
+            <div class="ch-names"><?= $keptList($names, $more) ?></div>
           <?php else: ?>
             <div class="ch-names"><?= $list($names, $more) ?></div>
           <?php endif; ?>

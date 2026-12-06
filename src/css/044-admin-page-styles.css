@@ -1395,6 +1395,14 @@
   .ch-held-card .ch-h { display:flex; gap:12px; align-items:flex-start; }
   .ch-held-body { display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap; padding:10px 0 2px; }
   .ch-held-thumb { width:150px; max-width:100%; border-radius:8px; flex:none; }
+  .ch-kept-list { display:flex; flex-direction:column; gap:8px; }
+  .ch-kept { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; min-width:0; }
+  .ch-kept > div { min-width:0; overflow-wrap:anywhere; }
+  .ch-kept-typed { color:#e6e6ec; }
+  .ch-kept-say { flex:1 1 220px; font-size:0.85rem; }
+  .ch-kept-say b { color:#e6e6ec; font-weight:600; }
+  .ch-kept-forgot .ch-kept-typed, .ch-kept-done .ch-kept-typed { color:#9a9aa3; }
+  .ch-kept-note { color:#9a9aa3; }
   .ch-held-say { flex:1 1 320px; min-width:0; color:#c9c9d1; font-size:0.9rem; }
   .ch-held-say p { margin:0 0 10px; } .ch-held-say b { color:#fff; overflow-wrap:anywhere; }
   .ch-held-which { display:block; margin:0 0 10px; } .ch-held-which select { margin-left:6px; }

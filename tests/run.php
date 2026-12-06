@@ -142,6 +142,13 @@ function age_waiting_entries($itemsPath) {
     write_data_file($itemsPath, $d);
 }
 
+/** The kept lines of the Changes tab (what was typed for a missing photo, shown on its REMOVED line) taken out of a fixture's log: what goes
+ *  then goes the older way (a typed-data entry and a notice), the way a gallery without the Changes tab, or a photo missing from before
+ *  2.6.8, still does. For the tests of that way. */
+function drop_kept_lines($fx) {
+    foreach (glob("$fx/.gallery-visits-*.sqlite") ?: [] as $db) { try { (new PDO("sqlite:$db"))->exec('DELETE FROM changes_kept'); } catch (Throwable $e) {} }
+}
+
 function make_jpeg($path, $w, $h, $r, $g, $b) {
     $im = imagecreatetruecolor($w, $h);
     imagefill($im, 0, 0, imagecolorallocate($im, $r, $g, $b));
@@ -2998,7 +3005,7 @@ http_post("$baseAdmin/?admin", [
 unlink("$fxAdmin/orphan-soon.jpg");
 $bodyWaiting = http_get("$baseAdmin/", [$authHeader, "Cookie: $sessionCookie"])[1];
 check('[moved] what was typed for a deleted photo waits first (14 days, so a move to another folder can still find it): not cleaned up at the first look', !str_contains($bodyWaiting, 'was cleaned up') && !empty(read_data_file("$fxAdmin/.gallery-items.php")['items']['orphan-soon.jpg']['waiting']));
-age_waiting_entries("$fxAdmin/.gallery-items.php");   // (two weeks later)
+age_waiting_entries("$fxAdmin/.gallery-items.php"); drop_kept_lines($fxAdmin);   // (two weeks later; and the older way, with no kept line: see drop_kept_lines)
 [, $bodyAfterOrphan] = http_get("$baseAdmin/", [$authHeader, "Cookie: $sessionCookie"]);   // (setup notices are for the signed-in owner)
 $bodyAfterOrphanPublic = http_get("$baseAdmin/")[1];
 check('a stale caption entry for a deleted photo is reported in the notices', str_contains($bodyAfterOrphan, 'was cleaned up'));
@@ -7865,7 +7872,7 @@ write_data_file("$fxRn/G/.gallery-items.php", ['items' => ['g.jpg' => ['restrict
 sleep(2); $rnPage('G');
 copy("$fxRn/G/g.jpg", "$fxRn/G/g-copy.jpg"); touch("$fxRn/G/g-copy.jpg", $rnT + 54321); unlink("$fxRn/G/g.jpg"); $rnPage('G');
 $rnAdmin = http_get("$baseRn/?admin", $rnCk)[1];
-check('[held] the Health check has a row saying how many photos are held back (two here: this folder\'s and the earlier one in C), with a way to the Changes tab (or, without one, the folder)', str_contains($rnAdmin, '2 photos are held back') && (str_contains($rnAdmin, 'adminGoTo(\'changes\')') || str_contains($rnAdmin, 'held=1')));
+check('[held] the Health check has a row saying how many photos are held back (two here: this folder\'s and the earlier one in C), with a way to the Changes tab (or, without one, the folder)', str_contains($rnAdmin, '2 photos are held back') && (str_contains($rnAdmin, 'adminGoTo(\'changes\')') || str_contains($rnAdmin, 'held=1')), (preg_match('~\d+ photos? (?:is|are) held back~', $rnAdmin, $rnHm) ? $rnHm[0] : 'no row') . ' ' . json_encode(array_filter(array_map(fn ($d) => array_keys(array_filter(read_data_file("$fxRn/$d/.gallery-items.php")['items'] ?? [], fn ($e) => !empty($e['held']))), ['A', 'B', 'C', 'D', 'E', 'F', 'G']))));
 check('[held] the Changes tab (where there is one) has a card above the log with the picture, what it looks like, and the two choices; without one the row above is all there is', !str_contains($rnAdmin, 'id="changes"') || (str_contains($rnAdmin, 'ch-held-card') && str_contains($rnAdmin, 'data-choice="same"') && str_contains($rnAdmin, 'data-choice="new"') && str_contains($rnAdmin, 'Held in G')));
 check('[held] a visitor\'s page of the same folder says nothing of it (no caption, no held state)', !str_contains($rnPage('G'), 'Held in G') && !str_contains($rnPage('G'), 'g-copy.jpg'));
 
@@ -8019,6 +8026,48 @@ check('[moved, review 5] with the list read-only, a photo just made private is p
 chmod("$fxM2/.gallery-moves.php", 0664);
 // 14. the notice of a carried photo does not name the old path (notices are public while no password is set)
 check('[moved, review 14] the notice that a moved photo kept its settings names no path', !preg_match('~kept its settings \(it was~', http_get("$baseM2/?admin", $m2Ck)[1]));
+
+
+// What was typed for a photo that went missing is on its REMOVED line at once, with Forget; after 14 days it goes quietly (owner, 2026-12-06)
+echo "== moved photos: the Changes tab shows what was typed for a missing photo at once, with Forget ==\n";
+$fxK = new_fixture_dir('keptline'); foreach (['T', 'U'] as $d) mkdir("$fxK/$d", 0775, true);
+foreach (['T/k1.jpg' => 171, 'T/k2.jpg' => 172, 'T/k3.jpg' => 173, 'T/kp.jpg' => 174, 'T/stay.jpg' => 175, 'U/u.jpg' => 176] as $f => $seed) { make_jpeg("$fxK/$f", $seed, 20 + ($seed - 170) * 16, 70, 40, 90); touch("$fxK/$f", $rnT + $seed * 100); }
+write_data_file("$fxK/T/.gallery-items.php", ['items' => ['k1.jpg' => ['caption' => 'Lake at dawn', 'location' => ['lat' => 39.1, 'lng' => -120.05, 'label' => 'Lake Tahoe']], 'k2.jpg' => ['caption' => 'Second one'], 'k3.jpg' => ['caption' => 'Moved away'], 'kp.jpg' => ['restriction' => 'private', 'caption' => 'Private one']], 'groups' => []]);
+file_put_contents("$fxK/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'kl-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
+copy($indexSrc, "$fxK/index.php"); @touch("$fxK/index.php", time() - 3600);
+sleep(2);
+$portK = find_free_port(); start_server($fxK, $portK); $baseK = "http://127.0.0.1:$portK";
+[, , $kH] = http_post("$baseK/?admin", ['lens' => 'kl-admin-pw-1'], [], false); $kOwn = ['Cookie: ' . extract_cookie_header($kH)];
+$kCsrf = extract_csrf_token(http_get("$baseK/?admin", $kOwn)[1]);
+$kPost = function (array $f) use ($baseK, $kOwn, $kCsrf) { [, $b] = http_post("$baseK/?admin", $f + ['csrf_token' => $kCsrf], array_merge(['X-Requested-With: gallery-fetch'], $kOwn)); return json_decode($b, true) ?? []; };
+$kItems = fn ($f) => read_data_file("$fxK/$f/.gallery-items.php")['items'] ?? [];
+http_get("$baseK/?admin&classic=1", $kOwn); http_get("$baseK/?folder=T", $kOwn); http_get("$baseK/?folder=U", $kOwn);   // (the first look: the log's picture of the folders, the fingerprints)
+sleep(1);
+copy("$fxK/T/kp.jpg", "$fxK/.kp-saved.jpg");   // (a copy kept aside, a dot file the gallery never shows)
+unlink("$fxK/T/k1.jpg"); unlink("$fxK/T/k2.jpg"); unlink("$fxK/T/kp.jpg"); rename("$fxK/T/k3.jpg", "$fxK/U/k3.jpg");
+$kPage = http_get("$baseK/?admin", $kOwn)[1]; http_get("$baseK/?folder=T", $kOwn);
+[$kList, $kHtml] = changes_full_html($baseK, $kOwn);
+$kText = html_entity_decode(strip_tags($kHtml));
+check('[kept line] the REMOVED line says at once that what was typed is kept, until when, in case the photos turn up again', str_contains($kText, 'removed from T') && preg_match('~what you typed for \d of them is kept until \d+ \w+~', $kText) === 1, substr($kText, 0, 600));
+check('[kept line] ...and, opened, shows each photo\'s caption, place and location, with Forget now', str_contains($kText, 'Lake at dawn') && str_contains($kText, 'Lake Tahoe') && str_contains($kText, '39.1, -120.05') && str_contains($kText, 'Second one') && substr_count($kHtml, 'class="linklike ch-forget"') >= 3 && str_contains($kHtml, 'Forget all'));
+check('[kept line] ...a private one says it stays watched for until then, even if forgotten', str_contains($kText, 'Private one') && str_contains($kText, 'Forget its caption') && str_contains($kText, 'even if you forget this'));
+check('[kept line] ...no "cleaned up" notice and no separate typed-data entry, and the entries still wait in the folder', !str_contains($kPage, 'was cleaned up') && !str_contains($kHtml, 'TYPED DATA') && !empty($kItems('T')['k1.jpg']['waiting']));
+check('[kept line] the photo moved to another folder: its line says where it was found, and its caption went with it', str_contains($kText, 'found again in U as k3.jpg') && ($kItems('U')['k3.jpg']['caption'] ?? '') === 'Moved away', json_encode($kItems('U')));
+// Forget now (one photo), then a private one
+$kF = $kPost(['action' => 'changes_forget', 'folder' => 'T', 'names' => json_encode(['k2.jpg'])]);
+[, $kHtml2] = changes_full_html($baseK, $kOwn); $kText2 = html_entity_decode(strip_tags($kHtml2));
+check('[kept line] Forget now takes it out of the folder\'s settings at once; the line says forgotten and still shows what was typed', ($kF['ok'] ?? false) === true && !isset($kItems('T')['k2.jpg']) && isset($kItems('T')['k1.jpg']) && str_contains($kText2, 'forgotten on') && str_contains($kText2, 'Second one'), json_encode([$kF, $kItems('T')]));
+$kFp = $kPost(['action' => 'changes_forget', 'folder' => 'T', 'names' => json_encode(['kp.jpg'])]);
+http_get("$baseK/?folder=T", $kOwn); sleep(1); copy("$fxK/.kp-saved.jpg", "$fxK/U/kp-copy.jpg");
+check('[kept line] forgetting a private photo takes its caption out, but a file of its size that turns up is still held until its 14 days end', ($kFp['ok'] ?? false) === true && !isset($kItems('T')['kp.jpg']) && http_get("$baseK/?img=" . rawurlencode('U/kp-copy.jpg') . '&size=full')[0] === 404, json_encode([$kFp, read_data_file("$fxK/.gallery-moves.php")['keep'] ?? null]));
+check('[kept line] Forget refuses what is not waiting (a photo that is there, a made-up folder, a path)', ($kPost(['action' => 'changes_forget', 'folder' => 'T', 'names' => json_encode(['stay.jpg'])])['n'] ?? -1) === 0 && ($kPost(['action' => 'changes_forget', 'folder' => '../x', 'names' => json_encode(['k1.jpg'])])['ok'] ?? true) === false && ($kPost(['action' => 'changes_forget', 'folder' => 'T', 'names' => json_encode(['../T/k1.jpg'])])['n'] ?? -1) === 0 && isset($kItems('T')['k1.jpg']));
+[$kNoSt, $kNoB] = http_post("$baseK/?admin", ['action' => 'changes_forget', 'folder' => 'T', 'names' => json_encode(['k1.jpg'])], ['X-Requested-With: gallery-fetch']);
+check('[kept line] ...and nothing is forgotten without the owner\'s sign-in', isset($kItems('T')['k1.jpg']) && !str_contains((string) $kNoB, '"ok":true'));
+// two weeks later: the rest goes quietly
+age_waiting_entries("$fxK/T/.gallery-items.php");
+$kLater = http_get("$baseK/?admin", $kOwn)[1]; http_get("$baseK/?folder=T", $kOwn);
+[, $kHtml3] = changes_full_html($baseK, $kOwn); $kText3 = html_entity_decode(strip_tags($kHtml3));
+check('[kept line] two weeks later the rest goes quietly: out of the folder\'s settings, no "cleaned up" notice, no typed-data entry, and the line says it was let go (still showing what was typed)', !isset($kItems('T')['k1.jpg']) && !str_contains($kLater, 'was cleaned up') && !str_contains($kHtml3, 'TYPED DATA') && str_contains($kText3, 'then let go') && str_contains($kText3, 'Lake at dawn'), json_encode($kItems('T')));
 
 echo "== visitor downloads follow a folder through a rename (the settings hold its id, not its path) ==\n";
 $fxDl = new_fixture_dir('dlid'); foreach (['Alpha/Inner', 'Gamma', 'Plain'] as $d) mkdir("$fxDl/$d", 0775, true);
@@ -15609,7 +15658,7 @@ echo "== chunk 9 follow-up: removed captions are logged in the Changes tab ==\n"
     http_get("$cpBase/?admin&classic=1", $cpOwn);   // (the first look takes the picture of the folders: the log starts here)
     $cpItemsNow = fn () => json_decode(data_file_strip_guard_for_tests((string) file_get_contents("$cpFx/Alpha/.gallery-items.php")), true)['items'] ?? [];
     unlink("$cpFx/Alpha/a1.jpg"); unlink("$cpFx/Alpha/a3.jpg");   // (deleted, or renamed, by hand on disk)
-    http_get("$cpBase/"); age_waiting_entries("$cpFx/Alpha/.gallery-items.php");   // (what was typed waits 14 days first, for a move: two weeks later)
+    http_get("$cpBase/"); age_waiting_entries("$cpFx/Alpha/.gallery-items.php"); drop_kept_lines($cpFx);   // (what was typed waits 14 days first, for a move: two weeks later)
     http_get("$cpBase/");   // a stranger's page view does the clean-up
     $cpAfter = $cpItemsNow();
     check('[caption log] a stranger\'s view still takes out the data of the photos that are gone, and keeps the data of the photo that is still there', !isset($cpAfter['a1.jpg']) && !isset($cpAfter['a3.jpg']) && ($cpAfter['a2.jpg']['caption'] ?? null) === 'Second photo', json_encode($cpAfter));
@@ -15864,7 +15913,7 @@ echo "== chunk 9 follow-up N15: the removed data is completely in the Changes ta
         } else {
             $tdDb = new PDO('sqlite:' . $tdLog[0]); $tdDb->exec("CREATE TRIGGER refuse_data BEFORE INSERT ON changes WHEN NEW.kind = 'data' BEGIN SELECT RAISE(ABORT, 'refused for the test'); END");
             unlink("$tdFx2/Alpha/a1.jpg");
-            http_get("$tdBase2/", $tdOwn2); age_waiting_entries("$tdFx2/Alpha/.gallery-items.php");   // (it waits 14 days first: two weeks later)
+            http_get("$tdBase2/", $tdOwn2); age_waiting_entries("$tdFx2/Alpha/.gallery-items.php"); drop_kept_lines($tdFx2);   // (it waits 14 days first: two weeks later)
             $tdPage = (string) http_get("$tdBase2/", $tdOwn2)[1];   // (the owner's view of the gallery tries, is refused, and says so in its banner)
             $tdHeld = $tdNow2();
             $tdDb->exec('DROP TRIGGER refuse_data'); unset($tdDb);
