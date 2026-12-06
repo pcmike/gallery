@@ -131,6 +131,7 @@ function browser_lookup($reset = false) {
     $h = hash('sha256', $c);
     $r = json_file_read(browsers_path(), [])[$h] ?? null;
     if (!is_array($r) || ($r['kind'] ?? '') !== 'owner' || (int) ($r['exp'] ?? 0) <= time()) return null;
+    if (!empty($r['code']) && (int) ($r['made'] ?? 0) + signin_code_hours() * 3600 <= time()) return null;   // (a code's sign-in ends four hours after it was made, whatever its end says)
     $m = browser_marker($r['kind']);
     if ($m === '' || !hash_equals($m, (string) ($r['pw'] ?? ''))) return null;
     $found = ['hash' => $h, 'kind' => $r['kind'], 'rec' => $r];
@@ -158,6 +159,7 @@ function browser_issue($kind, $stored = null, $viaScript = false, $byCode = fals
     if ($marker === '') return;
     install_secret(true);   // (the key the made files' names use; made at the first sign-in)
     $days = browser_days($kind); $now = time(); $exp = $now + ($days >= 1 ? $days * 86400 : 86400);
+    if ($byCode) $viaScript = false;   // (a code is typed by a person into the sign-in box: listed, with its history, whatever else the request carries)
     if ($viaScript) $exp = min($exp, $now + 3600);   // (a request that carried the password itself, not a person at a browser: an hour is plenty)
     if ($byCode) $exp = $now + signin_code_hours() * 3600;   // (a browser signed in with a code: four hours from now, and not renewed by use)
     $token = bin2hex(random_bytes(32));

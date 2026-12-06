@@ -4802,7 +4802,7 @@ function browser_note_event($h, $ip, $label) {
         if (!isset($d[$h]) || !is_array($d[$h])) return;
         $r =& $d[$h];
         $days = browser_days($r['kind']);
-        $r['exp'] = $now + ($days >= 1 ? $days * 86400 : 86400);
+        if (empty($r['code'])) $r['exp'] = $now + ($days >= 1 ? $days * 86400 : 86400);   // (a browser signed in with a code keeps its four hours: nothing renews them)
         $lab0 = (string) ($r['lab0'] ?? $r['label'] ?? '');
         $prevReal = signin_real_label($r);
         $r['seen'] = $now; $r['ip'] = $ip; $r['lab'] = $label; $r['n'] = (int) ($r['n'] ?? 0) + 1;
@@ -6204,7 +6204,7 @@ function owner_signin_complete($dir, $verified = true, $byCode = false) {   // (
     $_SESSION['admin_auth'] = admin_session_marker();
     if ($verified) $_SESSION['signin_fresh'] = time(); else unset($_SESSION['signin_fresh']);
     login_throttle_record_success($dir, 'admin', client_ip());
-    set_admin_reveal_cookie(null, $byCode);
+    set_admin_reveal_cookie(null, $byCode, true);
     admin_session_bind(true);
 }
 /* -----------------------------------------------------------------------
@@ -6226,9 +6226,14 @@ function signin_code_path() {
     return __DIR__ . '/.gallery-signin-code.php';
 }
 
-/** Is what was typed into the sign-in box shaped like a code (six digits)? */
+/** Is what was typed into the sign-in box shaped like a code (six digits; spaces and hyphens between them are allowed, as the code is shown "123 456")? */
 function signin_code_shape($typed) {
-    return is_string($typed) && preg_match('/^[0-9]{6}$/D', $typed) === 1;
+    return is_string($typed) && preg_match('/^[0-9]{6}$/D', signin_code_digits($typed)) === 1;
+}
+
+/** The digits of what was typed, without the spaces and hyphens a person may type between them. */
+function signin_code_digits($typed) {
+    return str_replace([' ', '-', "\u{00A0}"], '', trim((string) $typed));
 }
 
 function signin_code_hash($code) {
@@ -6256,21 +6261,17 @@ function signin_code_cancel() {
  *  cleared. Under the data file's lock, so two tries at once can't both use one code. */
 function signin_code_take($typed) {
     if (!signin_code_shape($typed) || !is_file(signin_code_path()) || is_link(signin_code_path())) return false;
+    $typed = signin_code_digits($typed);
     $ok = false;
+    $before = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = false;
     json_file_update(signin_code_path(), [], function (&$d) use ($typed, &$ok) {
         if (!is_string($d['h'] ?? null) || (int) ($d['exp'] ?? 0) <= time() || (int) ($d['tries'] ?? 0) >= signin_code_tries()) { $d = []; return; }
         if (hash_equals($d['h'], signin_code_hash($typed))) { $ok = true; $d = []; return; }
         $d['tries'] = (int) ($d['tries'] ?? 0) + 1;
         if ($d['tries'] >= signin_code_tries()) $d = [];
     });
-    return $ok;
-}
-
-/** Is a code waiting now? [true, when it ends] or [false, 0]: for the owner's page only. */
-function signin_code_waiting() {
-    $d = is_file(signin_code_path()) ? json_file_read(signin_code_path(), []) : [];
-    $live = is_string($d['h'] ?? null) && (int) ($d['exp'] ?? 0) > time() && (int) ($d['tries'] ?? 0) < signin_code_tries();
-    return [$live, $live ? (int) $d['exp'] : 0];
+    $failed = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $before || $failed;
+    return $ok && !$failed;   // (a code whose use could not be written down is not used: it would still be there to use again)
 }
 /* -----------------------------------------------------------------------
  * Passwords at rest. The settings file keeps each password as a bcrypt hash
@@ -6405,6 +6406,7 @@ function browser_lookup($reset = false) {
     $h = hash('sha256', $c);
     $r = json_file_read(browsers_path(), [])[$h] ?? null;
     if (!is_array($r) || ($r['kind'] ?? '') !== 'owner' || (int) ($r['exp'] ?? 0) <= time()) return null;
+    if (!empty($r['code']) && (int) ($r['made'] ?? 0) + signin_code_hours() * 3600 <= time()) return null;   // (a code's sign-in ends four hours after it was made, whatever its end says)
     $m = browser_marker($r['kind']);
     if ($m === '' || !hash_equals($m, (string) ($r['pw'] ?? ''))) return null;
     $found = ['hash' => $h, 'kind' => $r['kind'], 'rec' => $r];
@@ -6432,6 +6434,7 @@ function browser_issue($kind, $stored = null, $viaScript = false, $byCode = fals
     if ($marker === '') return;
     install_secret(true);   // (the key the made files' names use; made at the first sign-in)
     $days = browser_days($kind); $now = time(); $exp = $now + ($days >= 1 ? $days * 86400 : 86400);
+    if ($byCode) $viaScript = false;   // (a code is typed by a person into the sign-in box: listed, with its history, whatever else the request carries)
     if ($viaScript) $exp = min($exp, $now + 3600);   // (a request that carried the password itself, not a person at a browser: an hour is plenty)
     if ($byCode) $exp = $now + signin_code_hours() * 3600;   // (a browser signed in with a code: four hours from now, and not renewed by use)
     $token = bin2hex(random_bytes(32));
@@ -6788,10 +6791,10 @@ function render_https_required_page() {
 /** Makes sure this browser carries the owner's token, on every authenticated admin request: it is how a valid admin login lets the owner
  *  see their own private items (in the admin's thumbnails and when browsing the plain gallery). $password is passed only right after the
  *  password was just set or changed, when the constant still holds the old value: that always makes a new token. */
-function set_admin_reveal_cookie($password = null, $byCode = false) {
+function set_admin_reveal_cookie($password = null, $byCode = false, $signIn = false) {
     if (ADMIN_PASSWORD === '' && $password === null) return;
     $b = browser_lookup();
-    if ($password === null && $b !== null && $b['kind'] === 'owner') return;   // (already the owner's; its end slides with use)
+    if ($password === null && $b !== null && $b['kind'] === 'owner' && !($signIn && !$byCode && !empty($b['rec']['code']))) return;   // (already the owner's; its end slides with use. Only a real sign-in, the password or a passkey, replaces a code's token: an admin page it opens does not)
     browser_issue('owner', $password, $password === null && (isset($_SERVER['PHP_AUTH_PW']) || isset($_SERVER['PHP_AUTH_USER'])) && !(session_status() === PHP_SESSION_ACTIVE && admin_session_authed()), $byCode);
 }
 
@@ -12387,7 +12390,6 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             if ($shown > 0) $text .= ' ' . $shown . ' photo' . ($shown === 1 ? ' has' : 's have') . ' a location and now show' . ($shown === 1 ? 's' : '') . ' it to visitors and on the map. To keep one private, press its pencil and switch off Location (or clear its coordinates).';
             else $text .= ' None of its photos has a location to show; add coordinates by hand on any photo.';
             if ($sum['unread'] > 0) $text .= ' ' . $sum['unread'] . ' file' . ($sum['unread'] === 1 ? ' hasn\'t' : 's haven\'t') . ' been read yet: Prepare media (in Settings) reads them.';
-            if ($sum['legacy'] > 0) $text .= ' ' . $sum['legacy'] . ' ' . ($sum['legacy'] === 1 ? 'was' : 'were') . ' read under older rules and found nothing, and are left alone: "Read everything again" in Prepare media reads them again.';
             if ($sum['unreadable'] > 0) $text .= ' ' . $sum['unreadable'] . ' couldn\'t be read at all (' . implode(', ', array_slice($sum['bad'], 0, 3)) . ($sum['unreadable'] > 3 ? ', …' : '') . ').';
         }
         return ['type' => 'ok', 'text' => $text] + $flagOut;
@@ -17027,7 +17029,7 @@ function run_linklog_route($dir, $mediaExtensions, $self) {
     if (is_array($in) && is_array($in['e'] ?? null)) {
         $mine = []; $seen = [];
         foreach (array_slice($in['e'], 0, 120) as $e) {
-            if (!is_array($e) || count($e) !== 2 || !is_string($e[0]) || !is_string($e[1]) || !in_array($e[0], ['s', 'o', 'p', 'f'], true) || strlen($e[1]) > 600 || strpbrk($e[1], "\0\r\n") !== false) continue;
+            if (!is_array($e) || count($e) !== 2 || !array_is_list($e) || !is_string($e[0]) || !is_string($e[1]) || !in_array($e[0], ['s', 'o', 'p', 'f'], true) || strlen($e[1]) > 600 || strpbrk($e[1], "\0\r\n") !== false) continue;
             [$k, $item] = $e;
             if ($k !== 'f' && $coded !== null && $code !== '' && $item === $code) $item = $coded;
             if (isset($seen[$k . "\0" . $item])) continue;

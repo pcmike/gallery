@@ -7595,10 +7595,31 @@ write_data_file("$fxPk/.gallery-browsers.php", $pkBrAll);
 http_get("$basePk/?admin", ["Cookie: $pkCrCk", $pkHost]);
 check('[code] ...and its sign-in is not renewed by use (a visit two hours later leaves the end where it was)', $pkCodeH !== null && (int) (read_data_file("$fxPk/.gallery-browsers.php")[$pkCodeH]['exp'] ?? 0) === $pkCodeExp);
 check('[code] Browsers signed in says which browser came in with a code', str_contains(http_get("$basePk/?admin", ["Cookie: $pkCk", $pkHost])[1], 'signed in with a code'));
+// (from the security review) the four hours hold whatever the browser does: a request as another device does not renew them, and a token past
+// its four hours is refused even if its end were moved
+$pkCrUA = http_get("$basePk/?admin", ["Cookie: $pkCrCk", $pkHost, 'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36']);
+check('[code, review] one request from the code\'s browser as another kind of device (its history notes it) leaves the four hours where they were', $pkCodeH !== null && (int) (read_data_file("$fxPk/.gallery-browsers.php")[$pkCodeH]['exp'] ?? 0) === $pkCodeExp, json_encode([read_data_file("$fxPk/.gallery-browsers.php")[$pkCodeH]['exp'] ?? null, $pkCodeExp]));
+$pkBrAll = read_data_file("$fxPk/.gallery-browsers.php"); $pkBrAll[$pkCodeH]['made'] = time() - 4 * 3600 - 60; $pkBrAll[$pkCodeH]['exp'] = time() + 86400; write_data_file("$fxPk/.gallery-browsers.php", $pkBrAll);
+check('[code, review] a code\'s sign-in more than four hours old signs nobody in, even with its end moved later', !$pkIsOwner($pkCrCk));
 // the admin's own sign-in box takes a code too
 $pkCode2 = $pkCodeFor();
 [$pkCaSt, $pkCaCk, ] = $pkPw((string) ($pkCode2['code'] ?? ''), 'admin');
 check('[code] the admin\'s own sign-in box takes a code the same way', ($pkCode2['ok'] ?? null) === true && $pkCaSt === 303 && $pkIsOwner($pkCaCk), json_encode($pkCode2));
+// typed as it is shown ("123 456"), and typed with a Basic header beside it: both sign in, and both are listed as signed in with a code
+$pkCode2b = $pkCodeFor(); [$pkCsSt, $pkCsCk, ] = $pkPw(substr((string) ($pkCode2b['code'] ?? ''), 0, 3) . ' ' . substr((string) ($pkCode2b['code'] ?? ''), 3), 'reveal');
+check('[code, review] the code typed as it is shown, with the space in the middle ("123 456"), signs in', $pkCsSt === 303 && $pkIsOwner($pkCsCk));
+$pkCode2c = $pkCodeFor();
+[$pkCbSt, , $pkCbH] = http_post("$basePk/?admin", ['lens' => (string) ($pkCode2c['code'] ?? '')], [$pkHost, 'Authorization: Basic ' . base64_encode('x:anything')], false);
+$pkCbRecs = array_values(array_filter(read_data_file("$fxPk/.gallery-browsers.php"), fn ($r) => is_array($r) && !empty($r['code']) && ($r['made'] ?? 0) >= time() - 30));
+check('[code, review] a code typed with a Basic header beside it signs in as a person, not a script: listed in Browsers signed in, with its history', $pkCbSt === 303 && count($pkCbRecs) >= 1 && !array_filter($pkCbRecs, fn ($r) => ($r['via'] ?? '') === 'script'), json_encode($pkCbRecs));
+// an admin page the code's browser opens keeps its four hours; a real sign-in on it (the password, at the gallery's sign-in) gives it an ordinary token
+$pkCsTok = preg_match('/gallery_reveal_[0-9a-f]+=([0-9a-f]{64})/', (string) $pkCsCk, $pkCsM) ? hash('sha256', $pkCsM[1]) : '';
+http_get("$basePk/?admin&classic=1#settings", [$pkHost, "Cookie: $pkCsCk"]);
+check('[code, review] opening admin pages from the code\'s browser keeps its token a code\'s (four hours), not an ordinary one', $pkCsTok !== '' && !empty(read_data_file("$fxPk/.gallery-browsers.php")[$pkCsTok]['code']), $pkCsTok);
+[, $pkReCk, ] = (function () use ($basePk, $pkHost, $pkCsCk) { [$st, $b, $h] = http_post("$basePk/?reveal", ['lens' => 'pk-admin-pw-1'], [$pkHost, "Cookie: $pkCsCk"], false); return [$st, extract_cookie_header($h), $b]; })();
+$pkReTok = preg_match('/gallery_reveal_[0-9a-f]+=([0-9a-f]{64})/', (string) $pkReCk, $pkReM) ? hash('sha256', $pkReM[1]) : '';
+check('[code, review] signing in with the password on a browser that came in with a code replaces its token with an ordinary one (no four-hour limit)', $pkReTok !== '' && isset(read_data_file("$fxPk/.gallery-browsers.php")[$pkReTok]) && empty(read_data_file("$fxPk/.gallery-browsers.php")[$pkReTok]['code']) && (int) (read_data_file("$fxPk/.gallery-browsers.php")[$pkReTok]['exp'] ?? 0) > time() + 86400, (string) $pkReCk);
+@unlink("$fxPk/.gallery-login-attempts.php");
 // a new code ends the old one; End it now ends it at once
 $pkCode3 = $pkCodeFor(); $pkCode4 = $pkCodeFor();
 check('[code] making a new code ends the one before', ($pkCode3['code'] ?? 'a') !== ($pkCode4['code'] ?? 'a') && !$pkIsOwner($pkPw((string) ($pkCode3['code'] ?? ''), 'reveal')[1]));
@@ -7627,6 +7648,7 @@ $pkAct(['action' => 'passkeys_only', 'on' => '']);
 @unlink("$fxPk/.gallery-login-attempts.php");
 // with no passkey there is nothing to make a code with
 check('[code] the Files list knows the code file as part of the sign-in records', str_contains((string) file_get_contents($indexSrc), "'.gallery-signin-code.php' => 'signin'"));
+check('[review] the location switch\'s answer no longer reads the removed "old marks" count (it raised an undefined-key warning), and a visitor-log line that is not a pair is skipped before it is read (an object with two keys raised one)', !str_contains((string) file_get_contents($indexSrc), "\$sum['legacy']") && str_contains((string) file_get_contents($indexSrc), "count(\$e) !== 2 || !array_is_list(\$e)"));
 
 echo "== tidy addresses: /photos/Folder, /photos/Folder/IMG.jpg (?full, ?orig), one word; the same answers, and tidy links once confirmed ==\n";
 

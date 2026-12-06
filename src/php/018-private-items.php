@@ -21,10 +21,10 @@
 /** Makes sure this browser carries the owner's token, on every authenticated admin request: it is how a valid admin login lets the owner
  *  see their own private items (in the admin's thumbnails and when browsing the plain gallery). $password is passed only right after the
  *  password was just set or changed, when the constant still holds the old value: that always makes a new token. */
-function set_admin_reveal_cookie($password = null, $byCode = false) {
+function set_admin_reveal_cookie($password = null, $byCode = false, $signIn = false) {
     if (ADMIN_PASSWORD === '' && $password === null) return;
     $b = browser_lookup();
-    if ($password === null && $b !== null && $b['kind'] === 'owner') return;   // (already the owner's; its end slides with use)
+    if ($password === null && $b !== null && $b['kind'] === 'owner' && !($signIn && !$byCode && !empty($b['rec']['code']))) return;   // (already the owner's; its end slides with use. Only a real sign-in, the password or a passkey, replaces a code's token: an admin page it opens does not)
     browser_issue('owner', $password, $password === null && (isset($_SERVER['PHP_AUTH_PW']) || isset($_SERVER['PHP_AUTH_USER'])) && !(session_status() === PHP_SESSION_ACTIVE && admin_session_authed()), $byCode);
 }
 

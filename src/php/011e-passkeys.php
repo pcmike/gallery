@@ -499,6 +499,6 @@ function owner_signin_complete($dir, $verified = true, $byCode = false) {   // (
     $_SESSION['admin_auth'] = admin_session_marker();
     if ($verified) $_SESSION['signin_fresh'] = time(); else unset($_SESSION['signin_fresh']);
     login_throttle_record_success($dir, 'admin', client_ip());
-    set_admin_reveal_cookie(null, $byCode);
+    set_admin_reveal_cookie(null, $byCode, true);
     admin_session_bind(true);
 }

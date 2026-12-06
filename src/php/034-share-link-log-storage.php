@@ -539,7 +539,7 @@ function run_linklog_route($dir, $mediaExtensions, $self) {
     if (is_array($in) && is_array($in['e'] ?? null)) {
         $mine = []; $seen = [];
         foreach (array_slice($in['e'], 0, 120) as $e) {
-            if (!is_array($e) || count($e) !== 2 || !is_string($e[0]) || !is_string($e[1]) || !in_array($e[0], ['s', 'o', 'p', 'f'], true) || strlen($e[1]) > 600 || strpbrk($e[1], "\0\r\n") !== false) continue;
+            if (!is_array($e) || count($e) !== 2 || !array_is_list($e) || !is_string($e[0]) || !is_string($e[1]) || !in_array($e[0], ['s', 'o', 'p', 'f'], true) || strlen($e[1]) > 600 || strpbrk($e[1], "\0\r\n") !== false) continue;
             [$k, $item] = $e;
             if ($k !== 'f' && $coded !== null && $code !== '' && $item === $code) $item = $coded;
             if (isset($seen[$k . "\0" . $item])) continue;

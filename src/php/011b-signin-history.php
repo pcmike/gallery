@@ -147,7 +147,7 @@ function browser_note_event($h, $ip, $label) {
         if (!isset($d[$h]) || !is_array($d[$h])) return;
         $r =& $d[$h];
         $days = browser_days($r['kind']);
-        $r['exp'] = $now + ($days >= 1 ? $days * 86400 : 86400);
+        if (empty($r['code'])) $r['exp'] = $now + ($days >= 1 ? $days * 86400 : 86400);   // (a browser signed in with a code keeps its four hours: nothing renews them)
         $lab0 = (string) ($r['lab0'] ?? $r['label'] ?? '');
         $prevReal = signin_real_label($r);
         $r['seen'] = $now; $r['ip'] = $ip; $r['lab'] = $label; $r['n'] = (int) ($r['n'] ?? 0) + 1;

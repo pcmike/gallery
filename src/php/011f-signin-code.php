@@ -17,9 +17,14 @@ function signin_code_path() {
     return __DIR__ . '/.gallery-signin-code.php';
 }
 
-/** Is what was typed into the sign-in box shaped like a code (six digits)? */
+/** Is what was typed into the sign-in box shaped like a code (six digits; spaces and hyphens between them are allowed, as the code is shown "123 456")? */
 function signin_code_shape($typed) {
-    return is_string($typed) && preg_match('/^[0-9]{6}$/D', $typed) === 1;
+    return is_string($typed) && preg_match('/^[0-9]{6}$/D', signin_code_digits($typed)) === 1;
+}
+
+/** The digits of what was typed, without the spaces and hyphens a person may type between them. */
+function signin_code_digits($typed) {
+    return str_replace([' ', '-', "\u{00A0}"], '', trim((string) $typed));
 }
 
 function signin_code_hash($code) {
@@ -47,19 +52,15 @@ function signin_code_cancel() {
  *  cleared. Under the data file's lock, so two tries at once can't both use one code. */
 function signin_code_take($typed) {
     if (!signin_code_shape($typed) || !is_file(signin_code_path()) || is_link(signin_code_path())) return false;
+    $typed = signin_code_digits($typed);
     $ok = false;
+    $before = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = false;
     json_file_update(signin_code_path(), [], function (&$d) use ($typed, &$ok) {
         if (!is_string($d['h'] ?? null) || (int) ($d['exp'] ?? 0) <= time() || (int) ($d['tries'] ?? 0) >= signin_code_tries()) { $d = []; return; }
         if (hash_equals($d['h'], signin_code_hash($typed))) { $ok = true; $d = []; return; }
         $d['tries'] = (int) ($d['tries'] ?? 0) + 1;
         if ($d['tries'] >= signin_code_tries()) $d = [];
     });
-    return $ok;
-}
-
-/** Is a code waiting now? [true, when it ends] or [false, 0]: for the owner's page only. */
-function signin_code_waiting() {
-    $d = is_file(signin_code_path()) ? json_file_read(signin_code_path(), []) : [];
-    $live = is_string($d['h'] ?? null) && (int) ($d['exp'] ?? 0) > time() && (int) ($d['tries'] ?? 0) < signin_code_tries();
-    return [$live, $live ? (int) $d['exp'] : 0];
+    $failed = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $before || $failed;
+    return $ok && !$failed;   // (a code whose use could not be written down is not used: it would still be there to use again)
 }
