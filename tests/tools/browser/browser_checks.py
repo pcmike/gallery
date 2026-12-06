@@ -5891,6 +5891,14 @@ try:
         b.js("document.querySelector('.held-new').click()"); b.drain(2.5)
         itemsH = {k: (v if isinstance(v, dict) else {}) for k, v in json.loads(open(SITE_H + "/Paris/.gallery-items.php").read().split("?>\n", 1)[1])["items"].items()}
         ok(b.js("document.querySelectorAll('.card.is-held').length") == 0 and b.js("!document.getElementById('held-strip')") and not any(v.get("held") for v in itemsH.values()), "[held ui] pressing No, a new photo settles the other: nothing is held, the strip is gone", json.dumps(itemsH)[:300])
+        # a copy of the private photo put in another folder: held there too, and the dialog says it may be a copy of the photo in Paris
+        os.makedirs(SITE_H + "/Rome"); time.sleep(1.1)
+        priv_ = [k for k, v in itemsH.items() if v.get("restriction") == "private"][0]
+        shutil.copy(SITE_H + "/Paris/" + priv_, SITE_H + "/Rome/rome-copy.jpg")
+        b.goto(BH + "/?folder=Rome", 1.8); b.js("document.querySelector('.held-pill') && document.querySelector('.held-pill').click()"); b.drain(0.4)
+        cp_ = b.js("(() => { const d = document.querySelector('.held-dialog'); return d ? d.textContent : null; })()")
+        ok(cp_ is not None and "Is this a copy of a private photo?" in cp_ and ("Paris/" + priv_) in cp_ and "still in its folder" in cp_, "[held ui] a copy of a private photo in another folder is held too, and the dialog asks if it is a copy, naming the photo by its folder", str(cp_)[:300])
+        b.js("document.querySelector('.held-later') && document.querySelector('.held-later').click()"); b.drain(0.3)
         b.call("Network.clearBrowserCookies"); b.goto(BH + "/?folder=Paris", 1.8)
         vis_ = b.js("document.documentElement.innerHTML")
         ok("Paris%2Fd-copy.jpg" in vis_ and "Paris%2Fcopy.jpg" not in vis_, "[held ui] a visitor sees the file that was made public, and never saw the private one", str(len(vis_)))
