@@ -4468,7 +4468,7 @@ $siteSnap = function () use ($fxSite) {
     $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($fxSite, FilesystemIterator::SKIP_DOTS));
     foreach ($it as $f) {
         $rel = substr($f->getPathname(), strlen($fxSite) + 1);
-        if ($rel === '.gallery-config.php' || $rel === '.gallery-browsers.php' || $rel === '.gallery-moves.php' || $rel === 'index.php' || str_contains($rel, '.gallery-cache/') || str_contains($rel, '.tmp.') || str_starts_with(basename($rel), '.gallery-visits-')) continue;   // (who is signed in is not a data file; the log of visitors and disk activity is written by the gallery on its own)
+        if ($rel === '.gallery-config.php' || $rel === '.gallery-browsers.php' || $rel === '.gallery-moves.php' || $rel === '.gallery-moves-idx.php' || $rel === 'index.php' || str_contains($rel, '.gallery-cache/') || str_contains($rel, '.tmp.') || str_starts_with(basename($rel), '.gallery-visits-')) continue;   // (who is signed in is not a data file; the log of visitors and disk activity is written by the gallery on its own)
         $snap[$rel] = md5_file($f->getPathname());
     }
     ksort($snap); return $snap;
@@ -6409,7 +6409,7 @@ check('[files made] the delete reports what it did and removes only the gallery\
 $fNotOurs = ['/one.jpg', '/Pics/a.jpg', '/Pics/b.jpg', '/Notes/n.jpg', '/Notes/gallery.md', '/Linked/l.jpg', '/NoGuard/g.jpg', '/index.php', '/.gallery-items.php.bak', '/.gallery-config.php.old', '/.gallery-linklog-zz.php', '/.gallery-signin-0123456789ab.php.bak', '/.gallery-signin-notahexid1234.php', '/.gallery-signin-0123456789cd.php', '/Pics/my.gallery-items.php', '/NoGuard/.gallery-items.php', '/deep/.gallery-items.php', '/.gallery-setup', '/Pics/.gallery-cache/notes.txt'];
 $fSame = true; foreach ($fNotOurs as $k) if (($fBefore[$k] ?? null) !== ($fAfter[$k] ?? 'gone')) { $fSame = false; echo "    changed or gone: $k\n"; }
 check('[files made] every photo, note, decoy, lookalike and index.php is exactly as it was (checksums before and after), the symlink still points where it did, and the file outside is untouched', $fSame && ($fAfter['/Linked/.gallery-items.php'] ?? '') === 'link:' . "$fxFOut/important.txt" && file_get_contents("$fxFOut/important.txt") === 'a file outside the gallery that a link points at' && ($fMapAfter['/m.jpg'] ?? '') === ($fMapBefore['/m.jpg'] ?? 'x'));
-check('[files made] a .gallery-cache folder that holds something else stays, an emptied one goes, and nothing else disappears: the only things gone are the gallery\'s own files', is_dir("$fxF/Pics/.gallery-cache") && !is_dir("$fxFMap/.gallery-cache") && !glob("$fxF/.gallery-visits-*.sqlite") && !array_diff(array_filter(array_keys($fGone), fn ($k) => !preg_match('~^/\.gallery-(?:signin-[0-9a-f]{12}\.php|visits-[0-9a-f]{24}\.sqlite|backup-[0-9a-f]{24}\.zip|backup\.(?:php|lock)|health-cache\.php|archive-[12]\.lock|ffmpeg\.(?:php|lock))$~', $k)), ['/.gallery-config.php', '/.gallery-links.php', '/.gallery-moves.php', '/.gallery-cache', '/.gallery-cache/nopic1.php', '/.gallery-cache/renames1.php', '/.gallery-secret.php', '/.gallery-stay.php', '/.gallery-browsers.php', '/.gallery-browsers-log.php', '/.gallery-signin-0123456789ab.php', '/.gallery-login-attempts.php', '/.gallery-health.php', '/Pics/.gallery-items.php', '/Pics/.gallery-stats.php', '/Pics/.gallery-items.before-tidy-20261001-120000.php', '/Pics/.gallery-cache/' . $fThumbA, '/Pics/.gallery-cache/meta1.php', '/Pics/.gallery-cache/nopic1.php', '/Pics/.gallery-cache/taken4.php', '/Pics/.gallery-cache/renames1.php', '/NoGuard/.gallery-cache', '/NoGuard/.gallery-cache/nopic1.php', '/NoGuard/.gallery-cache/renames1.php', '/Notes/.gallery-cache', '/Notes/.gallery-cache/nopic1.php', '/Notes/.gallery-cache/renames1.php']) && !array_filter(array_keys($fGone), fn ($k) => preg_match('/\.(jpg|md|bak|old|txt)$/', $k) && !str_contains($k, '/.gallery-cache/')), json_encode(array_keys($fGone)) . ' ' . json_encode(array_keys($fGoneMap)));
+check('[files made] a .gallery-cache folder that holds something else stays, an emptied one goes, and nothing else disappears: the only things gone are the gallery\'s own files', is_dir("$fxF/Pics/.gallery-cache") && !is_dir("$fxFMap/.gallery-cache") && !glob("$fxF/.gallery-visits-*.sqlite") && !array_diff(array_filter(array_keys($fGone), fn ($k) => !preg_match('~^/\.gallery-(?:signin-[0-9a-f]{12}\.php|visits-[0-9a-f]{24}\.sqlite|backup-[0-9a-f]{24}\.zip|backup\.(?:php|lock)|health-cache\.php|archive-[12]\.lock|ffmpeg\.(?:php|lock))$~', $k)), ['/.gallery-config.php', '/.gallery-links.php', '/.gallery-moves.php', '/.gallery-moves-idx.php', '/.gallery-cache', '/.gallery-cache/nopic1.php', '/.gallery-cache/renames1.php', '/.gallery-secret.php', '/.gallery-stay.php', '/.gallery-browsers.php', '/.gallery-browsers-log.php', '/.gallery-signin-0123456789ab.php', '/.gallery-login-attempts.php', '/.gallery-health.php', '/Pics/.gallery-items.php', '/Pics/.gallery-stats.php', '/Pics/.gallery-items.before-tidy-20261001-120000.php', '/Pics/.gallery-cache/' . $fThumbA, '/Pics/.gallery-cache/meta1.php', '/Pics/.gallery-cache/nopic1.php', '/Pics/.gallery-cache/taken4.php', '/Pics/.gallery-cache/renames1.php', '/NoGuard/.gallery-cache', '/NoGuard/.gallery-cache/nopic1.php', '/NoGuard/.gallery-cache/renames1.php', '/Notes/.gallery-cache', '/Notes/.gallery-cache/nopic1.php', '/Notes/.gallery-cache/renames1.php']) && !array_filter(array_keys($fGone), fn ($k) => preg_match('/\.(jpg|md|bak|old|txt)$/', $k) && !str_contains($k, '/.gallery-cache/')), json_encode(array_keys($fGone)) . ' ' . json_encode(array_keys($fGoneMap)));
 @unlink("$fxF/.gallery-setup");   // (the owner's own marker file is left by the delete; here it is removed by hand to see the plain state)
 check('[files made] afterwards the gallery has no admin (only the set-up page, which asks for a code), the old sign-in cookie opens nothing, and the gallery itself is plain and public', !str_contains(http_get("$baseF/?admin", [])[1], 'Gallery Admin') && str_contains(http_get("$baseF/?admin", [])[1], 'Set up your gallery') && !str_contains(http_get("$baseF/?admin", ["Cookie: $fCookie"])[1], 'Gallery Admin') && http_get("$baseF/")[0] === 200);
 @unlink("$fxF/gallery-setup-code.php");
@@ -7872,7 +7872,7 @@ check('[held] a visitor\'s page of the same folder says nothing of it (no captio
 echo "== moved photos: a photo moved into another folder keeps its settings, and a private one is never shown on the way ==\n";
 $fxMv = new_fixture_dir('moved'); foreach (['R', 'V', 'Q', 'P', 'S'] as $d) mkdir("$fxMv/$d", 0775, true);
 $mvSeeds = ['R/a.jpg' => 141, 'R/b.jpg' => 142, 'R/c.jpg' => 143, 'R/keep.jpg' => 144, 'R/gone.jpg' => 145, 'R/d.jpg' => 150, 'V/v.jpg' => 146, 'Q/q.jpg' => 147, 'P/p.jpg' => 148, 'S/s.jpg' => 149];
-foreach ($mvSeeds as $f => $seed) { make_jpeg("$fxMv/$f", $seed, 50, 20, 90, 30); touch("$fxMv/$f", $rnT + $seed * 100); }
+foreach ($mvSeeds as $f => $seed) { make_jpeg("$fxMv/$f", $seed, 20 + ($seed - 140) * 16, 20, 90, 30); touch("$fxMv/$f", $rnT + $seed * 100); }   // (each picture its own size: two of one size would be held back as possible copies)
 // a different picture of exactly R/a.jpg's size, there before anything was private: never held
 $mvTwin = file_get_contents("$fxMv/R/a.jpg"); $mvTwin[strlen($mvTwin) - 3] = chr((ord($mvTwin[strlen($mvTwin) - 3]) + 1) % 256); file_put_contents("$fxMv/S/twin.jpg", $mvTwin); touch("$fxMv/S/twin.jpg", $rnT + 777);
 write_data_file("$fxMv/R/.gallery-items.php", ['items' => ['a.jpg' => ['restriction' => 'private', 'caption' => 'Colosseum at dawn'], 'b.jpg' => ['caption' => 'The Forum'], 'gone.jpg' => ['caption' => 'Deleted for real'], 'd.jpg' => ['restriction' => 'private', 'caption' => 'Trevi fountain']], 'groups' => []]);
@@ -7928,7 +7928,7 @@ copy("$fxMv/V/a.jpg", "$fxMv/Q/copy-new-date.jpg");
 copy("$fxMv/V/a.jpg", "$fxMv/S/copy-kept-date.jpg"); touch("$fxMv/S/copy-kept-date.jpg", filemtime("$fxMv/V/a.jpg"));
 $mvQ = $mvPage('Q'); $mvS = $mvPage('S');
 check('[moved] a copy of a private photo (with a new date) put in a public folder is held back: a visitor does not see it', !str_contains($mvQ, 'copy-new-date.jpg') && ($mvItems('Q')['copy-new-date.jpg']['held']['from'] ?? null) === ['/V/a.jpg'], json_encode($mvItems('Q')));
-check('[moved] ...and so is a copy that kept its date', !str_contains($mvS, 'copy-kept-date.jpg') && ($mvItems('S')['copy-kept-date.jpg']['held']['from'] ?? null) === ['/V/a.jpg'], json_encode($mvItems('S')));
+check('[moved] ...and so is a copy that kept its date (naming the photo, and the held copy beside it: a copy of a held file waits too)', !str_contains($mvS, 'copy-kept-date.jpg') && in_array('/V/a.jpg', (array) ($mvItems('S')['copy-kept-date.jpg']['held']['from'] ?? []), true), json_encode($mvItems('S')));
 check('[moved] ...the original keeps its own settings', ($mvItems('V')['a.jpg']['caption'] ?? '') === 'Colosseum at dawn' && ($mvItems('V')['a.jpg']['restriction'] ?? '') === 'private');
 $mvAdmin = http_get("$baseMv/?admin", $mvCk)[1];
 check('[moved] the owner is told: the held copy shows with the other folder\'s photo by its path', str_contains($mvAdmin, 'V/a.jpg') && str_contains($mvAdmin, 'still in its folder'));
@@ -7952,6 +7952,73 @@ check('[moved] ..."same photo": its settings move here (private, caption) and th
 // 6. a photo deleted for real: its caption waits, then goes to the Changes tab as before
 unlink("$fxMv/R/gone.jpg"); $mvPage('R');
 check('[moved] a captioned photo deleted for real waits too (no move turns up)', !empty($mvItems('R')['gone.jpg']['waiting']));
+
+
+// The independent review's findings (2026-12-06): each a way a private photo could still be shown; each must hold now
+echo "== moved photos, second look: names the folder knew, folders that can't be written, a broken list, share links ==\n";
+$fxM2 = new_fixture_dir('moved2'); foreach (['A', 'B', 'C', 'RO', 'D'] as $d) mkdir("$fxM2/$d", 0775, true);
+$m2Seeds = ['A/sec.jpg' => 161, 'A/sec2.jpg' => 162, 'A/sec3.jpg' => 163, 'B/pub.jpg' => 164, 'B/cap.jpg' => 165, 'C/c.jpg' => 166, 'RO/ro.jpg' => 167, 'D/d.jpg' => 168];
+foreach ($m2Seeds as $f => $seed) { make_jpeg("$fxM2/$f", $seed, 20 + ($seed - 160) * 16, 30, 60, 90); touch("$fxM2/$f", $rnT + $seed * 100); }
+write_data_file("$fxM2/A/.gallery-items.php", ['items' => ['sec.jpg' => ['restriction' => 'private', 'caption' => 'Secret one'], 'sec2.jpg' => ['restriction' => 'private'], 'sec3.jpg' => ['restriction' => 'private']], 'groups' => []]);
+write_data_file("$fxM2/B/.gallery-items.php", ['items' => ['cap.jpg' => ['caption' => 'A public caption']], 'groups' => []]);
+write_data_file("$fxM2/RO/.gallery-items.php", ['items' => [], 'groups' => []]);
+file_put_contents("$fxM2/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'm2-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
+copy($indexSrc, "$fxM2/index.php");
+sleep(2);
+$portM2 = find_free_port(); start_server($fxM2, $portM2); $baseM2 = "http://127.0.0.1:$portM2";
+[, , $m2Login] = http_post("$baseM2/?admin", ['lens' => 'm2-admin-pw-1'], [], false); $m2Ck = ["Cookie: " . extract_cookie_header($m2Login)];
+$m2Csrf = extract_csrf_token(http_get("$baseM2/?admin", $m2Ck)[1]);
+$m2Post = function (array $f, string $q = '') use ($baseM2, $m2Ck, $m2Csrf) { [, $b] = http_post("$baseM2/?admin$q", $f + ['csrf_token' => $m2Csrf], array_merge(['X-Requested-With: gallery-fetch'], $m2Ck)); return json_decode($b, true) ?? []; };
+$m2Items = fn ($f) => is_file("$fxM2/$f/.gallery-items.php") ? (read_data_file("$fxM2/$f/.gallery-items.php")['items'] ?? []) : [];
+$m2Img = fn ($f) => http_get("$baseM2/?img=" . rawurlencode($f) . '&size=full')[0];
+foreach (['A', 'B', 'C', 'RO', 'D'] as $d) http_get("$baseM2/?folder=$d", $m2Ck);   // (the first look)
+sleep(1);
+// 1. a private photo copied OVER a public photo the folder already knew (a name it has seen, with no settings)
+http_get("$baseM2/?folder=B");
+copy("$fxM2/A/sec.jpg", "$fxM2/B/pub.jpg");
+check('[moved, review 1] a private photo copied over a public photo of another folder, a name that folder already knew: refused to a stranger', $m2Img('B/pub.jpg') === 404 && !str_contains(http_get("$baseM2/?folder=B")[1], 'pub.jpg'));
+// ...and over a captioned public photo (its entry is about another file)
+copy("$fxM2/A/sec2.jpg", "$fxM2/B/cap.jpg");
+check('[moved, review 1] ...and copied over a captioned public photo: refused too (the caption\'s entry is about the file that was there)', $m2Img('B/cap.jpg') === 404);
+// 2. a plain move into a folder whose settings can't be written: held all the same, request after request, and listed nowhere
+rename("$fxM2/A/sec3.jpg", "$fxM2/RO/sec3.jpg");
+chmod("$fxM2/RO/.gallery-items.php", 0444); @chmod("$fxM2/RO", 0555);   // (its settings can't be written now: neither the file nor a new one beside it)
+$m2Ro = [$m2Img('RO/sec3.jpg'), $m2Img('RO/sec3.jpg')]; http_get("$baseM2/?folder=A"); $m2Ro[] = $m2Img('RO/sec3.jpg');
+check('[moved, review 2/7] a private photo moved into a folder whose settings can\'t be written: refused on every request, before and after the old folder is looked at, and its page does not list it', $m2Ro === [404, 404, 404] && !str_contains(http_get("$baseM2/?folder=RO")[1], 'sec3.jpg'), json_encode($m2Ro));
+@chmod("$fxM2/RO", 0775); chmod("$fxM2/RO/.gallery-items.php", 0664);
+// 4. a share link that covers a folder does not see a held file there
+$m2Link = $m2Post(['action' => 'link_create', 'label' => 'Folder C', 'note' => '', 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => time() + 86400, 'locations' => 'public', 'heads_up' => 'off', 'downloads' => 'off', 'scope_type' => 'folders', 'scope_folders' => json_encode(['C'])]);
+$m2Tok = (string) (array_values(read_data_file("$fxM2/.gallery-links.php")['links'] ?? [])[0]['token'] ?? '');
+copy("$fxM2/A/sec.jpg", "$fxM2/C/held-copy.jpg");
+[, , $m2Lh] = http_post("$baseM2/?link=$m2Tok", ['go' => '1'], ['User-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1'], false); $m2Lck = ['Cookie: ' . extract_cookie_header($m2Lh)];
+check('[moved, review 4] a share link that covers the folder does not get a held file: not its picture, not its listing (until the owner decides)', $m2Tok !== '' && http_get("$baseM2/?img=" . rawurlencode('C/held-copy.jpg') . '&size=full', $m2Lck)[0] === 404 && !str_contains(http_get("$baseM2/?folder=C", $m2Lck)[1], 'held-copy.jpg') && str_contains(http_get("$baseM2/?folder=C", $m2Lck)[1], 'c.jpg'));
+// "a new photo" is kept in the folder's own settings: deleting the cache does not bring the question back
+$m2New = $m2Post(['action' => 'held_resolve', 'file' => 'held-copy.jpg', 'choice' => 'new', 'from' => '/A/sec.jpg'], '&folder=C');
+exec('rm -rf ' . escapeshellarg("$fxM2/C/.gallery-cache"));
+check('[moved, review 14] "a new photo" is remembered with the photo itself: after the folder\'s cache is deleted it is still public, not held again', ($m2New['ok'] ?? false) === true && $m2Img('C/held-copy.jpg') === 200 && empty($m2Items('C')['held-copy.jpg']['held']), json_encode([$m2New, $m2Items('C')]));
+// 12. a held marker that points out of the gallery is not followed
+write_data_file("$fxM2/D/.gallery-items.php", ['items' => ['d.jpg' => ['restriction' => 'private', 'held' => ['from' => ['/../outside/x.jpg']]]], 'groups' => []]);
+@mkdir(dirname($fxM2) . '/outside-' . basename($fxM2), 0775); write_data_file(dirname($fxM2) . '/outside-' . basename($fxM2) . '/.gallery-items.php', ['items' => ['x.jpg' => ['caption' => 'OUTSIDE CAPTION']], 'groups' => []]);
+write_data_file("$fxM2/D/.gallery-items.php", ['items' => ['d.jpg' => ['restriction' => 'private', 'held' => ['from' => ['/../outside-' . basename($fxM2) . '/x.jpg']]]], 'groups' => []]);
+$m2Adm = http_get("$baseM2/?admin", $m2Ck)[1];
+$m2Same = $m2Post(['action' => 'held_resolve', 'file' => 'd.jpg', 'choice' => 'same', 'from' => '/../outside-' . basename($fxM2) . '/x.jpg'], '&folder=D');
+check('[moved, review 12] a held marker whose path leaves the gallery (..) is not followed: nothing of the folder beside the gallery is read, shown or copied', !str_contains($m2Adm, 'OUTSIDE CAPTION') && !str_contains(json_encode($m2Items('D')), 'OUTSIDE CAPTION') && !is_dir(dirname($fxM2) . '/outside-' . basename($fxM2) . '/.gallery-cache'), json_encode([$m2Same, $m2Items('D')]));
+exec('rm -rf ' . escapeshellarg(dirname($fxM2) . '/outside-' . basename($fxM2)));
+// 5. the list cut short, or emptied: the protection does not switch itself off, and the owner is told
+file_put_contents("$fxM2/.gallery-moves.php", "<?php http_response_code(404); exit; ?>\n{\"v\":2,\"priv\":");
+copy("$fxM2/A/sec.jpg", "$fxM2/D/copy-broken-list.jpg");
+check('[moved, review 5] with the moved-photo list cut short, a copy of a private photo is still refused (the sizes are worked out from the folders)', $m2Img('D/copy-broken-list.jpg') === 404);
+check('[moved, review 5] ...and the Health check says the list can\'t be read', str_contains(http_get("$baseM2/?admin", $m2Ck)[1], 'The moved-photo list can'));
+file_put_contents("$fxM2/.gallery-moves.php", '');
+copy("$fxM2/A/sec.jpg", "$fxM2/D/copy-empty-list.jpg");
+check('[moved, review 5] an emptied list (a save cut off) is made again, and a copy is still refused', $m2Img('D/copy-empty-list.jpg') === 404 && (int) @filesize("$fxM2/.gallery-moves.php") > 0);
+chmod("$fxM2/.gallery-moves.php", 0444);
+$m2Post(['action' => 'set_item_flag', 'flag' => 'private', 'on' => '1', 'file' => 'c.jpg'], '&folder=C');
+sleep(1); copy("$fxM2/C/c.jpg", "$fxM2/D/copy-readonly-list.jpg");
+check('[moved, review 5] with the list read-only, a photo just made private is protected too (its copy is refused), and the owner is told', ($m2Items('C')['c.jpg']['restriction'] ?? '') === 'private' && $m2Img('D/copy-readonly-list.jpg') === 404 && str_contains(http_get("$baseM2/?admin", $m2Ck)[1], 'The moved-photo list can'), json_encode($m2Items('C')['c.jpg'] ?? null));
+chmod("$fxM2/.gallery-moves.php", 0664);
+// 14. the notice of a carried photo does not name the old path (notices are public while no password is set)
+check('[moved, review 14] the notice that a moved photo kept its settings names no path', !preg_match('~kept its settings \(it was~', http_get("$baseM2/?admin", $m2Ck)[1]));
 
 echo "== visitor downloads follow a folder through a rename (the settings hold its id, not its path) ==\n";
 $fxDl = new_fixture_dir('dlid'); foreach (['Alpha/Inner', 'Gamma', 'Plain'] as $d) mkdir("$fxDl/$d", 0775, true);

@@ -7824,6 +7824,9 @@ function link_folder_cover($dir, $file, $fids, $publicOnly = [], $except = [], $
 
 /** May the link $l show this item? */
 function link_allows_item($l, $dir, $file, $itemsData = null) {
+    // a file held back (it may be a private photo moved, copied or renamed: see 027b) is the owner's alone until the owner decides, whatever a link covers
+    $own = is_array($itemsData) && array_key_exists($file, $itemsData) ? $itemsData[$file] : (items_read(containing_folder_real_path($dir, $file))['items'][basename($file)] ?? null);
+    if (is_array($own) && !empty($own['held'])) return false;
     $type = $l['scope']['type'] ?? '';
     if ($type === 'all') return !file_is_unlisted($dir, $file);   // ("Everything" leaves out an Only me folder: that one is shared only by picking it)
     if ($type === 'folders' || $type === 'mixed') {
@@ -9418,7 +9421,7 @@ function items_default() {
 
 function items_read($folderPath) {
     [$status, $data] = json_file_load(items_path($folderPath), items_default());
-    return $status === 'broken' ? items_unreadable($folderPath, $data) : moves_folder_look($folderPath, items_dir_pass($folderPath, $data));   // (a folder that changed on disk is looked at first: a renamed photo keeps its settings, see items_rename_compute)
+    return $status === 'broken' ? items_unreadable($folderPath, $data) : moves_folder_check($folderPath, items_dir_pass($folderPath, $data));   // (a folder that changed on disk is looked at first: a renamed photo keeps its settings, see items_rename_compute)
 }
 
 /** What a folder whose settings file can't be read looks like: private. The privacy flags live in that file, so not being able to
@@ -11016,16 +11019,16 @@ function items_rename_compute($folderPath, $data, array $oldFp, array &$newFp, &
             foreach ($media as $c => $_) {
                 if (isset($data['items'][$c]) || (string) ($allFp[$c] ?? '') === '' || explode('-', $allFp[$c])[0] !== $size || (int) @filectime($folderPath . '/' . $c) < $since) continue;
                 $from = array_values(array_unique(array_merge((array) ($data['items'][$c]['held']['from'] ?? []), [$o])));
-                $data['items'][$c] = ['restriction' => 'private', 'held' => ['from' => $from]];
+                $data['items'][$c] = ['restriction' => 'private', 'held' => ['from' => $from, 'at' => (int) ($data['items'][$c]['held']['at'] ?? $now)]];
                 $newFp[$c] = [$allFp[$c], $now]; $heldNames[$c] = $from;
             }
         }
-        if ($F !== '') {   // (every entry waits, not only a private or linked one: a photo moved to another folder is found by its fingerprint within the grace, see 027b)
+        if ($F !== '' || !empty($e['waiting'])) {   // (every entry waits, not only a private or linked one: a photo moved to another folder is found by its fingerprint within the grace, see 027b; one already waiting ends on time even when its fingerprint was lost)
             $at = (int) ($e['waitingAt'] ?? 0) ?: $now;
             if ($now - $at > rename_grace_seconds()) {   // too long: an ordinary lost entry again (the clean-up writes what was typed in the Changes tab), a bare mark is dropped
                 unset($data['items'][$o]['waiting'], $data['items'][$o]['waitingAt']);
                 if (photo_entry_is_mark_only($data['items'][$o])) unset($data['items'][$o]);
-            } else { $data['items'][$o]['waiting'] = true; $data['items'][$o]['waitingAt'] = $at; $newFp[$o] = [$F, $since]; }
+            } elseif ($F !== '') { $data['items'][$o]['waiting'] = true; $data['items'][$o]['waitingAt'] = $at; $newFp[$o] = [$F, $since]; }
         }
     }
     foreach ($data['items'] as $bare => &$e) {   // a photo that is back stops waiting and is no longer what a held file might be; a held file the owner made public by hand is not held any more
@@ -11111,7 +11114,8 @@ function owner_held_state($dir, $files, $itemsData) {
         foreach ($held as $o) {
             $other = moves_held_parts($o);   // (a photo of another folder that this may be a move or a copy of: named by its path, see 027b)
             if ($other === null) { $from[] = ['name' => (string) $o, 'caption' => (string) ($stored[$o]['caption'] ?? '')]; continue; }
-            $oReal = moves_real($other[0]); $oItems = $oReal !== null ? (items_read($oReal)['items'] ?? []) : [];
+            $oReal = moves_real($other[0]); $oItems = [];
+            if ($oReal !== null && is_file(items_path($oReal))) { [$ost, $od] = json_file_load(items_path($oReal), items_default()); if ($ost !== 'broken' && is_array($od['items'] ?? null)) $oItems = $od['items']; }   // (read as it is: no look at that folder from here)
             $from[] = ['name' => (string) $o, 'caption' => (string) ($oItems[$other[1]]['caption'] ?? ''), 'path' => substr((string) $o, 1), 'there' => $oReal !== null && is_file($oReal . '/' . $other[1])];
         }
         $bytes = (int) @filesize($real . '/' . basename($f));
@@ -12222,6 +12226,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             } else {
                 if (!$oldBack && $oldEntry !== null && changes_record_removed_data($folderRel, [$old => $oldEntry]) === false) { $result = 'nolog'; return; }   // (what was typed for the old photo is written in the Changes tab first; where that can't be done the data stays)
                 $entry = $data['items'][$bare]; unset($entry['held'], $entry['restriction']);
+                if ($fp !== '') $entry['notCopy'] = array_values(array_unique(array_merge((array) ($entry['notCopy'] ?? []), [$fp])));   // (the owner said: a new photo. The size check leaves this very file alone from now on, see 027b)
                 $data['items'][$bare] = $entry;
                 if (!$oldBack && $oldEntry !== null) unset($data['items'][$old]);
             }
@@ -12505,78 +12510,171 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
 }
 
 /* -----------------------------------------------------------------------
- * Photos moved into another folder (FTP, a sync tool, mv). The rename check (items_rename_compute) follows a photo inside its own
- * folder; this follows it across folders, through one small list beside index.php (.gallery-moves.php, a guarded data file):
- *   - priv: the size of every photo that is private on its own, folder by folder, and since when that is written down;
- *   - lost: a photo with settings that went missing from its folder and was not found there (its entry waits, see rename_grace_seconds):
- *     its fingerprint (size and modified time) and its whole entry;
- *   - arr:  a file that appeared in a folder that had been looked at before, with no settings of its own: its fingerprint;
- *   - idx:  the fingerprint of every photo that has settings, folder by folder: a new file with one of them, whose photo is gone from its
- *     folder, makes the gallery look at that folder at once (a folder left with no photos is otherwise never looked at).
- * A lost photo and an arrival with the same fingerprint, each the only one with it, are the same photo: its settings go to the new folder
- * and name (moves_carry), whichever of the two was noticed second, and the links, collections and covers that named it follow.
- * Privacy first: a file new in any folder, with no settings, the size of a photo that is private on its own, and changed (ctime: a move, a
- * copy, a rename) after that was written down, is held back at once, private, for the owner to decide (as a renamed one is: its held marker
- * names the photo it may be by its path, "/Folder/name.jpg", a name with a slash in it, which no file in a folder can have). So it does not
- * matter which folder is looked at first. A photo private only because of its folder carries its own settings and nothing is held: a move
- * out of a private folder is the owner's choice.
- * Nothing is read while nothing is private on its own and nothing is lost; a folder reads the sizes of the names it has not seen before only.
+ * Photos moved into another folder (FTP, a sync tool, mv). The rename check (items_rename_compute) follows a photo inside its own folder;
+ * this follows it across folders.
+ *
+ * Privacy is decided every time a folder's settings are read (items_read), not once: in a folder, a media file that is not itself private
+ * and has the exact size of a photo that is private on its own somewhere in the gallery, changed (ctime: a move, a copy, a rename, a write)
+ * at or after the moment that photo was written down as private, is treated as private and held back, for the owner to decide (Same photo /
+ * A new photo), unless the owner already said this very file is a new photo (its fingerprint in the entry's notCopy). Because it is worked
+ * out on every read, nothing can be missed: not the order in which folders are looked at, not two requests at once, not a folder whose
+ * settings can't be written (the hold then lives in memory, request after request), not a file that landed on a name the folder already
+ * knew. The held marker is also written into the folder's settings when it can be, so the owner is told; it names the photo the file may be
+ * by its path, "/Folder/name.jpg" (a slash first: no file in a folder can have such a name). (A copy still being written has another size
+ * until it is whole: someone asking for it in those seconds can get the part written so far. That is said in the guide.)
+ * A photo private only because of its folder is not watched: a move out of a private folder is the owner's choice.
+ *
+ * Settings follow a moved photo through two small lists beside index.php (guarded data files):
+ *   .gallery-moves.php     priv: folder => name => [size, since] of every photo private on its own (and every held file);
+ *                          lost: folder => name => {fp, at, e[, h]}: a photo with settings gone from its folder (its entry waits 14 days);
+ *                          gone: folder => since when a folder in the lists is missing (after 14 days its lines are dropped);
+ *                          sig:  folder => a checksum of its line in the index (so the index is read only when it has to change);
+ *                          keep: "folder\0name" => when a hold that could not be saved (a folder that can't be written) last named that
+ *                          private photo: its size stays on the list while such a hold needs it, even after its own wait is over.
+ *   .gallery-moves-idx.php folder => name => [fingerprint, hash]: every photo with settings (the hash of its first 64 KB, for one a link
+ *                          names). Read only when a folder has names it had not seen before, or to write it.
+ * A file with no settings whose fingerprint (size and modified time) is the one of exactly one lost photo is that photo: its settings go to
+ * the new folder and name (moves_carry), and the links, collections and covers that named it follow (a photo a link names only when the
+ * first 64 KB match too). A new name whose fingerprint is in the index for a photo gone from its folder makes the gallery look at that
+ * folder at once (a folder left with no photos is never looked at otherwise), so either order ends in the carry.
  * ----------------------------------------------------------------------- */
 
 function moves_path() { return __DIR__ . '/.gallery-moves.php'; }
-function moves_default() { return ['v' => 1, 'priv' => [], 'lost' => [], 'arr' => [], 'idx' => []]; }
-/** How many arrivals are kept at most (the oldest go first): enough for a large upload, small enough to read on every page. */
-function moves_arrivals_max() { return 3000; }
+function moves_idx_path() { return __DIR__ . '/.gallery-moves-idx.php'; }
+function moves_default() { return ['v' => 2, 'priv' => [], 'lost' => [], 'gone' => [], 'sig' => [], 'keep' => []]; }
+/** A file changed less than this many seconds ago is not written down as seen (it may still be arriving: it is looked at again). */
+function moves_young_seconds() { return 10; }
 
-/** The list as it is now, read once per request ($reset after a write). A list that can't be read is an empty one, except that its
- *  holds are kept by what each folder already wrote (a held photo stays held). */
+/** The list as it is now, read once per request ($reset after a write). An empty file is a missing one (a save cut off before it began).
+ *  A list that is missing is made again from the folders; one that can't be read is made again in memory, every request, and the owner is
+ *  told (Health): the protection never switches itself off. */
 function moves_state($reset = false) {
     static $memo = null;
     if ($reset) { $memo = null; return null; }
-    if ($memo === null) {
-        $memo = moves_default();
-        if (is_file(moves_path())) {
-            [$st, $d] = json_file_load(moves_path(), moves_default());
-            if ($st !== 'broken') foreach (['priv', 'lost', 'arr', 'idx'] as $k) $memo[$k] = is_array($d[$k] ?? null) ? $d[$k] : [];
-            else $GLOBALS['__moves_broken'] = true;
-        }
+    if ($memo !== null) return $memo;
+    if (isset($GLOBALS['__moves_kept'])) return $memo = $GLOBALS['__moves_kept'];
+    $GLOBALS['__moves_ver'] = ($GLOBALS['__moves_ver'] ?? 0) + 1;   // (what was worked out from the list is worked out again)
+    $path = moves_path(); $st = 'missing'; $d = null;
+    if (is_file($path) && (int) @filesize($path) > 0) {
+        if (!is_readable($path) || !is_writable($path)) $st = 'broken';   // (one that can't be read, or can't be kept up to date, is not trusted: it is made again, every request)
+        else [$st, $d] = json_file_load($path, moves_default());
+        if ($st !== 'broken' && (!is_array($d['priv'] ?? null) || !is_array($d['lost'] ?? null))) $st = 'broken';   // (a file of another shape)
+    } elseif (is_file($path) || is_link($path)) $st = (int) @filesize($path) === 0 && !is_link($path) ? 'missing' : 'broken';
+    if ($st === 'broken') {
+        if (is_readable($path) && !is_writable($path)) $GLOBALS['__moves_unwritable'] = true; else $GLOBALS['__moves_broken'] = true;
+        $GLOBALS['__moves_kept'] = $memo = moves_rebuild();
+        if (is_readable($path) && ($old = json_file_read($path, [])) && is_array($old['lost'] ?? null)) $GLOBALS['__moves_kept']['lost'] = $memo['lost'] = $old['lost'];   // (a list that is only read-only still knows its lost photos)
+        return $memo;
     }
+    if ($st === 'missing') {
+        $memo = moves_rebuild();
+        moves_write_whole($memo);   // (once: a gallery is not walked on every request)
+        return $memo;
+    }
+    $memo = moves_default();
+    foreach (['priv', 'lost', 'gone', 'sig', 'keep'] as $k) $memo[$k] = is_array($d[$k] ?? null) ? $d[$k] : [];
     return $memo;
 }
 
-/** Is there anything to look out for (a photo with settings anywhere, a lost one)? */
-function moves_active() { $s = moves_state(); return !empty($s['priv']) || !empty($s['lost']) || !empty($s['idx']); }
+/** The list made again from the folders' own settings: every photo private on its own (or held), with "since" taken from when its fingerprint
+ *  was first written down (earlier than when it was made private, never later: more files are held, never fewer). Lost photos are not made
+ *  again (their folders find them again at their next look). Bounded like the scan. */
+function moves_rebuild() {
+    $out = moves_default();
+    $dir = $GLOBALS['dir'] ?? null; if ($dir === null) return $out;
+    $roots = ['' => $dir]; foreach (gallery_mounts() as $name => $real) $roots[(string) $name] = (string) $real;
+    $seen = 0; $now = time();
+    foreach ($roots as $base => $real) {
+        $stack = [[$base, $real]];
+        while ($stack && $seen < SCAN_MAX_FOLDERS) {
+            [$rel, $path] = array_pop($stack); $seen++;
+            if (is_file(items_path($path))) {
+                [$st, $d] = json_file_load(items_path($path), items_default());
+                $side = rename_side_load($path);
+                if ($st !== 'broken') foreach ((array) ($d['items'] ?? []) as $n => $e) {
+                    if (!is_array($e)) continue;
+                    if (($e['restriction'] ?? '') !== 'private') continue;
+                    $fp = (string) ($side['fp'][$n][0] ?? ''); if ($fp === '' && is_file($path . '/' . $n)) $fp = file_fingerprint($path . '/' . $n);
+                    $size = (int) explode('-', $fp)[0]; if ($size <= 0) continue;
+                    $since = (int) ($e['held']['at'] ?? ($side['fp'][$n][1] ?? 0));   // (when its fingerprint was first written down: no later than when it was made private, unless it was never written: then from now)
+                    $out['priv'][(string) $rel][(string) $n] = [$size, $since > 0 ? min($since, $now) : $now];
+                }
+            }
+            foreach ((array) @scandir($path) as $c) {
+                if (!is_string($c) || $c === '' || $c[0] === '.' || in_array($c, SCAN_SKIP_FOLDERS, true) || !name_is_text($c)) continue;
+                $cp = $path . '/' . $c;
+                if (is_link($cp) || !is_dir($cp)) continue;
+                $stack[] = [$rel === '' ? $c : $rel . '/' . $c, $cp];
+            }
+        }
+    }
+    return $out;
+}
 
+/** A list made again that could not be written: used as it is for the rest of this request (and made again by the next). */
+function moves_state_keep(array $d) { $GLOBALS['__moves_kept'] = $d; $GLOBALS['__moves_unwritable'] = true; }
+
+function moves_write_whole(array $d) {
+    $ok = moves_update(function (&$x) use ($d) { foreach (['priv', 'lost', 'gone', 'sig', 'keep'] as $k) if (empty($x[$k])) $x[$k] = $d[$k]; });
+    if (!$ok) moves_state_keep($d);   // (it can't be written: what was made is used for the rest of this request)
+    return $ok;
+}
+
+/** Saves a change to the list (never over one that can't be read). The save's own failure is noted for Health, not passed on as the
+ *  owner's save failing. */
 function moves_update($modifier) {
-    if (!empty($GLOBALS['__moves_broken'])) return false;   // (a list that can't be read is not written over: the owner restores it or deletes it)
-    $before = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = false;
+    if (!empty($GLOBALS['__moves_broken'])) return false;
+    $before = $GLOBALS['__data_write_failed'] ?? false; $GLOBALS['__data_write_failed'] = false;
     json_file_update(moves_path(), moves_default(), function (&$d) use ($modifier) {
-        foreach (['priv', 'lost', 'arr', 'idx'] as $k) if (!is_array($d[$k] ?? null)) $d[$k] = [];
-        $d['v'] = 1;
+        foreach (['priv', 'lost', 'gone', 'sig', 'keep'] as $k) if (!is_array($d[$k] ?? null)) $d[$k] = [];
+        unset($d['arr'], $d['idx']);   // (an earlier shape of this list during 2.6.8's making)
+        $d['v'] = 2;
         $modifier($d);
         moves_prune($d);
     }, true);
-    $ok = empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $before || !$ok;
+    $ok = empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $before;
+    if (!$ok) $GLOBALS['__moves_unwritable'] = true;
     moves_state(true);
     return $ok;
 }
 
-/** Lost photos and arrivals older than the rename check's grace are forgotten; at most moves_arrivals_max() arrivals, the newest kept. */
+/** Lost photos older than the rename check's grace are forgotten; the lines of a folder missing for that long are dropped. */
 function moves_prune(array &$d) {
-    $old = time() - rename_grace_seconds();
-    foreach (['lost', 'arr'] as $k) {
-        foreach ($d[$k] as $rel => $names) {
-            if (!is_array($names)) { unset($d[$k][$rel]); continue; }
-            foreach ($names as $n => $r) if (!is_array($r) || (int) ($r['at'] ?? 0) < $old) unset($d[$k][$rel][$n]);
-            if (!$d[$k][$rel]) unset($d[$k][$rel]);
-        }
+    $now = time(); $old = $now - rename_grace_seconds();
+    foreach ($d['lost'] as $rel => $names) {
+        if (!is_array($names)) { unset($d['lost'][$rel]); continue; }
+        foreach ($names as $n => $r) if (!is_array($r) || (int) ($r['at'] ?? 0) < $old) unset($d['lost'][$rel][$n]);
+        if (!$d['lost'][$rel]) unset($d['lost'][$rel]);
     }
-    $all = [];
-    foreach ($d['arr'] as $rel => $names) foreach ($names as $n => $r) $all[] = [(int) $r['at'], $rel, $n];
-    if (count($all) > moves_arrivals_max()) {
-        usort($all, function ($a, $b) { return $a[0] <=> $b[0]; });
-        foreach (array_slice($all, 0, count($all) - moves_arrivals_max()) as [, $rel, $n]) { unset($d['arr'][$rel][$n]); if (!$d['arr'][$rel]) unset($d['arr'][$rel]); }
+    foreach ($d['keep'] as $k => $t) if ((int) $t < $old) unset($d['keep'][$k]);
+    foreach (array_unique(array_merge(array_keys($d['priv']), array_keys($d['lost']), array_keys($d['gone']))) as $rel) {
+        $rel = (string) $rel;
+        if (moves_real($rel) !== null) { unset($d['gone'][$rel]); continue; }
+        if (!isset($d['gone'][$rel])) $d['gone'][$rel] = $now;
+        elseif ((int) $d['gone'][$rel] < $old) unset($d['gone'][$rel], $d['priv'][$rel], $d['lost'][$rel], $d['sig'][$rel]);
     }
+}
+
+/** The index of fingerprints (read only when needed). */
+function moves_idx($reset = false) {
+    static $memo = null;
+    if ($reset) { $memo = null; return null; }
+    if ($memo === null) {
+        $memo = [];
+        if (is_file(moves_idx_path()) && (int) @filesize(moves_idx_path()) > 0) { [$st, $d] = json_file_load(moves_idx_path(), ['v' => 1, 'idx' => []]); if ($st !== 'broken' && is_array($d['idx'] ?? null)) $memo = $d['idx']; }
+    }
+    return $memo;
+}
+
+function moves_idx_set($rel, array $lines) {
+    $before = $GLOBALS['__data_write_failed'] ?? false;
+    json_file_update(moves_idx_path(), ['v' => 1, 'idx' => []], function (&$d) use ($rel, $lines) {
+        if (!is_array($d['idx'] ?? null)) $d['idx'] = [];
+        if ($lines) $d['idx'][$rel] = $lines; else unset($d['idx'][$rel]);
+        foreach (array_keys($d['idx']) as $r) if (moves_real((string) $r) === null && !isset(moves_state()['gone'][$r])) unset($d['idx'][$r]);
+    }, true);
+    $GLOBALS['__data_write_failed'] = $before;
+    moves_idx(true);
 }
 
 /** A folder's path inside the gallery ('' is the top, a mapped place under its name), or null for a folder that is neither. */
@@ -12588,175 +12686,255 @@ function moves_rel($folderPath) {
     return substr($r, 0, -2);
 }
 
+/** The real folder of a path inside the gallery, or null: only a well-formed path (no empty, "." or ".." part) whose folder is the gallery's
+ *  own or a mapped place's (it reads back as the same path). */
 function moves_real($rel) {
-    $dir = $GLOBALS['dir'] ?? null; if ($dir === null) return null;
+    $dir = $GLOBALS['dir'] ?? null; if ($dir === null || !is_string($rel)) return null;
     if ($rel === '') return $dir;
+    foreach (explode('/', $rel) as $part) if ($part === '' || $part === '.' || $part === '..' || $part[0] === '.') return null;
     $r = resolve_real_path($dir, $rel);
-    return is_string($r) && $r !== '' && is_dir($r) ? $r : null;
+    if (!is_string($r) || $r === '' || !is_dir($r) || is_link($r)) return null;
+    return moves_rel($r) === $rel ? $r : null;
 }
 
 /** The path a held marker uses for a photo in another folder: a slash first, so it can never be a file's own name. */
 function moves_held_name($rel, $name) { return '/' . ($rel === '' ? '' : $rel . '/') . $name; }
 
-/** [folder path, name] of a held marker's path ("/Folder/a.jpg"), or null for a plain name (a photo of the same folder). */
+/** [folder path, name] of a held marker's path ("/Folder/a.jpg"), or null for a plain name (a photo of the same folder) or a path that is not well formed. */
 function moves_held_parts($from) {
     if (!is_string($from) || $from === '' || $from[0] !== '/') return null;
     $p = substr($from, 1); $i = strrpos($p, '/');
-    return $i === false ? ['', $p] : [substr($p, 0, $i), substr($p, $i + 1)];
+    [$rel, $name] = $i === false ? ['', $p] : [substr($p, 0, $i), substr($p, $i + 1)];
+    if ($name === '' || $name[0] === '.' || $name === '..') return null;
+    if ($rel !== '') foreach (explode('/', $rel) as $part) if ($part === '' || $part === '.' || $part === '..') return null;
+    return [$rel, $name];
+}
+
+/** size => [[folder, name, since], ...] of the photos private on their own (and held files), for this request. */
+function moves_priv_by_size() {
+    static $memo = null, $ver = -1;
+    $s = moves_state();
+    if ($memo !== null && $ver === ($GLOBALS['__moves_ver'] ?? 0)) return $memo;
+    $memo = []; $ver = $GLOBALS['__moves_ver'] ?? 0;
+    foreach ((array) $s['priv'] as $rel => $names) if (is_array($names)) foreach ($names as $n => $v) if (is_array($v) && (int) ($v[0] ?? 0) > 0) $memo[(int) $v[0]][] = [(string) $rel, (string) $n, (int) ($v[1] ?? 0)];
+    return $memo;
+}
+
+/** The hash a link-named photo is known by besides its fingerprint: its first 64 KB. */
+function moves_head_hash($path) {
+    $h = @fopen($path, 'rb'); if (!$h) return '';
+    $b = (string) @fread($h, 65536); fclose($h);
+    return $b === '' ? '' : md5($b);
 }
 
 /**
- * Called by items_dir_pass with what it worked out for a folder: writes down this folder's private-on-its-own sizes and its lost photos
- * in the list, when they differ from what is there, and tries each newly lost photo against the arrivals. $fp is name => [fingerprint, since].
+ * Called by items_dir_pass with what it worked out for a folder ($fp: name => [fingerprint, since] from the rename check's record): writes
+ * down this folder's private sizes, its lost photos and its line in the index, when they differ from what is there. A photo that was in the
+ * lists and is gone from a folder that could not write its fingerprint down becomes a lost photo here, from what the lists knew.
  */
 function moves_sync_folder($folderPath, array $items, array $fp) {
     static $done = [];
     $key = $folderPath . "\0" . md5(json_encode([$items, $fp]));
     if (isset($done[$key])) return;
     $done[$key] = true;
-    if (!$items && !moves_state()['priv'] && !moves_state()['lost'] && !moves_state()['idx']) return;
     $rel = moves_rel($folderPath); if ($rel === null) return;
-    $priv = []; $lost = []; $idx = [];
-    foreach ($items as $n => $e) {
-        if (!is_array($e) || !isset($fp[$n][0])) continue;
-        if (empty($e['waiting'])) $idx[$n] = (string) $fp[$n][0];
-        $size = (int) explode('-', (string) $fp[$n][0])[0];
-        if (($e['restriction'] ?? '') === 'private' && empty($e['held']) && $size > 0) $priv[$n] = [$size, time()];   // (a lost one too: a file of its size that turns up while it waits may be it)
-        if (!empty($e['waiting'])) $lost[$n] = ['fp' => (string) $fp[$n][0], 'at' => (int) ($e['waitingAt'] ?? time()), 'e' => $e];   // (a held file is not one of the owner's private photos: the photo it may be is the one written down)
-    }
     $s = moves_state();
+    if (!$items && empty($s['priv'][$rel]) && empty($s['lost'][$rel]) && empty($s['sig'][$rel])) return;
     $hadPriv = is_array($s['priv'][$rel] ?? null) ? $s['priv'][$rel] : [];
     $hadLost = is_array($s['lost'][$rel] ?? null) ? $s['lost'][$rel] : [];
-    $hadIdx = is_array($s['idx'][$rel] ?? null) ? $s['idx'][$rel] : [];
-    foreach ($priv as $n => $v) {
-        if (isset($hadPriv[$n][0]) && (int) $hadPriv[$n][0] === $v[0]) { $priv[$n][1] = (int) $hadPriv[$n][1]; continue; }
-        foreach ($hadPriv as $on => $ov) if (!isset($priv[$on]) && is_array($ov) && (int) ($ov[0] ?? 0) === $v[0]) $priv[$n][1] = min($priv[$n][1], (int) ($ov[1] ?? $v[1]));   // (renamed here: it keeps the time it was first written down)
-    }   // (since when it is written down here: only a file changed after that can be a move or a copy of it; a later look doesn't move it)
-    $samePriv = $priv == $hadPriv;
-    $sameLost = array_map(function ($r) { return [$r['fp'], $r['e']]; }, $lost) == array_map(function ($r) { return [(string) ($r['fp'] ?? ''), $r['e'] ?? null]; }, $hadLost);
-    if ($samePriv && $sameLost && $idx == $hadIdx) return;
-    moves_update(function (&$d) use ($rel, $priv, $lost, $idx) {
-        if ($idx) $d['idx'][$rel] = $idx; else unset($d['idx'][$rel]);
+    $now = time();
+    $priv = []; $lost = []; $idx = []; $idxNeed = false; $gone = [];
+    foreach ($items as $n => $e) {
+        if (!is_array($e)) continue;
+        $there = is_file($folderPath . '/' . $n);
+        $f = (string) ($fp[$n][0] ?? '');
+        if ($f === '' && $there) $f = file_fingerprint($folderPath . '/' . $n);
+        if (!$there && $f === '' && empty($e['waiting'])) { $gone[$n] = $e; continue; }   // (gone, and this folder could not write its fingerprint down: see below)
+        $size = (int) explode('-', $f)[0];
+        if (($e['restriction'] ?? '') === 'private' && $size > 0) {
+            $since = isset($hadPriv[$n][0]) && (int) $hadPriv[$n][0] === $size ? (int) $hadPriv[$n][1] : (!empty($e['held']['at']) ? (int) $e['held']['at'] : $now);
+            if (!isset($hadPriv[$n][0]) || (int) $hadPriv[$n][0] !== $size) foreach ($hadPriv as $on => $ov) if (!isset($items[$on]) && is_array($ov) && (int) ($ov[0] ?? 0) === $size) $since = min($since, (int) ($ov[1] ?? $since));   // (renamed here: it keeps its time)
+            $priv[$n] = [$size, $since];
+        }
+        if (!empty($e['waiting']) && $f !== '') { $lost[$n] = ['fp' => $f, 'at' => (int) ($e['waitingAt'] ?? $now), 'e' => $e]; if (isset($hadLost[$n]['h'])) $lost[$n]['h'] = $hadLost[$n]['h']; continue; }
+        if ($there && $f !== '') { $idx[$n] = [$f, '']; if (!empty($e['linked'])) $idxNeed = true; }
+    }
+    // a photo gone from a folder that has no fingerprint for it: the lists keep it (its size watched, its entry ready to follow it) for the 14 days
+    if ($gone) {
+        $oldIdx = moves_idx()[$rel] ?? [];
+        foreach ($gone as $n => $e) {
+            if (isset($hadLost[$n])) { $lost[$n] = $hadLost[$n]; if (isset($hadPriv[$n])) $priv[$n] = $hadPriv[$n]; continue; }
+            $f = (string) ($oldIdx[$n][0] ?? '');
+            if ($f === '') { if (isset($hadPriv[$n])) $priv[$n] = $hadPriv[$n]; continue; }
+            $lost[$n] = ['fp' => $f, 'at' => $now, 'e' => $e]; if (($oldIdx[$n][1] ?? '') !== '') $lost[$n]['h'] = $oldIdx[$n][1];
+            if (isset($hadPriv[$n])) $priv[$n] = $hadPriv[$n];
+        }
+    }
+    // a link-named photo is known by its first 64 KB too (read once, kept while its fingerprint stays)
+    if ($idxNeed) {
+        $oldIdx = moves_idx()[$rel] ?? [];
+        foreach ($idx as $n => $v) if (!empty($items[$n]['linked'])) $idx[$n][1] = (($oldIdx[$n][0] ?? '') === $v[0] && ($oldIdx[$n][1] ?? '') !== '') ? $oldIdx[$n][1] : moves_head_hash($folderPath . '/' . $n);
+    }
+    foreach ($lost as $n => $r) if (!isset($r['h'])) { $oi = moves_idx()[$rel][$n] ?? null; if (is_array($oi) && ($oi[0] ?? '') === $r['fp'] && ($oi[1] ?? '') !== '') $lost[$n]['h'] = $oi[1]; }
+    $sig = $idx ? md5(json_encode(array_map(function ($v) { return $v[0]; }, $idx))) : '';
+    $hadSig = (string) ($s['sig'][$rel] ?? '');
+    if ($sig !== $hadSig || ($idxNeed && $sig !== '')) {
+        $cur = moves_idx()[$rel] ?? [];
+        if ($cur != $idx) moves_idx_set($rel, $idx);
+    }
+    foreach ($hadPriv as $n => $v) if (!isset($priv[$n]) && $now - (int) ($s['keep'][$rel . "\0" . $n] ?? 0) < rename_grace_seconds()) $priv[$n] = $v;   // (a hold that could not be saved still needs it)
+    $lostCmp = function ($l) { return array_map(function ($r) { return [(string) ($r['fp'] ?? ''), $r['e'] ?? null]; }, $l); };
+    if ($priv == $hadPriv && $lostCmp($lost) == $lostCmp($hadLost) && $sig === $hadSig) return;
+    moves_update(function (&$d) use ($rel, $priv, $lost, $sig) {
         if ($priv) $d['priv'][$rel] = $priv; else unset($d['priv'][$rel]);
         if ($lost) $d['lost'][$rel] = $lost; else unset($d['lost'][$rel]);
+        if ($sig !== '') $d['sig'][$rel] = $sig; else unset($d['sig'][$rel]);
     });
-    // a photo that has just gone missing here may already have arrived somewhere else
-    foreach ($lost as $n => $r) if (!isset($hadLost[$n])) {
-        $hit = moves_find_arrival($r['fp'], $rel);
-        if ($hit !== null) moves_carry($rel, $n, $hit[0], $hit[1]);
-    }
-}
-
-/** The one arrival with this fingerprint outside $notRel whose file is still there with no settings of its own: [folder path, name], or null. */
-function moves_find_arrival($fp, $notRel) {
-    $hits = [];
-    foreach ((array) (moves_state()['arr'] ?? []) as $rel => $names) {
-        if ((string) $rel === $notRel || !is_array($names)) continue;
-        foreach ($names as $n => $r) if (is_array($r) && (string) ($r['fp'] ?? '') === $fp) $hits[] = [(string) $rel, (string) $n];
-    }
-    if (count($hits) !== 1) return null;
-    [$rel, $n] = $hits[0]; $real = moves_real($rel);
-    if ($real === null || !is_file($real . '/' . $n) || file_fingerprint($real . '/' . $n) !== $fp) return null;
-    return $hits[0];
 }
 
 /**
- * Called by items_read for every folder: the names it has not seen before. A new file with no settings is moved into (a lost photo with its
- * fingerprint), held back (the size of a photo private on its own, changed since), or written down as an arrival. Returns the folder's data,
- * read again when anything was written.
+ * Called by items_read for every folder, every time: the holds (worked out from the sizes), the carries (a lost photo's fingerprint), and
+ * the look at names not seen before (the index). Returns the folder's data as visitors may be shown it.
  */
-function moves_folder_look($folderPath, $data) {
-    static $busy = false, $looked = [];
-    if ($busy || isset($looked[$folderPath]) || !moves_active()) return $data;
-    $rel = moves_rel($folderPath); if ($rel === null) return $data;
-    $looked[$folderPath] = true;
-    $dm = (int) @filemtime($folderPath);
-    $side = is_file(rename_side_path($folderPath)) ? json_file_read(rename_side_path($folderPath), []) : [];
-    $seen = is_array($side['seen'] ?? null) ? $side['seen'] : null;
-    if ($seen !== null && (int) ($seen['dm'] ?? -1) === $dm && $dm < time() - 2) return $data;
-    global $mediaExtensions;
-    $names = [];
-    foreach ((array) @scandir($folderPath) as $n) {
-        if (!is_string($n) || $n === '' || $n[0] === '.' || !is_file($folderPath . '/' . $n) || is_link($folderPath . '/' . $n)) continue;
-        if (in_array(strtolower(pathinfo($n, PATHINFO_EXTENSION)), (array) $mediaExtensions, true)) $names[$n] = true;
-    }
-    $before = $seen !== null && is_array($seen['n'] ?? null) ? array_fill_keys(array_map('strval', $seen['n']), true) : [];
-    $items = is_array($data['items'] ?? null) ? $data['items'] : [];
+function moves_folder_check($folderPath, $data) {
+    static $busy = false, $memo = [];
+    if ($busy) return $data;
     $s = moves_state();
-    $holds = []; $carries = []; $arrivals = [];
-    foreach ($names as $n => $_) {
-        if (isset($before[$n]) || (isset($items[$n]) && !photo_entry_is_mark_only($items[$n]))) continue;
-        $path = $folderPath . '/' . $n;
-        $size = (int) @filesize($path); $fp = file_fingerprint($path); $ct = (int) @filectime($path);
-        if ($fp === '') continue;
-        // a photo with settings elsewhere has this fingerprint and is gone from its folder: that folder is looked at now (it may have no photos left, and then nothing else would)
-        foreach ((array) $s['idx'] as $ir => $in) {
-            if ((string) $ir === $rel || !is_array($in)) continue;
-            foreach ($in as $on => $ofp) if ($ofp === $fp && !isset($s['lost'][$ir][$on]) && ($oReal = moves_real((string) $ir)) !== null && !is_file($oReal . '/' . $on)) { items_read($oReal); $s = moves_state(); break 2; }
+    $byPriv = moves_priv_by_size();
+    if (!$byPriv && empty($s['lost']) && empty($s['sig'])) return $data;
+    $rel = moves_rel($folderPath); if ($rel === null) return $data;
+    $items = is_array($data['items'] ?? null) ? $data['items'] : [];
+    $mkey = $folderPath . "\0" . ($GLOBALS['__moves_ver'] ?? 0) . "\0" . md5(json_encode($items));
+    if (isset($memo[$mkey])) { $data['items'] = $memo[$mkey]; return $data; }
+    global $mediaExtensions;
+    $now = time();
+    // the folder's media files: name => [size, mtime, ctime, fingerprint], read only when something below needs them (a stat each)
+    $files = null;
+    $list = function () use (&$files, $folderPath, $mediaExtensions) {
+        if ($files !== null) return $files;
+        $files = [];
+        foreach ((array) @scandir($folderPath) as $n) {
+            if (!is_string($n) || $n === '' || $n[0] === '.' || !name_is_text($n)) continue;
+            $p = $folderPath . '/' . $n;
+            if (is_link($p) || !is_file($p) || !in_array(strtolower(pathinfo($n, PATHINFO_EXTENSION)), (array) $mediaExtensions, true)) continue;
+            $st = @stat($p); if (!$st) continue;
+            $files[$n] = [(int) $st['size'], (int) $st['mtime'], (int) $st['ctime'], (int) $st['size'] . '-' . (int) $st['mtime']];
         }
-        // a lost photo with this exact fingerprint (somewhere else: a rename in the same folder is the rename check's)
-        $lostHits = [];
-        foreach ((array) $s['lost'] as $lr => $ln) if ((string) $lr !== $rel && is_array($ln)) foreach ($ln as $on => $r) if (is_array($r) && (string) ($r['fp'] ?? '') === $fp) $lostHits[] = [(string) $lr, (string) $on];
-        if (count($lostHits) === 1) { $carries[$n] = $lostHits[0]; continue; }
-        // the size of a photo private on its own, written down before this file changed
-        $from = [];
-        foreach ((array) $s['priv'] as $pr => $pn) if (is_array($pn)) foreach ($pn as $on => $v) {
-            if (!is_array($v) || (int) ($v[0] ?? 0) !== $size || (int) ($v[1] ?? PHP_INT_MAX) >= $ct) continue;   // (changed after it was written down: a file of that second was there already)
-            if ((string) $pr === $rel && (string) $on === $n) continue;
-            if ((string) $pr === $rel && !is_file($folderPath . '/' . $on) && !empty($items[$on])) continue;   // (a photo of this folder that went missing: the rename check holds for it)
-            $from[] = moves_held_name((string) $pr, (string) $on);
-        }
-        if ($from) { $holds[$n] = $from; $arrivals[$n] = ['fp' => $fp, 'at' => time()]; continue; }   // (an arrival too: when the photo it may be is found lost with this very fingerprint, the move settles it)
-        if ($seen !== null && !isset($items[$n])) $arrivals[$n] = ['fp' => $fp, 'at' => time()];
-    }
+        return $files;
+    };
     $busy = true;
     try {
-        $changed = false;
-        if ($holds) {
-            $failedBefore = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = false;
-            items_update($folderPath, function (&$d) use ($holds) {
-                foreach ($holds as $n => $from) {
-                    if (isset($d['items'][$n]) && !photo_entry_is_mark_only($d['items'][$n])) continue;
-                    $d['items'][$n] = ['restriction' => 'private', 'held' => ['from' => $from]] + (is_array($d['items'][$n] ?? null) ? $d['items'][$n] : []);
+        $wrote = false;
+        // 1. names not seen before (the index): a photo with settings elsewhere that is gone from its folder: that folder is looked at now
+        if (!empty($s['sig'])) {
+            $side = is_file(rename_side_path($folderPath)) ? json_file_read(rename_side_path($folderPath), []) : [];
+            $seen = is_array($side['seen'] ?? null) ? $side['seen'] : null;
+            $dm = (int) @filemtime($folderPath);
+            if ($seen === null || (int) ($seen['dm'] ?? -1) !== $dm || $dm >= $now - 2) {
+                $before = $seen !== null && is_array($seen['n'] ?? null) ? $seen['n'] : [];
+                $known = []; foreach ($before as $k => $v) if (is_string($k)) $known[$k] = (string) $v;   // (name => the fingerprint it had)
+                $fresh = []; foreach ($list() as $n => $f) if (($known[$n] ?? null) !== $f[3] && !(is_array($items[$n] ?? null) && !photo_entry_is_mark_only($items[$n]) && empty($items[$n]['held']))) $fresh[$n] = $f[3];
+                if ($fresh) {
+                    $byFp = [];
+                    foreach (moves_idx() as $ir => $in) if ((string) $ir !== $rel && is_array($in)) foreach ($in as $on => $v) if (is_array($v)) $byFp[(string) $v[0]][] = [(string) $ir, (string) $on];
+                    foreach ($fresh as $n => $f) foreach ($byFp[$f] ?? [] as [$ir, $on]) {
+                        if (isset($s['lost'][$ir][$on])) continue;
+                        $oReal = moves_real($ir);
+                        if ($oReal !== null && !is_file($oReal . '/' . $on)) { $busy = false; items_read($oReal); $busy = true; $s = moves_state(); }
+                    }
+                }
+                // what was seen, with each file's fingerprint (a name whose file changed is looked at again); a file still young is left for the next look
+                $rec = []; foreach ($list() as $n => $f) if ($now - max($f[1], $f[2]) >= moves_young_seconds()) $rec[$n] = $f[3];
+                if ($rec !== $known || (int) ($seen['dm'] ?? -1) !== $dm) {
+                    $cacheDir = $folderPath . '/.gallery-cache';
+                    if (is_dir($cacheDir) || @mkdir($cacheDir, 0755)) {
+                        $fb = $GLOBALS['__data_write_failed'] ?? false;
+                        json_file_update(rename_side_path($folderPath), ['v' => 1, 'dm' => null, 'fp' => []], function (&$d) use ($dm, $rec) { $d['seen'] = ['dm' => $dm, 'n' => $rec]; });
+                        $GLOBALS['__data_write_failed'] = $fb;
+                    }
+                }
+            }
+        }
+        // 2. carries: a file with no settings of its own whose fingerprint is the one of exactly one lost photo elsewhere
+        if (!empty($s['lost'])) {
+            $lostFp = [];
+            foreach ((array) $s['lost'] as $lr => $ln) if ((string) $lr !== $rel && is_array($ln)) foreach ($ln as $on => $r) if (is_array($r)) $lostFp[(string) ($r['fp'] ?? '')][] = [(string) $lr, (string) $on];
+            foreach ($list() as $n => $f) {
+                $e = $items[$n] ?? null;
+                if (is_array($e) && !photo_entry_is_mark_only($e) && empty($e['held'])) continue;
+                $hits = $lostFp[$f[3]] ?? [];
+                if (count($hits) !== 1) continue;
+                $sameFp = 0; foreach ($list() as $f2) if ($f2[3] === $f[3]) $sameFp++;
+                if ($sameFp !== 1) continue;   // (two files here with that fingerprint: which one it is can't be told)
+                if (moves_carry($hits[0][0], $hits[0][1], $rel, $n)) $wrote = true;
+            }
+            if ($wrote) { [$st0, $d0] = json_file_load(items_path($folderPath), items_default()); if ($st0 !== 'broken') $items = is_array($d0['items'] ?? null) ? $d0['items'] : []; $s = moves_state(); $byPriv = moves_priv_by_size(); }
+        }
+        // 3. holds: the size of a photo private on its own, changed at or after it was written down
+        $holds = [];
+        if ($byPriv) foreach ($list() as $n => $f) {
+            $e = $items[$n] ?? null;
+            if (is_array($e) && ($e['restriction'] ?? '') === 'private') continue;
+            if (is_array($e) && in_array($f[3], (array) ($e['notCopy'] ?? []), true)) continue;   // (the owner said: a new photo)
+            $from = [];
+            foreach ($byPriv[$f[0]] ?? [] as [$pr, $pn, $since]) {
+                if ($pr === $rel && $pn === $n) continue;
+                if ($f[2] < $since) continue;
+                if ($pr === $rel && is_array($e) && in_array($pn, (array) ($e['held']['from'] ?? []), true)) continue;   // (the rename check already names it, by its plain name)
+                $from[] = moves_held_name($pr, $pn);   // (by its path, even in this folder: the rename check's tidy-up drops a plain name whose file is there)
+            }
+            if ($from) $holds[$n] = $from;
+        }
+        $toWrite = [];
+        foreach ($holds as $n => $from) {
+            $had = is_array($items[$n] ?? null) ? $items[$n] : [];
+            $all = array_values(array_unique(array_merge((array) ($had['held']['from'] ?? []), $from)));
+            $items[$n] = ['restriction' => 'private', 'held' => ['from' => $all, 'at' => (int) ($had['held']['at'] ?? $now)]] + $had;
+            if (($had['held']['from'] ?? null) !== $all || ($had['restriction'] ?? '') !== 'private') $toWrite[$n] = $items[$n];
+        }
+        if ($toWrite) {
+            $fb = $GLOBALS['__data_write_failed'] ?? false; $GLOBALS['__data_write_failed'] = false;
+            items_update($folderPath, function (&$d) use ($toWrite) {
+                foreach ($toWrite as $n => $e) {
+                    $had = is_array($d['items'][$n] ?? null) ? $d['items'][$n] : [];
+                    if (($had['restriction'] ?? '') === 'private' && empty($had['held'])) continue;   // (made private by the owner in the meantime)
+                    $d['items'][$n] = ['restriction' => 'private', 'held' => ['from' => array_values(array_unique(array_merge((array) ($had['held']['from'] ?? []), (array) $e['held']['from']))), 'at' => (int) ($had['held']['at'] ?? $e['held']['at'])]] + $had;
                 }
             });
-            $saved = empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $failedBefore;
-            if (!$saved) {   // (the folder's settings can't be written: the holds are kept for this request, and worked out again on the next)
-                foreach ($holds as $n => $from) if (!isset($data['items'][$n])) $data['items'][$n] = ['restriction' => 'private', 'held' => ['from' => $from]];
-                return $data;
+            $saved = empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $fb;
+            if (!$saved) {   // (the hold lives in memory, request after request: the sizes it is worked out from are kept on the list while it needs them; written at most once a day)
+                $pins = [];
+                foreach ($toWrite as $n => $e) foreach ((array) $e['held']['from'] as $o) { $pp = moves_held_parts($o); if ($pp !== null && $now - (int) ($s['keep'][$pp[0] . "\0" . $pp[1]] ?? 0) > 86400) $pins[$pp[0] . "\0" . $pp[1]] = $now; }
+                if ($pins) moves_update(function (&$d) use ($pins) { foreach ($pins as $k => $t) $d['keep'][$k] = $t; });
             }
-            $GLOBALS['__rename_notices'][] = (count($holds) === 1 ? 'A file in ' : count($holds) . ' files in ') . ($rel === '' ? 'the top folder' : $rel) . (count($holds) === 1 ? ' is' : ' are') . ' held back: it may be a private photo moved or copied from another folder. See the Changes tab.';
-            $changed = true;
+            if ($saved) $GLOBALS['__rename_notices'][] = (count($toWrite) === 1 ? 'A file in ' : count($toWrite) . ' files in ') . ($rel === '' ? 'the top folder' : $rel) . (count($toWrite) === 1 ? ' is' : ' are') . ' held back: it may be a private photo moved or copied from another folder. See the Changes tab.';
+            folder_restriction_cached(null, null, true);
         }
-        foreach ($carries as $n => [$lr, $on]) if (moves_carry($lr, $on, $rel, $n)) $changed = true;
-        if ($arrivals) moves_update(function (&$d) use ($rel, $arrivals) { foreach ($arrivals as $n => $r) $d['arr'][$rel][$n] = $r; });
-        // what was seen (best effort: a folder whose cache can't be written looks again next time)
-        $cacheDir = $folderPath . '/.gallery-cache';
-        $sameSeen = $seen !== null && (int) ($seen['dm'] ?? -1) === $dm && $before == $names;   // (written only when it changed: a page view does not rewrite the cache file)
-        if (!$sameSeen && (is_dir($cacheDir) || @mkdir($cacheDir, 0755))) {
-            $fb = !empty($GLOBALS['__data_write_failed']);
-            json_file_update(rename_side_path($folderPath), ['v' => 1, 'dm' => null, 'fp' => []], function (&$d) use ($dm, $names) { $d['seen'] = ['dm' => $dm, 'n' => array_keys($names)]; });
-            $GLOBALS['__data_write_failed'] = $fb;
-        }
-        if ($changed) { folder_restriction_cached(null, null, true); [$st, $data] = json_file_load(items_path($folderPath), items_default()); if ($st === 'broken') return items_unreadable($folderPath, $data); }
+        $memo[$mkey] = $items;
+        $data['items'] = $items;
         return $data;
     } finally { $busy = false; }
 }
 
 /**
  * The lost photo $srcName of the folder $srcRel is the file $destName in $destRel: its settings go there (the new folder first, so a private
- * photo is never without its mark), then the old folder drops them, and what names it follows. False when nothing was moved (the new name has
- * settings of its own, the lost photo is no longer lost, or a save failed).
+ * photo is never without its mark), then the old folder drops them (when it is still there), and what names it follows. A photo a link names
+ * moves only when its first 64 KB match too. False when nothing was moved.
  */
 function moves_carry($srcRel, $srcName, $destRel, $destName) {
     $rec = moves_state()['lost'][$srcRel][$srcName] ?? null;
     if (!is_array($rec) || !is_array($rec['e'] ?? null)) return false;
     $srcReal = moves_real($srcRel); $destReal = moves_real($destRel);
-    if ($srcReal === null || $destReal === null || is_file($srcReal . '/' . $srcName) || !is_file($destReal . '/' . $destName)) return false;
+    if ($destReal === null || !is_file($destReal . '/' . $destName)) return false;
+    if ($srcReal !== null && is_file($srcReal . '/' . $srcName)) return false;   // (it is back where it was)
     if (file_fingerprint($destReal . '/' . $destName) !== (string) ($rec['fp'] ?? '')) return false;
-    $entry = $rec['e']; unset($entry['waiting'], $entry['waitingAt'], $entry['held']);
+    $entry = $rec['e']; unset($entry['waiting'], $entry['waitingAt'], $entry['held'], $entry['notCopy']);
+    if (!empty($entry['linked']) && (($rec['h'] ?? '') === '' || !hash_equals((string) $rec['h'], moves_head_hash($destReal . '/' . $destName)))) {
+        if (($entry['restriction'] ?? '') !== 'private' && photo_entry_is_mark_only($entry)) return false;
+        unset($entry['linked']); $rec['noRefs'] = true;   // (not sure enough to move the links: the settings go, the links stay where they were)
+    }
     $ok = false;
-    $failedBefore = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = false;
+    $failedBefore = $GLOBALS['__data_write_failed'] ?? false; $GLOBALS['__data_write_failed'] = false;
     items_update($destReal, function (&$d) use ($destName, $entry, &$ok) {
         $have = $d['items'][$destName] ?? null;
         if (is_array($have) && !photo_entry_is_mark_only($have) && empty($have['held'])) return;   // (settings of its own: they stay, nothing moves)
@@ -12767,27 +12945,22 @@ function moves_carry($srcRel, $srcName, $destRel, $destName) {
     if (!$ok || !$saved) return false;
     $side = rename_side_load($destReal); $fpNow = file_fingerprint($destReal . '/' . $destName);
     if ($fpNow !== '') { $side['fp'][$destName] = [$fpNow, time()]; rename_side_store($destReal, $side); }
-    items_update($srcReal, function (&$d) use ($srcName, $srcReal) {
-        if (is_array($d['items'][$srcName] ?? null) && !empty($d['items'][$srcName]['waiting']) && !is_file($srcReal . '/' . $srcName)) unset($d['items'][$srcName]);
+    if ($srcReal !== null) items_update($srcReal, function (&$d) use ($srcName, $srcReal) {
+        if (is_array($d['items'][$srcName] ?? null) && !is_file($srcReal . '/' . $srcName)) unset($d['items'][$srcName]);
     });
     moves_update(function (&$d) use ($srcRel, $srcName, $destRel, $destName, $entry) {
         if (($entry['restriction'] ?? '') === 'private' && is_array($d['priv'][$srcRel][$srcName] ?? null)) $d['priv'][$destRel][$destName] = $d['priv'][$srcRel][$srcName];   // (it keeps the time it was first written down: a copy made from it later is still a copy)
         unset($d['priv'][$srcRel][$srcName]); if (empty($d['priv'][$srcRel])) unset($d['priv'][$srcRel]);
-        unset($d['lost'][$srcRel][$srcName], $d['arr'][$destRel][$destName]);
-        if (empty($d['lost'][$srcRel])) unset($d['lost'][$srcRel]);
-        if (empty($d['arr'][$destRel])) unset($d['arr'][$destRel]);
+        unset($d['lost'][$srcRel][$srcName]); if (empty($d['lost'][$srcRel])) unset($d['lost'][$srcRel]);
     });
-    moves_refs_after_move($srcReal, $srcRel, $srcName, $destReal, $destRel, $destName);
+    if ($srcReal !== null && empty($rec['noRefs'])) moves_refs_after_move($srcReal, $srcRel, $srcName, $destReal, $destRel, $destName);
     $srcPath = ($srcRel === '' ? '' : $srcRel . '/') . $srcName; $destPath = ($destRel === '' ? '' : $destRel . '/') . $destName;
     changes_record_moved($srcPath, $destPath, $destRel);
-    $GLOBALS['__rename_notices'][] = 'A photo moved to ' . ($destRel === '' ? 'the top folder' : $destRel) . ' kept its settings (it was ' . $srcPath . ').';
+    $GLOBALS['__rename_notices'][] = 'A photo moved into another folder kept its settings. See the Changes tab.';
     folder_restriction_cached(null, null, true);
     return true;
 }
 
-/** What names a moved photo outside its own entry: share links (a photo in a link by its folder's id and name, a chosen preview picture by
- *  its path), collections (the same, and a cover by path), and the cover of a folder above the old one that chose it by its path from there
- *  (kept when the new place is below that folder too). Best effort: nothing depends on it for who may see what. */
 function moves_refs_after_move($srcReal, $srcRel, $srcName, $destReal, $destRel, $destName) {
     $dir = $GLOBALS['dir'] ?? null; if ($dir === null) return;
     $srcPath = ($srcRel === '' ? '' : $srcRel . '/') . $srcName; $destPath = ($destRel === '' ? '' : $destRel . '/') . $destName;
@@ -12851,37 +13024,47 @@ function moves_refs_after_move($srcReal, $srcRel, $srcName, $destReal, $destRel,
 
 /** The owner settles a file held back because it may be the private photo $old of another folder ("/Folder/name.jpg"): "same" gives it that
  *  photo's settings (a photo that is gone moves here, with what names it; one that is still there was copied, and the copy gets its private
- *  mark and caption), "new" makes it an ordinary photo of this folder and leaves the other photo alone. */
+ *  mark and caption), "new" makes it an ordinary photo of this folder (this very file is not held again) and leaves the other photo alone.
+ *  The other folder's settings are read as they are (no look, nothing written there but the moved entry's removal). */
 function moves_held_resolve($folderReal, $folderRel, $bare, $choice, $old) {
-    [$oRel, $oName] = moves_held_parts($old);
+    $parts = moves_held_parts($old);
+    if ($parts === null) return ['type' => 'error', 'text' => 'That file is not held back any more.'];
+    [$oRel, $oName] = $parts;
     $oReal = moves_real($oRel);
-    $oEntry = $oReal !== null ? (items_read($oReal)['items'][$oName] ?? null) : null;
+    $oEntry = null;
+    if ($oReal !== null && is_file(items_path($oReal))) { [$ost, $od] = json_file_load(items_path($oReal), items_default()); if ($ost !== 'broken' && is_array($od['items'][$oName] ?? null)) $oEntry = $od['items'][$oName]; }
+    if ($oEntry === null && is_array(moves_state()['lost'][$oRel][$oName]['e'] ?? null)) $oEntry = moves_state()['lost'][$oRel][$oName]['e'];   // (its folder is gone or could not keep it: the list kept it)
     $oThere = $oReal !== null && is_file($oReal . '/' . $oName);
-    $moved = $choice === 'same' && !$oThere && is_array($oEntry) && !empty($oEntry['waiting']);
+    $moved = $choice === 'same' && !$oThere && is_array($oEntry);
+    $fp = file_fingerprint($folderReal . '/' . $bare);
     $result = null;
-    items_update($folderReal, function (&$d) use ($bare, $choice, $old, $oEntry, $oThere, &$result) {
+    items_update($folderReal, function (&$d) use ($bare, $choice, $old, $oEntry, $oThere, $fp, &$result) {
         $held = $d['items'][$bare]['held']['from'] ?? null;
         if (!is_array($held) || !in_array($old, $held, true)) { $result = 'not held'; return; }
         if ($choice === 'same') {
             $e = is_array($oEntry) ? $oEntry : ['restriction' => 'private'];
-            unset($e['waiting'], $e['waitingAt'], $e['held']);
+            unset($e['waiting'], $e['waitingAt'], $e['held'], $e['notCopy']);
             if ($oThere) unset($e['linked']);   // (a copy: the links name the photo that is still there)
             $e['restriction'] = 'private';
             $d['items'][$bare] = $e;
         } else {
             $e = $d['items'][$bare]; unset($e['held'], $e['restriction']);
+            if ($fp !== '') $e['notCopy'] = array_values(array_unique(array_merge((array) ($e['notCopy'] ?? []), [$fp])));   // (the owner said: a new photo)
             $d['items'][$bare] = $e;
         }
         $result = 'ok';
     });
     if ($result === 'not held') return ['type' => 'error', 'text' => 'That file is not held back any more.'];
     if ($result !== 'ok') return ['type' => 'error', 'text' => 'The folder\'s settings could not be saved.'];
-    $fp = file_fingerprint($folderReal . '/' . $bare);
     if ($fp !== '') { $side = rename_side_load($folderReal); $side['fp'][$bare] = [$fp, time()]; rename_side_store($folderReal, $side); }
     if ($moved) {
-        items_update($oReal, function (&$d) use ($oName, $oReal) { if (is_array($d['items'][$oName] ?? null) && !is_file($oReal . '/' . $oName)) unset($d['items'][$oName]); });
-        moves_update(function (&$d) use ($oRel, $oName, $folderRel, $bare) { unset($d['lost'][$oRel][$oName], $d['arr'][$folderRel][$bare]); if (empty($d['lost'][$oRel])) unset($d['lost'][$oRel]); if (empty($d['arr'][$folderRel])) unset($d['arr'][$folderRel]); });
-        moves_refs_after_move($oReal, $oRel, $oName, $folderReal, $folderRel, $bare);
+        if ($oReal !== null) items_update($oReal, function (&$d) use ($oName, $oReal) { if (is_array($d['items'][$oName] ?? null) && !is_file($oReal . '/' . $oName)) unset($d['items'][$oName]); });
+        moves_update(function (&$d) use ($oRel, $oName, $folderRel, $bare) {
+            if (is_array($d['priv'][$oRel][$oName] ?? null)) $d['priv'][$folderRel][$bare] = $d['priv'][$oRel][$oName];
+            unset($d['priv'][$oRel][$oName], $d['lost'][$oRel][$oName]);
+            if (empty($d['priv'][$oRel])) unset($d['priv'][$oRel]); if (empty($d['lost'][$oRel])) unset($d['lost'][$oRel]);
+        });
+        if ($oReal !== null) moves_refs_after_move($oReal, $oRel, $oName, $folderReal, $folderRel, $bare);
         changes_record_moved(($oRel === '' ? '' : $oRel . '/') . $oName, ($folderRel === '' ? '' : $folderRel . '/') . $bare, $folderRel);
     }
     folder_restriction_cached(null, null, true);
@@ -13170,7 +13353,7 @@ function edited_record_keys() {
         ],
         'photo' => [
             'caption' => 'shown', 'web' => 'shown', 'location' => 'shown', 'locationCleared' => 'shown', 'locationVisibility' => 'shown', 'restriction' => 'shown', 'addr' => 'shown',
-            'waiting' => 'internal', 'waitingAt' => 'internal', 'held' => 'internal', 'linked' => 'internal',   // (the rename check's marks: see items_rename_compute)
+            'waiting' => 'internal', 'waitingAt' => 'internal', 'held' => 'internal', 'linked' => 'internal', 'notCopy' => 'internal',   // (the rename check's marks: see items_rename_compute)
         ],
     ];
 }
@@ -15878,7 +16061,7 @@ function link_capability_text_html($l, $cap, $report, $map, $index, $dir, $rootF
 
 /** The files the gallery makes beside index.php, by exact name: name => kind. */
 function owned_top_names() {
-    return ['.gallery-config.php' => 'settings', '.gallery-links.php' => 'links', '.gallery-collections.php' => 'collections', '.gallery-moves.php' => 'moves', '.gallery-secret.php' => 'secret', '.gallery-browsers.php' => 'signin', '.gallery-signin-code.php' => 'signin', '.gallery-browsers-log.php' => 'signin',
+    return ['.gallery-config.php' => 'settings', '.gallery-links.php' => 'links', '.gallery-collections.php' => 'collections', '.gallery-moves.php' => 'moves', '.gallery-moves-idx.php' => 'moves', '.gallery-secret.php' => 'secret', '.gallery-browsers.php' => 'signin', '.gallery-signin-code.php' => 'signin', '.gallery-browsers-log.php' => 'signin',
             '.gallery-login-attempts.php' => 'signin', '.gallery-passkeys.php' => 'passkeys', '.gallery-passkeys-used.php' => 'signin', '.gallery-lockouts.php' => 'lockouts', '.gallery-health.php' => 'health', '.gallery-tidy.php' => 'health', '.gallery-backup.php' => 'backup', '.gallery-health-cache.php' => 'health', '.gallery-update.php' => 'update', '.gallery-previous.php' => 'previous', '.gallery-geo.php' => 'geo', '.gallery-geo-state.php' => 'geo', '.gallery-geo-state.php.lock' => 'geo', '.gallery-backup.lock' => 'backup',
             '.gallery-ffmpeg.php' => 'work', '.gallery-ffmpeg.lock' => 'work', '.gallery-archive-1.lock' => 'work', '.gallery-archive-2.lock' => 'work'];
 }
@@ -15924,7 +16107,7 @@ function owned_kind_info() {
         'health' => ['Version record', 'beside index.php', 'Which version last ran here.', 'Made again by the next visit.'],
         'update' => ['New-version check', 'beside index.php', 'The newest version GitHub last reported, and when this gallery was last updated.', 'Made again by the next check.'],
         'previous' => ['Earlier version kept', 'beside index.php', 'The index.php that Update now replaced, kept so Go back can put it in again.', 'Go back is no longer possible; the gallery itself is not affected.'],
-        'moves' => ['Moved-photo list', 'beside index.php', 'The sizes of the photos that are private on their own, and the photos that went missing or appeared in the last 14 days, so a photo moved to another folder keeps its settings (and a private one is held back).', 'Made again from the folders; a move in the meantime may not be followed.'],
+        'moves' => ['Moved-photo lists', 'beside index.php', 'The sizes of the photos that are private on their own (so a copy or a move of one is held back wherever it turns up), the photos that went missing in the last 14 days, and the fingerprints of the photos that have settings (so a photo moved to another folder keeps them).', 'Made again from the folders; a photo moved in the meantime may not keep its caption. Private photos stay protected.'],
         'items' => ['Captions, locations, private marks, folder names', 'in each folder', 'What you typed or chose for the photos and folders in it.', 'All of it is lost.'],
         'stats' => ['View counts', 'in each folder', 'How many times each photo was looked at, and the small key file (.gallery-stats-key.php) the counts are kept under. A folder copied with both keeps its counts wherever it is shown.', 'Counts start again from 0.'],
         'meta' => ['What the files say about themselves', 'in each .gallery-cache', 'When each photo was taken and where, read once, and which files with a picture\'s name are no picture.', 'Read again as photos are shown (Prepare media).'],
@@ -19904,6 +20087,9 @@ function health_sharing_rows($add) {
         [$st] = json_file_load(collections_path(), collections_default());
         if ($st === 'broken') $add($G, 'bad', 'The collections file can\'t be read', 'Your collections are not shown until it can be read again. The file (.gallery-collections.php) was left exactly as it is; the backup holds the last good copy.');
     }
+    moves_state();   // (the moved-photo list: one that can't be read or written is said here; the gallery keeps protecting private photos from what the folders say)
+    if (!empty($GLOBALS['__moves_broken'])) $add($G, 'bad', 'The moved-photo list can\'t be read', 'The gallery works out the sizes of your private photos from the folders on every request instead (slower), and photos moved by hand don\'t keep their captions until it is fixed. Delete .gallery-moves.php beside index.php (the gallery makes it again), or restore it from the backup.');
+    elseif (!empty($GLOBALS['__moves_unwritable']) || (is_file(moves_path()) && !is_writable(moves_path()))) $add($G, 'bad', 'The moved-photo list can\'t be saved', 'The web server may not write .gallery-moves.php beside index.php (its owner or its permissions). Private photos are still protected (worked out on every request, slower), but photos moved by hand don\'t keep their captions until it can be written.');
     if (gallery_is_closed()) $add($G, 'heads', 'The public gallery is closed', 'Someone who comes without a share link sees nothing. Only you and share-link holders see photos.', ['site', 'setting-CLOSE_PUBLIC_GALLERY', '→ Close the public gallery']);
     if (LOG_PUBLIC_VISITS) $add($G, 'info', 'The public address is logged', 'Who opens the gallery without a link (their address and browser) is kept in the visitor log.', ['visits', 'vt-root', '→ Visitors']);
 }

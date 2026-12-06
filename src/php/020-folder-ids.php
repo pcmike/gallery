@@ -120,6 +120,9 @@ function link_folder_cover($dir, $file, $fids, $publicOnly = [], $except = [], $
 
 /** May the link $l show this item? */
 function link_allows_item($l, $dir, $file, $itemsData = null) {
+    // a file held back (it may be a private photo moved, copied or renamed: see 027b) is the owner's alone until the owner decides, whatever a link covers
+    $own = is_array($itemsData) && array_key_exists($file, $itemsData) ? $itemsData[$file] : (items_read(containing_folder_real_path($dir, $file))['items'][basename($file)] ?? null);
+    if (is_array($own) && !empty($own['held'])) return false;
     $type = $l['scope']['type'] ?? '';
     if ($type === 'all') return !file_is_unlisted($dir, $file);   // ("Everything" leaves out an Only me folder: that one is shared only by picking it)
     if ($type === 'folders' || $type === 'mixed') {

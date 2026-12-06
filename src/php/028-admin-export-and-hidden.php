@@ -279,7 +279,7 @@ function edited_record_keys() {
         ],
         'photo' => [
             'caption' => 'shown', 'web' => 'shown', 'location' => 'shown', 'locationCleared' => 'shown', 'locationVisibility' => 'shown', 'restriction' => 'shown', 'addr' => 'shown',
-            'waiting' => 'internal', 'waitingAt' => 'internal', 'held' => 'internal', 'linked' => 'internal',   // (the rename check's marks: see items_rename_compute)
+            'waiting' => 'internal', 'waitingAt' => 'internal', 'held' => 'internal', 'linked' => 'internal', 'notCopy' => 'internal',   // (the rename check's marks: see items_rename_compute)
         ],
     ];
 }

@@ -243,16 +243,16 @@ function items_rename_compute($folderPath, $data, array $oldFp, array &$newFp, &
             foreach ($media as $c => $_) {
                 if (isset($data['items'][$c]) || (string) ($allFp[$c] ?? '') === '' || explode('-', $allFp[$c])[0] !== $size || (int) @filectime($folderPath . '/' . $c) < $since) continue;
                 $from = array_values(array_unique(array_merge((array) ($data['items'][$c]['held']['from'] ?? []), [$o])));
-                $data['items'][$c] = ['restriction' => 'private', 'held' => ['from' => $from]];
+                $data['items'][$c] = ['restriction' => 'private', 'held' => ['from' => $from, 'at' => (int) ($data['items'][$c]['held']['at'] ?? $now)]];
                 $newFp[$c] = [$allFp[$c], $now]; $heldNames[$c] = $from;
             }
         }
-        if ($F !== '') {   // (every entry waits, not only a private or linked one: a photo moved to another folder is found by its fingerprint within the grace, see 027b)
+        if ($F !== '' || !empty($e['waiting'])) {   // (every entry waits, not only a private or linked one: a photo moved to another folder is found by its fingerprint within the grace, see 027b; one already waiting ends on time even when its fingerprint was lost)
             $at = (int) ($e['waitingAt'] ?? 0) ?: $now;
             if ($now - $at > rename_grace_seconds()) {   // too long: an ordinary lost entry again (the clean-up writes what was typed in the Changes tab), a bare mark is dropped
                 unset($data['items'][$o]['waiting'], $data['items'][$o]['waitingAt']);
                 if (photo_entry_is_mark_only($data['items'][$o])) unset($data['items'][$o]);
-            } else { $data['items'][$o]['waiting'] = true; $data['items'][$o]['waitingAt'] = $at; $newFp[$o] = [$F, $since]; }
+            } elseif ($F !== '') { $data['items'][$o]['waiting'] = true; $data['items'][$o]['waitingAt'] = $at; $newFp[$o] = [$F, $since]; }
         }
     }
     foreach ($data['items'] as $bare => &$e) {   // a photo that is back stops waiting and is no longer what a held file might be; a held file the owner made public by hand is not held any more
@@ -338,7 +338,8 @@ function owner_held_state($dir, $files, $itemsData) {
         foreach ($held as $o) {
             $other = moves_held_parts($o);   // (a photo of another folder that this may be a move or a copy of: named by its path, see 027b)
             if ($other === null) { $from[] = ['name' => (string) $o, 'caption' => (string) ($stored[$o]['caption'] ?? '')]; continue; }
-            $oReal = moves_real($other[0]); $oItems = $oReal !== null ? (items_read($oReal)['items'] ?? []) : [];
+            $oReal = moves_real($other[0]); $oItems = [];
+            if ($oReal !== null && is_file(items_path($oReal))) { [$ost, $od] = json_file_load(items_path($oReal), items_default()); if ($ost !== 'broken' && is_array($od['items'] ?? null)) $oItems = $od['items']; }   // (read as it is: no look at that folder from here)
             $from[] = ['name' => (string) $o, 'caption' => (string) ($oItems[$other[1]]['caption'] ?? ''), 'path' => substr((string) $o, 1), 'there' => $oReal !== null && is_file($oReal . '/' . $other[1])];
         }
         $bytes = (int) @filesize($real . '/' . basename($f));
@@ -1449,6 +1450,7 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
             } else {
                 if (!$oldBack && $oldEntry !== null && changes_record_removed_data($folderRel, [$old => $oldEntry]) === false) { $result = 'nolog'; return; }   // (what was typed for the old photo is written in the Changes tab first; where that can't be done the data stays)
                 $entry = $data['items'][$bare]; unset($entry['held'], $entry['restriction']);
+                if ($fp !== '') $entry['notCopy'] = array_values(array_unique(array_merge((array) ($entry['notCopy'] ?? []), [$fp])));   // (the owner said: a new photo. The size check leaves this very file alone from now on, see 027b)
                 $data['items'][$bare] = $entry;
                 if (!$oldBack && $oldEntry !== null) unset($data['items'][$old]);
             }
