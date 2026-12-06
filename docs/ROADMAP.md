@@ -27,15 +27,6 @@ Make the backup's "this part lost a lot" check look inside records, so a bulk ed
 - **Sketch:** compare the records field by field (for captions, the caption, the location and the private mark), and hold the part when many of them changed the same way, with the same Health row and one-click confirm as for removed records.
 - **Note:** held back because it needs a rule for what counts as "many" for each field, and an ordinary bulk edit (a long editing session, Select and make private) would trip it often. Worth revisiting once the removed-records check has been in use for a while and the owner knows how often it speaks up.
 
-## Tidy folder links without the closing slash, and copy-link buttons that give them
-
-Make `https://example.com/p/trips/coast/2019` open the folder (today the optional server rule needs the closing slash, `/p/trips/coast/2019/`), and let the folder copy-link buttons hand out the tidy address when the server's rule is in place.
-
-- **Today:** a nested folder's tidy address works only with the closing slash, through the optional rule in Settings → Server setup; share addresses are one word at the top (`/p/grandma`); the gallery's own copy-link buttons give the `?folder=` form.
-- **Sketch:** (1) an extra optional rule for nested paths with no dot and no closing slash (a path with a slash in it cannot be a share address, so there is no clash), tested on real nginx and Apache; (2) in the gallery, a top-level `/p/trips` that no share link has the name of opens the folder (a link cannot take the name of an existing top-level folder anyway), answering a private folder exactly as a missing one; (3) the admin's existing check of the tidy folder address stores its result, the copy buttons use the tidy form only while it holds, and a failed check clears it.
-- **Risks worked out:** another application under the same directory could be caught by the new rule (make it skip anything that exists on disk, and document it); a folder name with `&` or `%26` must not be able to add parameters (test it on both servers); a private, Only me or Unlisted folder must still answer exactly like a missing one; a stale "the rule works" result would hand out links that 404 until the next admin visit.
-- **Note:** held back by the owner (2026-11-24, not decided yet). Nothing is built. If it is built, review it on its own: it changes how addresses reach private folders.
-
 ## A nested folder more open than the folder above it
 
 Let a folder inside a private (or Unlisted) folder have a choice of its own that is more open, the nearest explicit choice winning, as the location switch already works.
@@ -43,14 +34,6 @@ Let a folder inside a private (or Unlisted) folder have a choice of its own that
 - **Today:** not possible. A folder made private at any depth hides everything beneath it, and Public is "nothing set", so it cannot override anything. A folder's settings say which folder it follows (see the guide). The cases that want it are covered: a share link that names the subfolder (it works though the folder above is private, and can end, be switched off and be watched), moving the folder out, and marking single photos public inside a private folder.
 - **Sketch:** a stored Public (and Unlisted) choice for a folder, and a rule that the nearest folder with a choice decides; an older version would ignore the new value and keep the folder private (fails closed). The buttons greyed out for a following folder would become pressable.
 - **Note:** held back on purpose. It makes "is this visible?" depend on the whole chain of folders, a forgotten Public on a subfolder would quietly keep it open, and every list that decides what a visitor sees (the front page, Flat, counts, the map, ZIPs, collections, an Everything link) would need a rule for a visible folder inside a hidden one, and a full crawl test like the one for Unlisted. Worth building only if a real case turns up that a share link or a move does not cover.
-
-## Showing a photo's own information (its metadata) in the viewer
-
-Let a visitor open an "info" panel in the viewer with what the photo file itself says, not only the owner's caption: the camera or phone (make and model), the lens, the camera settings (focal length, aperture, shutter speed, ISO, flash, exposure mode, white balance), when it was taken (with the time zone a phone records), the picture's size, and perhaps the place and the editing software.
-
-- **Today:** the gallery reads only a little from a photo's EXIF: the taken time (to order by date and to suggest a folder's Dates), the GPS position (to offer a map pin) and, as far as I checked, little else. It shows the owner's caption, link and place and nothing else from the file.
-- **Sketch:** a small panel in the viewer, per photo, drawn from the photo's EXIF (and a video's container tags), with the owner choosing per folder, or for the whole gallery, which groups are shown (for example "camera and settings" on, "software" off). The position stays under the existing location switches, and the file's own position is never shown unless they allow it. Things that identify a person or a device are never shown: the camera's serial number, the owner or artist name, the copyright text, the unique image id and the maker's notes. Stripped copies the gallery sends (Keep the location in files visitors get) would keep following the same rule.
-- **Note:** not built. The owner wants it kept in mind while the taken-time reading is fixed (group 14), so that fix keeps the time zone offset and does not throw EXIF away: ordering uses the clock time the camera wrote, and the reader stays general enough to hand the other tags on later.
 
 ## Signed releases for Update now
 
