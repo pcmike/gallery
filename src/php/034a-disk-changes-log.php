@@ -232,6 +232,17 @@ function changes_record_carried($folderRel, array $pairs) {
     }) === true;
 }
 
+/** A photo moved into another folder kept its settings (see moves_carry): one entry, in the new folder, naming where it was. */
+function changes_record_moved($srcPath, $destPath, $destRel) {
+    if (!changes_tab_wanted()) return false;
+    $j = json_encode([$srcPath . ' → ' . $destPath], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); if (!is_string($j)) return false;
+    $now = time();
+    return visitlog_tx(function ($db) use ($destRel, $j, $now) {
+        $db->prepare('INSERT INTO changes (t, t0, t1, kind, folder, n, names, more, gone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute([$now, $now, $now, 'move', (string) $destRel, 1, $j, 0, '[]']);
+        return true;
+    }) === true;
+}
+
 /** The folders that have a note of typed data waiting for the folder's own save (the meta keys, 'datahold:' and the md5 of the folder's name): [] when there is none or no log. A page
  *  view asks this once, so a folder whose photos came back can forget its note (see gc_items_data). */
 function changes_holds() {

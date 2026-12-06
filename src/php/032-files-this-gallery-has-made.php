@@ -12,7 +12,7 @@
 
 /** The files the gallery makes beside index.php, by exact name: name => kind. */
 function owned_top_names() {
-    return ['.gallery-config.php' => 'settings', '.gallery-links.php' => 'links', '.gallery-collections.php' => 'collections', '.gallery-secret.php' => 'secret', '.gallery-browsers.php' => 'signin', '.gallery-signin-code.php' => 'signin', '.gallery-browsers-log.php' => 'signin',
+    return ['.gallery-config.php' => 'settings', '.gallery-links.php' => 'links', '.gallery-collections.php' => 'collections', '.gallery-moves.php' => 'moves', '.gallery-secret.php' => 'secret', '.gallery-browsers.php' => 'signin', '.gallery-signin-code.php' => 'signin', '.gallery-browsers-log.php' => 'signin',
             '.gallery-login-attempts.php' => 'signin', '.gallery-passkeys.php' => 'passkeys', '.gallery-passkeys-used.php' => 'signin', '.gallery-lockouts.php' => 'lockouts', '.gallery-health.php' => 'health', '.gallery-tidy.php' => 'health', '.gallery-backup.php' => 'backup', '.gallery-health-cache.php' => 'health', '.gallery-update.php' => 'update', '.gallery-previous.php' => 'previous', '.gallery-geo.php' => 'geo', '.gallery-geo-state.php' => 'geo', '.gallery-geo-state.php.lock' => 'geo', '.gallery-backup.lock' => 'backup',
             '.gallery-ffmpeg.php' => 'work', '.gallery-ffmpeg.lock' => 'work', '.gallery-archive-1.lock' => 'work', '.gallery-archive-2.lock' => 'work'];
 }
@@ -58,6 +58,7 @@ function owned_kind_info() {
         'health' => ['Version record', 'beside index.php', 'Which version last ran here.', 'Made again by the next visit.'],
         'update' => ['New-version check', 'beside index.php', 'The newest version GitHub last reported, and when this gallery was last updated.', 'Made again by the next check.'],
         'previous' => ['Earlier version kept', 'beside index.php', 'The index.php that Update now replaced, kept so Go back can put it in again.', 'Go back is no longer possible; the gallery itself is not affected.'],
+        'moves' => ['Moved-photo list', 'beside index.php', 'The sizes of the photos that are private on their own, and the photos that went missing or appeared in the last 14 days, so a photo moved to another folder keeps its settings (and a private one is held back).', 'Made again from the folders; a move in the meantime may not be followed.'],
         'items' => ['Captions, locations, private marks, folder names', 'in each folder', 'What you typed or chose for the photos and folders in it.', 'All of it is lost.'],
         'stats' => ['View counts', 'in each folder', 'How many times each photo was looked at, and the small key file (.gallery-stats-key.php) the counts are kept under. A folder copied with both keeps its counts wherever it is shown.', 'Counts start again from 0.'],
         'meta' => ['What the files say about themselves', 'in each .gallery-cache', 'When each photo was taken and where, read once, and which files with a picture\'s name are no picture.', 'Read again as photos are shown (Prepare media).'],

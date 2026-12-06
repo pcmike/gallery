@@ -7857,6 +7857,83 @@ check('[held] the Health check has a row saying how many photos are held back (t
 check('[held] the Changes tab (where there is one) has a card above the log with the picture, what it looks like, and the two choices; without one the row above is all there is', !str_contains($rnAdmin, 'id="changes"') || (str_contains($rnAdmin, 'ch-held-card') && str_contains($rnAdmin, 'data-choice="same"') && str_contains($rnAdmin, 'data-choice="new"') && str_contains($rnAdmin, 'Held in G')));
 check('[held] a visitor\'s page of the same folder says nothing of it (no caption, no held state)', !str_contains($rnPage('G'), 'Held in G') && !str_contains($rnPage('G'), 'g-copy.jpg'));
 
+echo "== moved photos: a photo moved into another folder keeps its settings, and a private one is never shown on the way ==\n";
+$fxMv = new_fixture_dir('moved'); foreach (['R', 'V', 'Q', 'P', 'S'] as $d) mkdir("$fxMv/$d", 0775, true);
+$mvSeeds = ['R/a.jpg' => 141, 'R/b.jpg' => 142, 'R/c.jpg' => 143, 'R/keep.jpg' => 144, 'R/gone.jpg' => 145, 'V/v.jpg' => 146, 'Q/q.jpg' => 147, 'P/p.jpg' => 148, 'S/s.jpg' => 149];
+foreach ($mvSeeds as $f => $seed) { make_jpeg("$fxMv/$f", $seed, 50, 20, 90, 30); touch("$fxMv/$f", $rnT + $seed * 100); }
+// a different picture of exactly R/a.jpg's size, there before anything was private: never held
+$mvTwin = file_get_contents("$fxMv/R/a.jpg"); $mvTwin[strlen($mvTwin) - 3] = chr((ord($mvTwin[strlen($mvTwin) - 3]) + 1) % 256); file_put_contents("$fxMv/S/twin.jpg", $mvTwin); touch("$fxMv/S/twin.jpg", $rnT + 777);
+write_data_file("$fxMv/R/.gallery-items.php", ['items' => ['a.jpg' => ['restriction' => 'private', 'caption' => 'Colosseum at dawn'], 'b.jpg' => ['caption' => 'The Forum'], 'gone.jpg' => ['caption' => 'Deleted for real']], 'groups' => []]);
+write_data_file("$fxMv/P/.gallery-items.php", ['restriction' => 'private', 'items' => ['p.jpg' => ['caption' => 'From the private folder']], 'groups' => []]);
+file_put_contents("$fxMv/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'mv-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true]));
+copy($indexSrc, "$fxMv/index.php");
+sleep(2);
+$portMv = find_free_port(); start_server($fxMv, $portMv); $baseMv = "http://127.0.0.1:$portMv";
+[, , $mvLogin] = http_post("$baseMv/?admin", ['lens' => 'mv-admin-pw-1'], [], false); $mvCk = ["Cookie: " . extract_cookie_header($mvLogin)];
+$mvCsrf = extract_csrf_token(http_get("$baseMv/?admin", $mvCk)[1]);
+$mvPost = function (array $f, string $q = '') use ($baseMv, $mvCk, $mvCsrf) { [, $b] = http_post("$baseMv/?admin$q", $f + ['csrf_token' => $mvCsrf], array_merge(['X-Requested-With: gallery-fetch'], $mvCk)); return json_decode($b, true) ?? []; };
+$mvPage = function (string $folder, bool $owner = false) use ($baseMv, $mvCk) { return http_get("$baseMv/?folder=$folder", $owner ? $mvCk : [])[1]; };
+$mvItems = fn ($f) => is_file("$fxMv/$f/.gallery-items.php") ? (read_data_file("$fxMv/$f/.gallery-items.php")['items'] ?? []) : [];
+// a link and a collection that name R/c.jpg
+$mvPost(['action' => 'link_create', 'label' => 'One photo', 'note' => '', 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => time() + 86400, 'locations' => 'public', 'heads_up' => 'off', 'downloads' => 'off', 'scope_type' => 'photos', 'scope_photos' => json_encode(['R/c.jpg'])]);
+$mvColl = $mvPost(['action' => 'collection_create', 'parent' => '', 'title' => 'Picks']);
+$mvPost(['action' => 'collection_member_add', 'id' => (string) ($mvColl['id'] ?? ''), 'items' => json_encode([['path' => 'R', 'file' => 'c.jpg']])]);
+foreach (['R', 'V', 'Q', 'P', 'S'] as $d) $mvPage($d, true);   // (the first look at every folder)
+$mvList = read_data_file("$fxMv/.gallery-moves.php");
+check('[moved] the moved-photo list beside index.php has the size of the photo that is private on its own (and nothing for a photo private only by its folder)', isset($mvList['priv']['R']['a.jpg']) && !isset($mvList['priv']['P']), json_encode($mvList['priv'] ?? null));
+check('[moved] ...a different picture of exactly that size, there before, is not held back', str_contains($mvPage('S'), 'twin.jpg') && empty($mvItems('S')['twin.jpg']['held'] ?? null));
+[$mvListSt] = http_get("$baseMv/.gallery-moves.php");
+check('[moved] the list itself is never served (404)', $mvListSt === 404, (string) $mvListSt);
+
+// 1. a private photo moved: the new folder is looked at first, by a visitor
+rename("$fxMv/R/a.jpg", "$fxMv/V/a.jpg");
+$mvV = $mvPage('V');
+check('[moved] a private photo moved into another folder: the very first visitor to the new folder does not see it (held back at once)', !str_contains($mvV, 'a.jpg') && str_contains($mvV, 'v.jpg') && ($mvItems('V')['a.jpg']['restriction'] ?? '') === 'private', json_encode($mvItems('V')));
+[$mvImgSt] = http_get("$baseMv/?img=" . rawurlencode('V/a.jpg') . '&size=thumb');
+check('[moved] ...nor its picture (?img=)', $mvImgSt === 404, (string) $mvImgSt);
+$mvPage('R');   // (the old folder notices: the move is settled)
+$mvVi = $mvItems('V');
+check('[moved] once the old folder has been looked at, the photo has its whole entry in the new folder (private, caption) and is no longer held', ($mvVi['a.jpg']['restriction'] ?? '') === 'private' && ($mvVi['a.jpg']['caption'] ?? '') === 'Colosseum at dawn' && empty($mvVi['a.jpg']['held']), json_encode($mvVi));
+check('[moved] ...the old folder has no entry for it, and a visitor still sees nothing of it anywhere', !isset($mvItems('R')['a.jpg']) && !str_contains($mvPage('V'), 'a.jpg') && !str_contains($mvPage('V'), 'Colosseum'));
+
+// 2. a captioned photo moved and renamed: the old folder is looked at first
+rename("$fxMv/R/b.jpg", "$fxMv/V/forum.jpg");
+$mvPage('R');
+$mvPage('V');
+check('[moved] ...and when it turns up in another folder under another name, its caption goes with it', ($mvItems('V')['forum.jpg']['caption'] ?? '') === 'The Forum' && !isset($mvItems('R')['b.jpg']) && str_contains($mvPage('V'), 'The Forum'), json_encode([$mvItems('V'), $mvItems('R')]));
+
+// 3. a photo a link and a collection name, moved
+rename("$fxMv/R/c.jpg", "$fxMv/Q/c.jpg");
+$mvPage('R'); $mvPage('Q');
+$mvVfid = read_data_file("$fxMv/Q/.gallery-items.php")['folderId'] ?? '';
+$mvLk = array_values(read_data_file("$fxMv/.gallery-links.php")['links'] ?? [])[0]['scope']['photos'] ?? [];
+$mvCo = array_values(read_data_file("$fxMv/.gallery-collections.php")['collections'] ?? [])[0]['items'] ?? [];
+check('[moved] a share link that names a moved photo names it in its new folder (by that folder\'s id)', $mvVfid !== '' && ($mvLk[0]['fid'] ?? '') === $mvVfid && ($mvLk[0]['name'] ?? '') === 'c.jpg', json_encode([$mvVfid, $mvLk]));
+check('[moved] ...and so does a collection that holds it', ($mvCo[0]['fid'] ?? '') === $mvVfid && ($mvCo[0]['file'] ?? '') === 'c.jpg', json_encode($mvCo));
+
+// 4. copies of a private photo: held, the original untouched
+copy("$fxMv/V/a.jpg", "$fxMv/Q/copy-new-date.jpg");
+copy("$fxMv/V/a.jpg", "$fxMv/S/copy-kept-date.jpg"); touch("$fxMv/S/copy-kept-date.jpg", filemtime("$fxMv/V/a.jpg"));
+$mvQ = $mvPage('Q'); $mvS = $mvPage('S');
+check('[moved] a copy of a private photo (with a new date) put in a public folder is held back: a visitor does not see it', !str_contains($mvQ, 'copy-new-date.jpg') && ($mvItems('Q')['copy-new-date.jpg']['held']['from'] ?? null) === ['/V/a.jpg'], json_encode($mvItems('Q')));
+check('[moved] ...and so is a copy that kept its date', !str_contains($mvS, 'copy-kept-date.jpg') && ($mvItems('S')['copy-kept-date.jpg']['held']['from'] ?? null) === ['/V/a.jpg'], json_encode($mvItems('S')));
+check('[moved] ...the original keeps its own settings', ($mvItems('V')['a.jpg']['caption'] ?? '') === 'Colosseum at dawn' && ($mvItems('V')['a.jpg']['restriction'] ?? '') === 'private');
+$mvAdmin = http_get("$baseMv/?admin", $mvCk)[1];
+check('[moved] the owner is told: the held copy shows with the other folder\'s photo by its path', str_contains($mvAdmin, 'V/a.jpg') && str_contains($mvAdmin, 'still in its folder'));
+$mvSame = $mvPost(['action' => 'held_resolve', 'file' => 'copy-new-date.jpg', 'choice' => 'same', 'from' => '/V/a.jpg'], '&folder=Q');
+check('[moved] "same photo" on a copy: it gets the private mark and the caption, and the original is left as it is', ($mvSame['ok'] ?? false) === true && ($mvItems('Q')['copy-new-date.jpg']['restriction'] ?? '') === 'private' && ($mvItems('Q')['copy-new-date.jpg']['caption'] ?? '') === 'Colosseum at dawn' && empty($mvItems('Q')['copy-new-date.jpg']['held']) && is_file("$fxMv/V/a.jpg") && ($mvItems('V')['a.jpg']['caption'] ?? '') === 'Colosseum at dawn', json_encode([$mvSame, $mvItems('Q')]));
+$mvNew = $mvPost(['action' => 'held_resolve', 'file' => 'copy-kept-date.jpg', 'choice' => 'new', 'from' => '/V/a.jpg'], '&folder=S');
+check('[moved] "a new photo" on a copy: it is an ordinary public photo, and the original is still private', ($mvNew['ok'] ?? false) === true && empty($mvItems('S')['copy-kept-date.jpg']['held']) && !isset($mvItems('S')['copy-kept-date.jpg']['restriction']) && str_contains($mvPage('S'), 'copy-kept-date.jpg') && ($mvItems('V')['a.jpg']['restriction'] ?? '') === 'private');
+
+// 5. a photo private only because of its folder, moved out: its own settings go with it, nothing is held (the owner's choice)
+rename("$fxMv/P/p.jpg", "$fxMv/Q/p.jpg");
+$mvPage('Q'); $mvPage('P', true); $mvPage('Q');
+check('[moved] a photo private only by its folder, moved to a public one: its caption goes with it and it is not held (moving it out is the owner\'s choice)', ($mvItems('Q')['p.jpg']['caption'] ?? '') === 'From the private folder' && empty($mvItems('Q')['p.jpg']['held']) && str_contains($mvPage('Q'), 'p.jpg'), json_encode($mvItems('Q')));
+
+// 6. a photo deleted for real: its caption waits, then goes to the Changes tab as before
+unlink("$fxMv/R/gone.jpg"); $mvPage('R');
+check('[moved] a captioned photo deleted for real waits too (no move turns up)', !empty($mvItems('R')['gone.jpg']['waiting']));
+
 echo "== visitor downloads follow a folder through a rename (the settings hold its id, not its path) ==\n";
 $fxDl = new_fixture_dir('dlid'); foreach (['Alpha/Inner', 'Gamma', 'Plain'] as $d) mkdir("$fxDl/$d", 0775, true);
 foreach (['Alpha/a1.jpg' => 70, 'Alpha/Inner/i1.jpg' => 71, 'Gamma/g1.jpg' => 72, 'Plain/p1.jpg' => 73] as $f => $seed) make_jpeg("$fxDl/$f", $seed, 50, 20, 90, 30);

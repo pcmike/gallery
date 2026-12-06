@@ -32,7 +32,7 @@ function items_default() {
 
 function items_read($folderPath) {
     [$status, $data] = json_file_load(items_path($folderPath), items_default());
-    return $status === 'broken' ? items_unreadable($folderPath, $data) : items_dir_pass($folderPath, $data);   // (a folder that changed on disk is looked at first: a renamed photo keeps its settings, see items_rename_compute)
+    return $status === 'broken' ? items_unreadable($folderPath, $data) : moves_folder_look($folderPath, items_dir_pass($folderPath, $data));   // (a folder that changed on disk is looked at first: a renamed photo keeps its settings, see items_rename_compute)
 }
 
 /** What a folder whose settings file can't be read looks like: private. The privacy flags live in that file, so not being able to

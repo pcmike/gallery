@@ -178,20 +178,21 @@
     function draw() {
       const f = order[at], h = held[f], bare = f.slice(f.lastIndexOf('/') + 1), img = [].find.call(document.querySelectorAll('.card[data-file]'), function (c) { return c.getAttribute('data-file') === f; });
       box.textContent = '';
-      box.appendChild(el('h2', 'held-title', 'Is this the private photo you renamed?')).id = 'held-title';
+      const other = !!(h.from[0] && h.from[0].path), copy = other && h.from.length === 1 && h.from[0].there;   // (a photo of another folder: moved here, or copied while it is still there)
+      box.appendChild(el('h2', 'held-title', other ? (copy ? 'Is this a copy of a private photo?' : 'Is this a private photo moved from another folder?') : 'Is this the private photo you renamed?')).id = 'held-title';
       const row = el('div', 'held-row');
       const im = img ? img.querySelector('img') : null; if (im) { const t = el('img', 'held-thumb'); t.src = im.currentSrc || im.src; t.alt = ''; row.appendChild(t); }
       const say = el('div', 'held-say');
-      const p1 = el('p'); p1.appendChild(el('b', '', bare)); p1.appendChild(document.createTextNode(' appeared in this folder with a new date.')); say.appendChild(p1);
-      const p2 = el('p'); h.from.forEach(function (x, i) { if (i) p2.appendChild(document.createTextNode(', ')); p2.appendChild(el('b', '', x.name)); });
-      p2.appendChild(document.createTextNode(' (private' + (h.from.length === 1 && h.from[0].caption ? ', caption “' + h.from[0].caption + '”' : '') + ') disappeared at about the same time. The new file is ' + h.size + ', the same size.')); say.appendChild(p2);
+      const p1 = el('p'); p1.appendChild(el('b', '', bare)); p1.appendChild(document.createTextNode(other ? ' appeared in this folder.' : ' appeared in this folder with a new date.')); say.appendChild(p1);
+      const p2 = el('p'); h.from.forEach(function (x, i) { if (i) p2.appendChild(document.createTextNode(', ')); p2.appendChild(el('b', '', x.path || x.name)); });
+      p2.appendChild(document.createTextNode(' (private' + (h.from.length === 1 && h.from[0].caption ? ', caption “' + h.from[0].caption + '”' : '') + ') ' + (copy ? 'is still in its folder: this may be a copy of it.' : other ? 'is gone from its folder: this may be it, moved here.' : 'disappeared at about the same time.') + ' The new file is ' + h.size + ', the same size.')); say.appendChild(p2);
       row.appendChild(say); box.appendChild(row);
       let sel = null;
-      if (h.from.length > 1) { const l = el('label', 'held-which', 'Which old photo was it? '); sel = document.createElement('select'); h.from.forEach(function (x) { const o = document.createElement('option'); o.value = x.name; o.textContent = x.name; sel.appendChild(o); }); l.appendChild(sel); box.appendChild(l); }
+      if (h.from.length > 1) { const l = el('label', 'held-which', 'Which old photo was it? '); sel = document.createElement('select'); h.from.forEach(function (x) { const o = document.createElement('option'); o.value = x.name; o.textContent = x.path || x.name; sel.appendChild(o); }); l.appendChild(sel); box.appendChild(l); }
       box.appendChild(el('p', 'held-note', 'Until you decide, visitors cannot see ' + bare + '.'));
       const status = el('p', 'held-status'); status.setAttribute('role', 'status');
-      const same = el('button', 'held-same'); same.type = 'button'; same.appendChild(el('b', '', 'Yes, same photo — keep it private')); same.appendChild(el('span', '', 'Its private mark and caption move to ' + bare + '.'));
-      const neu = el('button', 'held-new'); neu.type = 'button'; neu.appendChild(el('b', '', 'No, a new photo — make it public')); neu.appendChild(el('span', '', 'The old photo’s settings are dropped (they stay readable in the Changes tab).'));
+      const same = el('button', 'held-same'); same.type = 'button'; same.appendChild(el('b', '', 'Yes, same photo — keep it private')); same.appendChild(el('span', '', copy ? bare + ' gets that photo’s private mark and caption.' : 'Its private mark and caption move to ' + bare + '.'));
+      const neu = el('button', 'held-new'); neu.type = 'button'; neu.appendChild(el('b', '', 'No, a new photo — make it public')); neu.appendChild(el('span', '', copy ? 'The other photo is left as it is.' : 'The old photo’s settings are dropped (they stay readable in the Changes tab).'));
       const later = el('button', 'held-later', 'Decide later'); later.type = 'button';
       same.addEventListener('click', function () { post(f, 'same', sel ? sel.value : '', status); });
       neu.addEventListener('click', function () { post(f, 'new', sel ? sel.value : '', status); });

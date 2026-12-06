@@ -247,7 +247,7 @@ function items_rename_compute($folderPath, $data, array $oldFp, array &$newFp, &
                 $newFp[$c] = [$allFp[$c], $now]; $heldNames[$c] = $from;
             }
         }
-        if ($F !== '' && ($private || !empty($e['linked']))) {
+        if ($F !== '') {   // (every entry waits, not only a private or linked one: a photo moved to another folder is found by its fingerprint within the grace, see 027b)
             $at = (int) ($e['waitingAt'] ?? 0) ?: $now;
             if ($now - $at > rename_grace_seconds()) {   // too long: an ordinary lost entry again (the clean-up writes what was typed in the Changes tab), a bare mark is dropped
                 unset($data['items'][$o]['waiting'], $data['items'][$o]['waitingAt']);
@@ -274,7 +274,8 @@ function items_rename_compute($folderPath, $data, array $oldFp, array &$newFp, &
  *  of each photo that has an entry; the folder's files are listed only when something changed. */
 function items_dir_pass($folderPath, $data) {
     static $busy = false, $looked = [];
-    if ($busy || empty($data['items']) || !is_array($data['items'])) return $data;
+    if ($busy) return $data;
+    if (empty($data['items']) || !is_array($data['items'])) { moves_sync_folder($folderPath, [], []); return $data; }   // (nothing here now: what the moved-photo list had for this folder goes, see 027b)
     if (isset($looked[$folderPath]) && !array_diff_key($data['items'], $looked[$folderPath])) return $data;   // (looked at already in this request, and no photo has got settings since)
     $side = rename_side_load($folderPath);
     $dm = (int) @filemtime($folderPath); $quick = $side['dm'] === $dm && $dm < time() - 2;   // (a change in the last moments can share the modified time that was written down: looked at again until it is older)
@@ -284,7 +285,7 @@ function items_dir_pass($folderPath, $data) {
         if ($fp === '') continue;   // (no such file: nothing to be fooled by, and a file that comes back changes the folder's time)
         if ((string) ($side['fp'][$bare][0] ?? '') !== $fp) { $quick = false; break; }
     }
-    if ($quick) { $looked[$folderPath] = $data['items']; return $data; }
+    if ($quick) { $looked[$folderPath] = $data['items']; moves_sync_folder($folderPath, $data['items'], $side['fp']); return $data; }
     $busy = true;
     try {
         $moves = []; $heldNames = []; $newFp = []; $replaced = [];
@@ -309,8 +310,9 @@ function items_dir_pass($folderPath, $data) {
         }
         if ($saved) rename_side_store($folderPath, ['dm' => $dm, 'fp' => $newFp], $side);   // (not while the owner's data could not be saved: the next request works it out again from what was written down)
         $looked[$folderPath] = $new['items'];
-        return $new;
     } finally { $busy = false; }
+    if ($saved) moves_sync_folder($folderPath, $new['items'], $newFp);   // (this folder's private sizes and lost photos, for the moved-photo check: see 027b)
+    return $new;
 }
 
 /** What is held back anywhere in the gallery, for the admin's Health row, the Changes tab and the sidebar: [file => ['size', 'from' => [['name', 'caption'], ...]]]. Asked once per request. */
@@ -332,7 +334,12 @@ function owner_held_state($dir, $files, $itemsData) {
         $real = containing_folder_real_path($dir, $f);
         $stored = items_read($real)['items'] ?? [];
         $from = [];
-        foreach ($held as $o) $from[] = ['name' => (string) $o, 'caption' => (string) ($stored[$o]['caption'] ?? '')];
+        foreach ($held as $o) {
+            $other = moves_held_parts($o);   // (a photo of another folder that this may be a move or a copy of: named by its path, see 027b)
+            if ($other === null) { $from[] = ['name' => (string) $o, 'caption' => (string) ($stored[$o]['caption'] ?? '')]; continue; }
+            $oReal = moves_real($other[0]); $oItems = $oReal !== null ? (items_read($oReal)['items'] ?? []) : [];
+            $from[] = ['name' => (string) $o, 'caption' => (string) ($oItems[$other[1]]['caption'] ?? ''), 'path' => substr((string) $o, 1), 'there' => $oReal !== null && is_file($oReal . '/' . $other[1])];
+        }
         $bytes = (int) @filesize($real . '/' . basename($f));
         $out[$f] = ['size' => $bytes >= 1048576 ? round($bytes / 1048576, 1) . ' MB' : round($bytes / 1024) . ' KB', 'from' => $from];
     }
@@ -1420,6 +1427,8 @@ function handle_admin_post($dir, $adminFolderPath, $adminFolderReal, $files, $gr
         if (!in_array($choice, ['same', 'new'], true)) return ['type' => 'error', 'text' => 'Unknown choice.'];
         $folderRel = $adminFolderPath === null ? '' : $adminFolderPath;
         if (!is_file($adminFolderReal . '/' . $bare)) return ['type' => 'error', 'text' => 'That file is not there.'];
+        $heldNow = items_read($adminFolderReal)['items'][$bare]['held']['from'] ?? null;
+        if (is_array($heldNow) && $heldNow) { $old0 = in_array($pick, $heldNow, true) ? $pick : $heldNow[0]; if (moves_held_parts($old0) !== null) return moves_held_resolve($adminFolderReal, $folderRel, $bare, $choice, $old0); }   // (it may be a photo of another folder: see 027b)
         $result = null; $pickedOld = null; $oldBack = false;
         items_update($adminFolderReal, function (&$data) use ($bare, $choice, $pick, $adminFolderReal, $folderRel, &$result, &$pickedOld, &$oldBack) {
             $held = $data['items'][$bare]['held']['from'] ?? null;

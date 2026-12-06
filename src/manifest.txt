@@ -34,6 +34,7 @@ php/025a-photo-info.php
 php/025b-unlisted-folders.php
 php/026-media-stacks-and-records.php
 php/027-gps-and-admin-folder-helpers.php
+php/027b-moved-photos.php
 php/028-admin-export-and-hidden.php
 php/029-admin-map-form-and-ui-helpers.php
 php/030-share-links-admin-side.php
