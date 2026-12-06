@@ -7655,9 +7655,11 @@ $pkCode7 = $pkCodeFor();
 [$pkC7St, $pkC7Ck, ] = $pkPw((string) ($pkCode7['code'] ?? ''), 'reveal');
 [, $pkC7PwCk, ] = $pkPw('pk-admin-pw-1', 'reveal');
 check('[code] with Sign in with passkeys only on, a code still signs in (a passkey confirmed it), while the password is refused', ($pkOnC['ok'] ?? null) === true && $pkC7St === 303 && $pkIsOwner($pkC7Ck) && !$pkIsOwner($pkC7PwCk), json_encode([$pkOnC, $pkCode7]));
+check('[passkeys only] the sign-in page\'s drawing has its sun in red while the switch is on (a quiet sign that the box takes a code, not the password), with the rule that draws it', str_contains(http_get("$basePk/?reveal", [$pkHost])[1], '<a class="mark pk-only" id="goback"') && str_contains((string) file_get_contents($indexSrc), '.mark.pk-only svg circle { stroke:#e5484d; }'));
 $pkCcOff = $pkConfirm($pkR3, $pkCk, $pkCsrf); $pkCk = (string) ($pkCcOff['cookie'] ?? $pkCk);
 $pkAct(['action' => 'passkeys_only', 'on' => '']);
 @unlink("$fxPk/.gallery-login-attempts.php");
+check('[passkeys only] ...and with the switch off the sun is the plain grey again', str_contains(http_get("$basePk/?reveal", [$pkHost])[1], '<a class="mark" id="goback"'));
 // with no passkey there is nothing to make a code with
 check('[code] the Files list knows the code file as part of the sign-in records', str_contains((string) file_get_contents($indexSrc), "'.gallery-signin-code.php' => 'signin'"));
 check('[review] the location switch\'s answer no longer reads the removed "old marks" count (it raised an undefined-key warning), and a visitor-log line that is not a pair is skipped before it is read (an object with two keys raised one)', !str_contains((string) file_get_contents($indexSrc), "\$sum['legacy']") && str_contains((string) file_get_contents($indexSrc), "count(\$e) !== 2 || !array_is_list(\$e)"));

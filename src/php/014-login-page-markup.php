@@ -2,7 +2,7 @@
 </head>
 <body>
 <div class="wrap">
-  <a class="mark" id="goback" href="./<?= htmlspecialchars(login_return_query(), ENT_QUOTES, 'UTF-8') ?>" aria-label="Back to the gallery"><?= LINK_ICON_GALLERY ?></a>
+  <a class="mark<?= passkeys_only_active() ? ' pk-only' : '' ?>" id="goback" href="./<?= htmlspecialchars(login_return_query(), ENT_QUOTES, 'UTF-8') ?>" aria-label="Back to the gallery"><?= LINK_ICON_GALLERY ?></a>
   <?php if ($blurb !== ''): ?><p><?= htmlspecialchars($blurb, ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
   <?php if ($error !== ''): ?><div class="miss"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>
   <form method="post" action="" autocomplete="off">

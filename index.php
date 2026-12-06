@@ -6643,6 +6643,7 @@ function render_login_page($heading, $blurb, $error = '') {
   .mark { display:block; width:160px; height:160px; margin:0 auto 18px; color:#8a8a93; transition:color .2s; }
   .mark:hover, .mark:focus-visible { color:#eaeaea; outline:none; }
   .mark svg { width:100%; height:100%; fill:none; stroke:currentColor; stroke-width:0.8; stroke-linecap:round; stroke-linejoin:round; }
+  .mark.pk-only svg circle { stroke:#e5484d; }   /* (the sun drawn red: Sign in with passkeys only is on, so this box takes a code, not the password) */
   p { color:#9a9aa0; font-size:0.9rem; margin:0 0 18px; text-align:center; }
   .lens { display:block; width:100%; box-sizing:border-box; padding:12px 14px; font:inherit; font-size:1.05rem; text-align:center; background:#1a1a1c; color:#eaeaea; border:1px solid #3a3a3e; border-radius:10px; -webkit-text-security:disc; text-security:disc; }
   .lens:focus { outline:2px solid #5865f2; outline-offset:1px; }
@@ -6660,7 +6661,7 @@ function render_login_page($heading, $blurb, $error = '') {
 </head>
 <body>
 <div class="wrap">
-  <a class="mark" id="goback" href="./<?= htmlspecialchars(login_return_query(), ENT_QUOTES, 'UTF-8') ?>" aria-label="Back to the gallery"><?= LINK_ICON_GALLERY ?></a>
+  <a class="mark<?= passkeys_only_active() ? ' pk-only' : '' ?>" id="goback" href="./<?= htmlspecialchars(login_return_query(), ENT_QUOTES, 'UTF-8') ?>" aria-label="Back to the gallery"><?= LINK_ICON_GALLERY ?></a>
   <?php if ($blurb !== ''): ?><p><?= htmlspecialchars($blurb, ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
   <?php if ($error !== ''): ?><div class="miss"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>
   <form method="post" action="" autocomplete="off">
