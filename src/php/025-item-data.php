@@ -55,7 +55,11 @@ function items_unreadable($folderPath, $data) {
 
 function items_update($folderPath, $modifier) {
     folder_restriction_cached(null, null, true);
-    return json_file_update(items_path($folderPath), items_default(), $modifier, true);
+    $r = json_file_update(items_path($folderPath), items_default(), $modifier, true);
+    // what was just saved is looked at at once (a photo made private has its size written down in this very request, see 027b), unless the save
+    // is the rename check's or the moved-photo check's own
+    if (empty($GLOBALS['__moves_quiet'])) { $GLOBALS['__moves_quiet'] = true; try { moves_rebuild_forget(); items_read($folderPath); } finally { $GLOBALS['__moves_quiet'] = false; } }
+    return $r;
 }
 
 /** Every file's own item data (caption/location/web), across every real

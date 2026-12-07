@@ -245,9 +245,10 @@ function changes_kept_add($folderRel, $name, $entry, $t) {
     if (!changes_tab_wanted() || photo_entry_is_mark_only($entry)) return;
     $priv = (int) (is_array($entry) && ($entry['restriction'] ?? '') === 'private');
     if (is_array($entry)) unset($entry['waiting'], $entry['waitingAt'], $entry['held'], $entry['linked'], $entry['notCopy'], $entry['restriction']);   // (the gallery's own marks, and the private mark, which the line says in words)
+    if (is_array($entry) && !$entry && !$priv) return;   // (nothing was typed: no line)
     $line = changes_data_line((string) $name, $entry);
     visitlog_tx(function ($db) use ($folderRel, $name, $line, $priv, $t) {
-        $has = $db->prepare("SELECT 1 FROM changes_kept WHERE folder = ? AND name = ? AND state = 'wait' LIMIT 1"); $has->execute([(string) $folderRel, (string) $name]);
+        $has = $db->prepare("SELECT 1 FROM changes_kept WHERE folder = ? AND name = ? AND state = 'wait' AND t >= ? LIMIT 1"); $has->execute([(string) $folderRel, (string) $name, (int) $t - rename_grace_seconds()]);
         if ($has->fetchColumn() !== false) return true;
         $db->prepare('INSERT INTO changes_kept (t, until, folder, name, line, priv, state, info, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute([(int) $t, (int) $t + rename_grace_seconds(), (string) $folderRel, (string) $name, $line, $priv, 'wait', '', time()]);
         return true;
@@ -264,12 +265,26 @@ function changes_kept_state($folderRel, $name, $state, $info = '') {
 }
 
 /** The names of a folder that have a waiting row: name => true (for the clean-up, which lets them go quietly). */
-function changes_kept_waiting($folderRel, array $names) {
+function changes_kept_waiting($folderRel, array $names, $shownOnly = true) {
     if (!$names || !changes_tab_wanted()) return [];
-    return changes_read(function ($db) use ($folderRel, $names) {
-        $o = []; $st = $db->prepare("SELECT name FROM changes_kept WHERE folder = ? AND state = 'wait'"); $st->execute([(string) $folderRel]);
+    return changes_read(function ($db) use ($folderRel, $names, $shownOnly) {
+        $o = []; $st = $db->prepare("SELECT name, t FROM changes_kept WHERE folder = ? AND state = 'wait'"); $st->execute([(string) $folderRel]);
         $want = array_fill_keys(array_map('strval', $names), true);
-        foreach ($st->fetchAll() as $r) if (isset($want[(string) $r['name']])) $o[(string) $r['name']] = true;
+        $lines = null;
+        foreach ($st->fetchAll() as $r) {
+            $n = (string) $r['name']; if (!isset($want[$n])) continue;
+            if ($shownOnly) {   // (only what a REMOVED or renamed-or-replaced line still in the log names, near that time, was shown: anything else goes the older way)
+                if ($lines === null) { $q = $db->prepare("SELECT t, kind, names, gone FROM changes WHERE folder = ? AND kind IN ('rem', 'ren')"); $q->execute([(string) $folderRel]); $lines = $q->fetchAll(); }
+                $shown = false;
+                foreach ($lines as $l) {
+                    if (abs((int) $l['t'] - (int) $r['t']) > 172800) continue;
+                    $ns = json_decode((string) ($l['kind'] === 'rem' ? $l['names'] : $l['gone']), true);
+                    if (is_array($ns) && in_array($n, $ns, true)) { $shown = true; break; }
+                }
+                if (!$shown) continue;
+            }
+            $o[$n] = true;
+        }
         return $o;
     }, []);
 }
@@ -413,7 +428,7 @@ function changes_unseen_map() {
             $own = $path === (string) $r['folder'];
             if ($r['kind'] === 'new') { $m['add'] += (int) $r['n']; if (!$own) $m['new']++; }
             elseif ($r['kind'] === 'gone') { if (!$own) { $m['rem'] += (int) $r['n']; $m['gone']++; } }
-            else $m[$r['kind']] += (int) $r['n'];
+            else { $k = in_array($r['kind'], ['carry', 'move'], true) ? 'ren' : (string) $r['kind']; if (isset($m[$k])) $m[$k] += (int) $r['n']; }   // (a carried or moved photo counts with the renamed ones)
             $m['t0'] = min($m['t0'], (int) $r['t0']);
             unset($m);
             $path = link_item_folder($path);

@@ -289,6 +289,9 @@ function file_cache_control($dir, $file, $itemsData) {
     // A public photo's full-size file still carries its location for someone trusted with every location (the owner, or a link set to show
     // every location) while a stranger gets a copy with it taken out, at the same address: the trusted one must never be kept by a cache shared with strangers.
     if (is_admin_browser() || viewer_sees_all_locations($file)) { header('Vary: Cookie', false); return 'private, max-age=31536000, immutable'; }   // (varies on who asks: the same browser must not reuse it after signing out)
+    // A file still being written (changed in the last few seconds) while some photo is private on its own: it may be a copy of one that will be
+    // held once it is whole, so no cache keeps what was sent of it (see 027b)
+    if (moves_priv_by_size() && ($real = resolve_real_path($dir, $file)) && time() - max((int) @filemtime($real), (int) @filectime($real)) < 5) return 'no-store';
     return 'public, max-age=31536000, immutable';
 }
 

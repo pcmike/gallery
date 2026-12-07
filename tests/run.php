@@ -5299,6 +5299,7 @@ check('[two galleries] gallery B\'s cookie does not unlock gallery A (and vice v
 $hv = function ($headers, $name) { foreach ($headers as $h) if (stripos($h, "$name:") === 0) return trim(substr($h, strlen($name) + 1)); return null; };
 [, , $hiddenImgHd] = http_get("$baseFam/?img=kids.jpg&size=full", ["Cookie: $famViewer"]);
 [, , $hiddenThumbHd] = http_get("$baseFam/?img=kids.jpg&size=thumb", ["Cookie: $famViewer"]);
+clearstatcache(); $famAge = time() - max((int) filemtime("$fxFam/park.jpg"), (int) filectime("$fxFam/park.jpg")); if ($famAge < 6) sleep(6 - $famAge);   // (a file changed in the last seconds is sent with no-store while a photo is private: it may be a copy still being written)
 [, , $publicImgHd] = http_get("$baseFam/?img=park.jpg&size=full");
 check('[headers] a HIDDEN photo served to a viewer — full size and thumbnail alike — is "private, no-store": a CDN or shared proxy must never keep it', $hv($hiddenImgHd, 'Cache-Control') === 'private, no-store' && $hv($hiddenThumbHd, 'Cache-Control') === 'private, no-store');
 check('[headers] an ordinary photo is still cacheable ("public, max-age=31536000, immutable")', $hv($publicImgHd, 'Cache-Control') === 'public, max-age=31536000, immutable');
@@ -7799,7 +7800,7 @@ echo "== renamed photos keep their settings; a private photo that can't be match
 
 $fxRn = new_fixture_dir('renamed'); foreach (['A', 'B', 'C', 'D'] as $d) mkdir("$fxRn/$d", 0775, true);
 $rnT = 1700000000;
-foreach (['A/a.jpg' => 60, 'A/other.jpg' => 61, 'B/a.jpg' => 62, 'B/other.jpg' => 63, 'C/a.jpg' => 64, 'C/b.jpg' => 65, 'D/a.jpg' => 66, 'D/other.jpg' => 67] as $f => $seed) { make_jpeg("$fxRn/$f", $seed, 50, 20, 90, 30); touch("$fxRn/$f", $rnT + $seed * 100); }
+foreach (['A/a.jpg' => 60, 'A/other.jpg' => 61, 'B/a.jpg' => 62, 'B/other.jpg' => 63, 'C/a.jpg' => 64, 'C/b.jpg' => 65, 'D/a.jpg' => 66, 'D/other.jpg' => 67] as $f => $seed) { make_jpeg("$fxRn/$f", $seed, 20 + ($seed - 59) * 16, 20, 90, 30); touch("$fxRn/$f", $rnT + $seed * 100); }   // (each its own size: a renamed photo of a private one's size is held as a possible copy)
 write_data_file("$fxRn/A/.gallery-items.php", ['items' => ['a.jpg' => ['restriction' => 'private', 'caption' => 'Louvre at night']], 'groups' => []]);
 write_data_file("$fxRn/B/.gallery-items.php", ['items' => ['a.jpg' => ['restriction' => 'private', 'caption' => 'Louvre at night']], 'groups' => []]);
 write_data_file("$fxRn/C/.gallery-items.php", ['items' => ['a.jpg' => ['restriction' => 'private'], 'b.jpg' => ['restriction' => 'private']], 'groups' => []]);
@@ -7830,7 +7831,7 @@ check('[renamed] ...and it stays held on later looks (nothing is decided by itse
 make_jpeg("$fxRn/B/fresh.jpg", 77, 80, 20, 90, 30);
 check('[renamed] ...an unrelated new photo (another size) in the same folder is not held back', str_contains($rnPage('B'), 'fresh.jpg') && empty($rnItems('B')['items']['fresh.jpg']['held'] ?? null));
 // C: two private photos gone, two files of their size appear: both held, naming both old photos
-unlink("$fxRn/C/a.jpg"); unlink("$fxRn/C/b.jpg"); copy("$fxRn/B/copy.jpg", "$fxRn/C/x1.jpg"); touch("$fxRn/C/x1.jpg", $rnT + 9000);
+copy("$fxRn/C/a.jpg", "$fxRn/C/x1.jpg"); touch("$fxRn/C/x1.jpg", $rnT + 9000); unlink("$fxRn/C/a.jpg"); unlink("$fxRn/C/b.jpg");   // (a file of the size of one of them, with a new date)
 $rnCi = (function () use ($rnPage, $rnItems) { $rnPage('C'); return $rnItems('C')['items']; })();
 check('[renamed] when a private photo is gone and no file matches, it does not matter that its neighbour is gone too: nothing public appears (the one file of that size is held, whichever it was)', !str_contains($rnPage('C'), 'x1.jpg') && ($rnCi['x1.jpg']['restriction'] ?? '') === 'private');
 // D: only a caption (not private): a plain rename carries it, no hold needed
@@ -8069,6 +8070,75 @@ age_waiting_entries("$fxK/T/.gallery-items.php");
 $kLater = http_get("$baseK/?admin", $kOwn)[1]; http_get("$baseK/?folder=T", $kOwn);
 [, $kHtml3] = changes_full_html($baseK, $kOwn); $kText3 = html_entity_decode(strip_tags($kHtml3));
 check('[kept line] two weeks later the rest goes quietly: out of the folder\'s settings, no "cleaned up" notice, no typed-data entry, and the line says it was let go (still showing what was typed)', !isset($kItems('T')['k1.jpg']) && !str_contains($kLater, 'was cleaned up') && !str_contains($kHtml3, 'TYPED DATA') && str_contains($kText3, 'then let go') && str_contains($kText3, 'Lake at dawn'), json_encode($kItems('T')));
+
+
+// The second independent review's findings (2026-12-06)
+echo "== moved photos, third look: the lock, a held file renamed, holds that can't be saved, waiting entries, kept lines ==\n";
+$fx3 = new_fixture_dir('moved3'); foreach (['R', 'V', 'W', 'PV', 'P2', 'RO', 'E'] as $d) mkdir("$fx3/$d", 0775, true);
+$s3 = ['R/cap.jpg' => 181, 'R/sec.jpg' => 182, 'R/ed.jpg' => 183, 'V/v.jpg' => 184, 'V/vp.jpg' => 185, 'W/w.jpg' => 186, 'PV/shown.jpg' => 187, 'P2/p2.jpg' => 188, 'RO/ro.jpg' => 189, 'E/e1.jpg' => 190, 'E/e2.jpg' => 191, 'R/sec5.jpg' => 192];
+foreach ($s3 as $f => $seed) { make_jpeg("$fx3/$f", $seed, 20 + ($seed - 180) * 16, 90, 50, 30); touch("$fx3/$f", $rnT + $seed * 100); }
+write_data_file("$fx3/R/.gallery-items.php", ['items' => ['cap.jpg' => ['caption' => 'Only a caption so far'], 'sec.jpg' => ['restriction' => 'private'], 'ed.jpg' => ['restriction' => 'private'], 'sec5.jpg' => ['restriction' => 'private']], 'groups' => []]);
+write_data_file("$fx3/V/.gallery-items.php", ['items' => ['vp.jpg' => ['restriction' => 'private']], 'groups' => []]);
+write_data_file("$fx3/PV/.gallery-items.php", ['restriction' => 'private', 'items' => ['shown.jpg' => ['restriction' => 'public', 'caption' => 'Shown on purpose']], 'groups' => []]);
+write_data_file("$fx3/E/.gallery-items.php", ['items' => ['e1.jpg' => ['caption' => 'First of E'], 'e2.jpg' => ['caption' => 'Second of E']], 'groups' => []]);
+write_data_file("$fx3/RO/.gallery-items.php", ['items' => [], 'groups' => []]);
+file_put_contents("$fx3/.gallery-config.php", cfg_text(['ADMIN_PASSWORD' => 'm3-admin-pw-1', 'AUTO_GROUP_BY_FOLDER' => true, 'ENABLE_SHARE_LINKS' => true, 'TRACK_VIEWS' => false, 'LOG_PUBLIC_VISITS' => false]));
+copy($indexSrc, "$fx3/index.php"); @touch("$fx3/index.php", time() - 3600);
+sleep(2);
+$port3 = find_free_port(); start_server($fx3, $port3); $base3 = "http://127.0.0.1:$port3";
+[, , $m3L] = http_post("$base3/?admin", ['lens' => 'm3-admin-pw-1'], [], false); $m3Ck = ["Cookie: " . extract_cookie_header($m3L)];
+$m3Csrf = extract_csrf_token(http_get("$base3/?admin", $m3Ck)[1]);
+$m3Post = function (array $f, string $q = '') use ($base3, $m3Ck, $m3Csrf) { [, $b] = http_post("$base3/?admin$q", $f + ['csrf_token' => $m3Csrf], array_merge(['X-Requested-With: gallery-fetch'], $m3Ck)); return json_decode($b, true) ?? []; };
+$m3Items = fn ($f) => is_file("$fx3/$f/.gallery-items.php") ? (read_data_file("$fx3/$f/.gallery-items.php")['items'] ?? []) : [];
+$m3Img = fn ($f, $h = []) => http_get("$base3/?img=" . rawurlencode($f) . '&size=full', $h);
+http_get("$base3/?admin&classic=1", $m3Ck); foreach (array_keys(array_flip(array_map('dirname', array_keys($s3)))) as $d) { http_get("$base3/?folder=$d", $m3Ck); http_get("$base3/?folder=$d"); }
+$m3Link = $m3Post(['action' => 'link_create', 'label' => 'V and W', 'note' => '', 'title_mode' => 'gallery', 'max_opens' => 0, 'ends_at' => time() + 86400, 'locations' => 'public', 'heads_up' => 'off', 'downloads' => 'off', 'scope_type' => 'folders', 'scope_folders' => json_encode(['V', 'W'])]);
+$m3Tok = (string) (array_values(read_data_file("$fx3/.gallery-links.php")['links'] ?? [])[0]['token'] ?? '');
+[, , $m3Lh] = http_post("$base3/?link=$m3Tok", ['go' => '1'], ['User-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1'], false); $m3Lk = ['Cookie: ' . extract_cookie_header($m3Lh)];
+sleep(1);
+// 1. the lock: a captioned photo made private, then copied two seconds later with no other request
+$m3Post(['action' => 'set_item_flag', 'flag' => 'private', 'on' => '1', 'file' => 'cap.jpg'], '&folder=R');
+sleep(2); copy("$fx3/R/cap.jpg", "$fx3/W/cap-copy.jpg");
+check('[moved, review2 1] a photo with a caption made private by its lock, then copied two seconds later (no page in between): the copy is refused to a stranger', $m3Img('W/cap-copy.jpg')[0] === 404);
+// 2. a held file renamed in its folder stays held: a link covering the folder does not get it
+copy("$fx3/R/sec.jpg", "$fx3/V/held.jpg"); http_get("$base3/?folder=V");
+rename("$fx3/V/held.jpg", "$fx3/V/renamed.jpg"); http_get("$base3/?folder=V");
+check('[moved, review2 2] a held file renamed in its folder is still held: the link that covers the folder does not get it, and the owner is still asked', $m3Img('V/renamed.jpg', $m3Lk)[0] === 404 && !empty($m3Items('V')['renamed.jpg']['held']), json_encode($m3Items('V')));
+// 9. a private photo of a link-covered folder overwritten with a copy of another private photo: held, the link does not get it
+copy("$fx3/R/sec.jpg", "$fx3/V/vp.jpg");
+check('[moved, review2 9] a copy of a private photo written over a private photo of a link-covered folder: the link does not get it (it is held)', $m3Img('V/vp.jpg', $m3Lk)[0] === 404 && !empty($m3Items('V')['vp.jpg']['held']), json_encode($m3Items('V')['vp.jpg'] ?? null));
+$m3Res = $m3Post(['action' => 'held_resolve', 'file' => 'vp.jpg', 'choice' => 'new', 'from' => '/R/sec.jpg'], '&folder=V');
+check('[moved, review2 9] ..."a new photo" there leaves it private (it was one of the owner\'s private photos)', ($m3Res['ok'] ?? false) === true && ($m3Items('V')['vp.jpg']['restriction'] ?? '') === 'private' && empty($m3Items('V')['vp.jpg']['held']), json_encode($m3Items('V')['vp.jpg'] ?? null));
+// 11. the lock on a held file is refused, pointing to the dialog
+copy("$fx3/R/sec.jpg", "$fx3/W/held-w.jpg"); http_get("$base3/?folder=W");
+$m3Lock = $m3Post(['action' => 'set_item_flag', 'flag' => 'private', 'on' => '0', 'file' => 'held-w.jpg'], '&folder=W');
+check('[moved, review2 11] the lock of a held file does not make it public: it says to decide in its dialog', ($m3Lock['ok'] ?? true) === false && str_contains((string) ($m3Lock['text'] ?? ''), 'held back') && !empty($m3Items('W')['held-w.jpg']['held']), json_encode($m3Lock));
+// 3. a hold that can't be saved, and the private photo then edited in place (another size): still held
+copy("$fx3/R/ed.jpg", "$fx3/RO/ed-copy.jpg"); chmod("$fx3/RO/.gallery-items.php", 0444); @chmod("$fx3/RO", 0555);
+$m3Ro1 = $m3Img('RO/ed-copy.jpg')[0];
+make_jpeg("$fx3/R/ed.jpg", 250, 250, 1, 2, 3); http_get("$base3/?folder=R"); http_get("$base3/?folder=R", $m3Ck);
+$m3Ro2 = $m3Img('RO/ed-copy.jpg')[0];
+@chmod("$fx3/RO", 0775); chmod("$fx3/RO/.gallery-items.php", 0664);
+check('[moved, review2 3] a copy in a folder whose settings can\'t be written is held, and still held after the private photo is edited in place (its size changed)', $m3Ro1 === 404 && $m3Ro2 === 404, "$m3Ro1 $m3Ro2");
+// 5. an explicit "public" in a private folder does not come back on another file of that name
+unlink("$fx3/PV/shown.jpg"); http_get("$base3/?folder=PV", $m3Ck); sleep(1);
+copy("$fx3/P2/p2.jpg", "$fx3/PV/shown.jpg"); http_get("$base3/?folder=PV", $m3Ck);
+check('[moved, review2 5] a photo marked public inside a private folder is deleted, another file arrives under its name: it is private, as its folder is (the old "public" is not given to it)', $m3Img('PV/shown.jpg')[0] === 404 && ($m3Items('PV')['shown.jpg']['restriction'] ?? '') !== 'public', json_encode($m3Items('PV')));
+// 6. a folder emptied: no REMOVED line names its photos, so what was typed is written down the older way, not let go quietly
+unlink("$fx3/E/e1.jpg"); unlink("$fx3/E/e2.jpg"); http_get("$base3/?admin&classic=1", $m3Ck); sleep(1);
+make_jpeg("$fx3/E/later.jpg", 333, 77, 1, 1, 1); http_get("$base3/?admin&classic=1", $m3Ck); http_get("$base3/?folder=E", $m3Ck);   // (refilled later: the folder is looked at again)
+age_waiting_entries("$fx3/E/.gallery-items.php"); http_get("$base3/?admin", $m3Ck); http_get("$base3/", $m3Ck);
+[, $m3Ch] = changes_full_html($base3, $m3Ck); $m3ChT = html_entity_decode(strip_tags($m3Ch));
+check('[moved, review2 6] a folder emptied, then refilled (no REMOVED line names its photos): after the 14 days what was typed is in the Changes tab as before, not let go quietly', str_contains($m3ChT, 'First of E') && str_contains($m3ChT, 'Second of E'), substr($m3ChT, 0, 400));
+// 8. a file changed in the last seconds is not kept by any cache while a photo is private
+make_jpeg("$fx3/W/fresh.jpg", 300, 120, 9, 9, 9);
+$m3Fh = $m3Img('W/fresh.jpg')[2] ?? [];
+check('[moved, review2 8] a file changed in the last few seconds is sent with no-store (it may be a copy still being written)', (bool) array_filter($m3Fh, fn ($h) => stripos($h, 'Cache-Control: no-store') === 0), json_encode(array_values(array_filter($m3Fh, fn ($h) => stripos($h, 'Cache-Control') === 0))));
+// 4. the list read-only, and the private photo's folder has no record of its own: a copy is held all the same
+exec('rm -rf ' . escapeshellarg("$fx3/R/.gallery-cache")); chmod("$fx3/.gallery-moves.php", 0444); sleep(1);
+copy("$fx3/R/sec5.jpg", "$fx3/W/sec5-copy.jpg");
+check('[moved, review2 4] with the list read-only and the private photo\'s folder without a record, its copy is still refused', $m3Img('W/sec5-copy.jpg')[0] === 404 && $m3Img('W/sec5-copy.jpg')[0] === 404);
+chmod("$fx3/.gallery-moves.php", 0664);
 
 echo "== visitor downloads follow a folder through a rename (the settings hold its id, not its path) ==\n";
 $fxDl = new_fixture_dir('dlid'); foreach (['Alpha/Inner', 'Gamma', 'Plain'] as $d) mkdir("$fxDl/$d", 0775, true);
