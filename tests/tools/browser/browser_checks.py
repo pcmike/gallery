@@ -6092,18 +6092,22 @@ chdir($root); require $root . '/index.php'; return true;
         ok(pk_owner() and b.js("document.body.textContent.indexOf('signed in with a code') >= 0"), "[code] ...typed into another browser's sign-in box (passkeys only is on), the code signs it in, and Browsers signed in says so", b.js("location.href"))
         pk_signout(); b.goto(BPK + "/?admin", 1.5); pk_enter(); b.drain(3.0)
         # Pair: one press in the sidebar (from another tab), in the shell, and from the phone's Menu on the gallery page, makes the code at once
-        CODE_SHOWN = "(() => { const s = document.querySelector('.pk-code-show'), d = document.querySelector('.pk-code-digits'); return !!s && !s.hidden && /^[0-9]{3} [0-9]{3}$/.test(d.textContent); })()"
+        CODE_SHOWN = "(() => { const d = document.querySelector('.pair-dlg .pair-digits'); return !!d && !d.hidden && /^[0-9]{3} [0-9]{3}$/.test(d.textContent) && !!document.querySelector('.pair-dlg svg.pair-art'); })()"
         b.goto(BPK + "/?admin&classic=1&r=5#features", 2.0)
         pr_ = b.js("(() => { const a = document.querySelector('.admin-side a[data-pair]'); return a ? a.textContent.trim() : null; })()")
         b.js("document.querySelector('.admin-side a[data-pair]').click()"); b.drain(3.5)
-        ok(pr_ == "Pair" and b.js(CODE_SHOWN) and b.js("document.querySelector('.tab-panel[data-tab=site]').classList.contains('active')"), "[pair] the sidebar's Pair (pressed on another tab) opens Settings and makes the code at once: Confirm it's you, then the six digits", str(pr_))
+        ok(pr_ == "Pair" and b.js(CODE_SHOWN) and b.js("document.querySelector('.tab-panel[data-tab=features]').classList.contains('active')"), "[pair] the sidebar's Pair opens its dialog over the page you are on (the drawing, Confirm it's you, then the six digits), and the page behind stays where it was", str(pr_))
+        b.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}); b.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}); b.drain(0.3)
+        ok(b.js("!document.querySelector('.pair-ov')"), "[pair] ...Escape closes it")
         b.goto(BPK + "/?admin&shell=1", 3.0)
         b.js("document.querySelector('#sh-whole a[data-pair]').click()"); b.drain(4.0)
-        ok(b.js("(() => { const f = document.querySelector('iframe'); try { const d = f.contentDocument; const s = d.querySelector('.pk-code-show'), g = d.querySelector('.pk-code-digits'); return !!s && !s.hidden && /^[0-9]{3} [0-9]{3}$/.test(g.textContent); } catch (e) { return false; } })()"), "[pair] ...in the admin shell, Pair makes the code in its frame")
+        ok(b.js("(() => { const f = document.querySelector('iframe'); try { const g = f.contentDocument.querySelector('.pair-dlg .pair-digits'); return !!g && !g.hidden && /^[0-9]{3} [0-9]{3}$/.test(g.textContent); } catch (e) { return false; } })()"), "[pair] ...in the admin shell, Pair opens the dialog with the code")
         b.viewport(390, 844, True); b.goto(BPK + "/", 2.0)
         ph_href = b.js("(() => { const a = document.querySelector('#pb-sheet a[data-pair]'); return a ? a.getAttribute('href') : null; })()")
         b.goto(BPK + "/" + (ph_href or "?admin#pair"), 3.0); b.drain(3.0)
-        ok(ph_href is not None and ph_href.endswith("#pair") and b.js(CODE_SHOWN), "[pair] ...and from the phone's Menu on the gallery page, Pair opens the admin, which makes the code as it loads", str(ph_href))
+        ph_sheet = b.js("(() => { const d = document.querySelector('.pair-dlg'); if (!d) return null; const r = d.getBoundingClientRect(); return {bottom: Math.round(r.bottom), h: innerHeight, w: Math.round(r.width), vw: innerWidth}; })()")
+        shot(b, "53-pair-phone")
+        ok(ph_href is not None and ph_href.endswith("#pair") and b.js(CODE_SHOWN) and ph_sheet and abs(ph_sheet["bottom"] - ph_sheet["h"]) <= 2 and ph_sheet["w"] == ph_sheet["vw"], "[pair] ...and from the phone's Menu on the gallery page, Pair opens the admin with the dialog as a sheet at the bottom, the code already made", str([ph_href, ph_sheet]))
         b.viewport(1280, 900)
         # the phone: the list's buttons go under the text, nothing squeezed
         b.viewport(390, 844, True); b.goto(BPK + "/?admin&classic=1&r=3#settings", 2.0)

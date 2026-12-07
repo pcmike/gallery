@@ -98,13 +98,43 @@
   // adminGoTo, which in the shell's frame would load the page again), the passkey row is opened and its button pressed, in the same press, so
   // the device asks Confirm it's you at once. True when the row is on this page.
   window.__pairNow = function () {
-    var box = document.getElementById('pk-code'); if (!box) return false;
-    var panel = document.querySelector('.tab-panel[data-tab="site"]');
-    if (panel && !panel.classList.contains('active')) { var t = document.querySelector('.side-link[data-tab="site"], .admin-tabs a[data-tab="site"]'); if (t) t.click(); else { panel.classList.add('active'); } }
-    for (var d = box.parentNode; d && d !== document; d = d.parentNode) if (d.tagName === 'DETAILS') d.open = true;
-    try { box.scrollIntoView({ block: 'center' }); } catch (e) { box.scrollIntoView(); }
-    box.classList.add('flash-target'); setTimeout(function () { box.classList.remove('flash-target'); }, 2500);
-    var b = box.querySelector('[data-pk=code]'); if (b && !b.disabled) b.click(); else { var need = box.querySelector('.pk-code-need'); if (need) need.classList.add('flash-target'); }
+    if (!window.__pkMakeCode) return false;
+    var prev = document.activeElement, timer = null, open = true;
+    var ov = document.createElement('div'); ov.className = 'pair-ov';
+    var dlg = document.createElement('div'); dlg.className = 'pair-dlg'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-labelledby', 'pair-title'); dlg.tabIndex = -1;
+    // (two devices, in the thin line of the sign-in page's drawing: a phone and a screen, with the code passing between them)
+    dlg.innerHTML = '<svg class="pair-art" viewBox="0 0 96 48" aria-hidden="true"><rect x="8" y="6" width="20" height="36" rx="4"/><path d="M15 37h6"/><rect x="56" y="9" width="32" height="21" rx="2.5"/><path d="M50 36h44l-3 4H53z"/><circle cx="37" cy="24" r="1.2"/><circle cx="42" cy="24" r="1.2"/><circle cx="47" cy="24" r="1.2"/></svg>'
+      + '<h2 id="pair-title">Pair</h2><p class="pair-say" role="status" aria-live="polite"></p><output class="pair-digits" hidden></output><p class="pair-left" hidden></p>'
+      + '<p class="pair-help">Type it into the other device\'s sign-in box. It signs that browser in once, for 4 hours.</p>'
+      + '<div class="pair-btns"><button type="button" class="pair-new secondary" hidden>New code</button><button type="button" class="pair-end secondary" hidden>End it now</button><button type="button" class="pair-setup" hidden>Set up a passkey</button><button type="button" class="pair-close secondary">Close</button></div>';
+    ov.appendChild(dlg); document.body.appendChild(ov);
+    var say = dlg.querySelector('.pair-say'), dig = dlg.querySelector('.pair-digits'), left = dlg.querySelector('.pair-left'), help = dlg.querySelector('.pair-help');
+    var bNew = dlg.querySelector('.pair-new'), bEnd = dlg.querySelector('.pair-end'), bSetup = dlg.querySelector('.pair-setup');
+    function stop() { if (timer) { clearInterval(timer); timer = null; } }
+    function close() { if (!open) return; open = false; stop(); ov.remove(); document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) try { prev.focus(); } catch (e) {} }
+    function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
+    function ended(text) { stop(); dig.classList.add('ended'); dig.textContent = '— — —'; left.textContent = text; bEnd.hidden = true; bNew.hidden = false; }
+    function make() {
+      stop(); bNew.hidden = true; bEnd.hidden = true; dig.hidden = true; left.hidden = true; help.hidden = false; say.textContent = 'Confirm it\'s you…';
+      window.__pkMakeCode().then(function (j) {
+        if (!open) return;
+        if (j && j.need) { say.textContent = 'Set up a passkey first: the code is made after you confirm it\'s you with one.'; help.hidden = true; bSetup.hidden = false; return; }
+        if (!j || !j.ok) { say.textContent = (j && j.text) || 'No code was made.'; bNew.hidden = false; return; }
+        say.textContent = ''; dig.hidden = false; left.hidden = false; dig.classList.remove('ended'); bEnd.hidden = false;
+        dig.textContent = String(j.code).slice(0, 3) + ' ' + String(j.code).slice(3);
+        var ends = Date.now() + Math.max(1, Number(j.left) || 30) * 1000;
+        var tick = function () { var sec = Math.ceil((ends - Date.now()) / 1000); if (sec <= 0) { ended('Ended. Make a new one if you need it.'); return; } left.textContent = 'Within ' + sec + ' second' + (sec === 1 ? '' : 's') + '.'; };
+        tick(); timer = setInterval(tick, 500);
+      }).catch(function () { if (open) { say.textContent = 'No code was made: check your connection.'; bNew.hidden = false; } });
+    }
+    bNew.addEventListener('click', make);
+    bEnd.addEventListener('click', function () { window.__pkEndCode().then(function () { ended('Ended.'); }).catch(function () { ended('Ended here; it ends by itself in a few seconds.'); }); });
+    bSetup.addEventListener('click', function () { close(); adminGoTo('site', 'pk-row'); });
+    dlg.querySelector('.pair-close').addEventListener('click', close);
+    ov.addEventListener('mousedown', function (e) { if (e.target === ov) close(); });
+    document.addEventListener('keydown', onKey, true);
+    try { dlg.focus(); } catch (e) {}
+    make();
     return true;
   };
   if (window.__pairOnLoad) window.addEventListener('load', function () { window.__pairOnLoad = 0; setTimeout(window.__pairNow, 200); });   // (Pair from another page: started once this page is ready)
@@ -3120,6 +3150,15 @@
     function sensitive(fields, what) {
       return post(fields).then(function (j) { return j.confirm ? confirmIt(what).then(function (yes) { return yes ? post(fields) : j; }) : j; });
     }
+    // For Pair's dialog: a code (Confirm it's you, made for this, every time), or {need: true} while there is no passkey; and ending it.
+    window.__pkMakeCode = function () {
+      if (!count) return Promise.resolve({ need: true });
+      return post({ action: 'passkey_code_make' }).then(function (j) {
+        if (!j.ok && j.confirm) return confirmIt('make a code for another device', 'code').then(function (yes) { return yes ? post({ action: 'passkey_code_make' }) : { ok: false, text: 'Not confirmed: no code was made.' }; });
+        return j;
+      });
+    };
+    window.__pkEndCode = function () { return post({ action: 'passkey_code_cancel' }); };
     var codeBox = document.getElementById('pk-code'), codeTimer = null;
     function endCode(text) {
       if (codeTimer) { clearInterval(codeTimer); codeTimer = null; }
