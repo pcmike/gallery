@@ -149,7 +149,6 @@ function shell_whole_nav($dir, $files, $folderGroupKeys) {
     if (visits_tab_wanted()) $h .= '<a href="?admin&amp;shell=1&amp;tab=visits" data-tab="visits">Visitors' . admin_nav_badges($counts['visits']) . '</a>';
     if (changes_tab_wanted()) $h .= '<a href="?admin&amp;shell=1&amp;tab=changes" data-tab="changes">Changes' . admin_nav_badges($counts['changes']) . '</a>';
     $h .= '<a href="?admin&amp;shell=1&amp;tab=site" data-tab="site">Settings' . admin_nav_badges($counts['site']) . '</a>';
-    if (passkeys_unusable_reason() === '') $h .= '<a href="?admin&amp;shell=1&amp;tab=site" data-tab="site" data-pair="1">Sign-in code</a>';   // (one press: the code for another device)
     return $h;
 }
 
@@ -163,6 +162,9 @@ function owner_phone_bar($context, $files, $folder, $showEdited, $logoutHtml, $c
     $galHref = $folder !== null ? $root . '?folder=' . rawurlencode($folder) : $root;
     $admBase = '?admin' . ($folder !== null ? '&folder=' . rawurlencode($folder) : '');
     $tab = function ($t) use ($inAdmin, $admBase) { return $inAdmin ? '#' . $t : $admBase . '#' . $t; };
+    // Sign-in code: a phone is what you have with you at someone else's screen, so it is here, at the right of the Menu's title line, just before Log out where the Menu has it, and nowhere on a
+    // computer (the Settings row still has it). One press: Confirm it's you, then the code (see __pairNow); from the gallery page it opens the admin, which starts it.
+    $codeHtml = passkeys_unusable_reason() === '' ? '<a class="pb-code" href="' . $e($inAdmin ? '#pair' : $admBase . '#pair') . '" data-pair="1" aria-label="Sign-in code" title="Sign-in code"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="2" width="13" height="20" rx="2.8"/><path d="M10.5 19h3"/><circle cx="9" cy="8.6" r="1"/><circle cx="12" cy="8.6" r="1"/><circle cx="15" cy="8.6" r="1"/><circle cx="9" cy="12.4" r="1"/><circle cx="12" cy="12.4" r="1"/><circle cx="15" cy="12.4" r="1"/></svg></a>' : '';
     $whole = ['features' => 'Features'];
     if (AUTO_GROUP_BY_FOLDER) $whole['collections'] = 'Collections';
     if ($showEdited) $whole['edited'] = 'Edited';
@@ -203,12 +205,11 @@ function owner_phone_bar($context, $files, $folder, $showEdited, $logoutHtml, $c
        . '<a class="pb-i" href="' . $e($tab('settings')) . '" data-pb="settings">' . ui_icon('gear') . '<span>Folder</span></a>'
        . '<a class="pb-i" href="' . $e($tab('notes')) . '" data-pb="notes">' . ui_icon('notes') . '<span>Notes</span></a>'
        . '<button type="button" class="pb-i" id="pb-menu" data-pb="menu" aria-expanded="false" aria-controls="pb-sheet">' . ui_icon('menu') . '<span>Menu</span></button>'
-       . '</nav><div class="pb-sheet" id="pb-sheet" hidden' . ($counts === null ? ' data-lazy' : '') . '><div class="pb-top"><div class="pb-grab" aria-hidden="true"></div><div class="pb-head"><span class="pb-title">' . $e((string) ($GLOBALS['pageTitle'] ?? 'Gallery')) . '</span>' . $logoutHtml . '</div></div><div class="pb-scroll"><div class="pb-lab">The whole gallery</div>';
+       . '</nav><div class="pb-sheet" id="pb-sheet" hidden' . ($counts === null ? ' data-lazy' : '') . '><div class="pb-top"><div class="pb-grab" aria-hidden="true"></div><div class="pb-head"><span class="pb-title">' . $e((string) ($GLOBALS['pageTitle'] ?? 'Gallery')) . '</span><span class="pb-acts">' . $codeHtml . $logoutHtml . '</span></div></div><div class="pb-scroll"><div class="pb-lab">The whole gallery</div>';
     foreach ($whole as $t => $label) {
         $badges = $t === 'edited' ? ($editedTotal !== null ? ' <span class="count">' . number_format($editedTotal) . '</span>' : '') : ($t === 'collections' ? (collections_list() ? ' <span class="count">' . count(collections_list()) . '</span>' : '') : admin_nav_badges($counts[$t === 'site' ? 'site' : $t] ?? []));
         $h .= '<a class="pb-w" href="' . $e($tab($t)) . '" data-pb-tab="' . $t . '"><span>' . $e($label) . '</span><span class="pb-b" data-b="' . $t . '">' . $badges . '</span></a>';
     }
-    if (passkeys_unusable_reason() === '') $h .= '<a class="pb-w" href="' . $e($inAdmin ? '#pair' : $admBase . '#pair') . '" data-pair="1"><span>Sign-in code</span><span class="pb-b"></span></a>';   // (one press: the code for another device; from the gallery page it opens the admin, which starts it)
     $h .= '<div class="pb-lab">Folders</div>' . $node('', 'Root', 0) . '</div></div>';
     return $h . '<script nonce="' . csp_nonce() . '">window.galleryFolderLock=window.galleryFolderLock||function(b){location.href="?admin&folder="+encodeURIComponent(b.getAttribute("data-lock-path"))+"#settings"};</script><script nonce="' . csp_nonce() . '">(function(){var bar=document.getElementById("pb"),sheet=document.getElementById("pb-sheet"),btn=document.getElementById("pb-menu");if(!bar||!sheet||!btn)return;'
         . 'var admin=bar.getAttribute("data-context")==="admin",loaded=0,busy=false,stale=false,sBusy=false;'
@@ -260,6 +261,10 @@ function owner_phone_bar_css() {
     .pb-top { flex:none; padding:8px 16px 2px; touch-action:none; }
     .pb-scroll { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:0 16px 14px; }
     .pb-head { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:46px; }
+    .pb-acts { flex:none; display:inline-flex; align-items:center; gap:8px; }
+    .pb-head .pb-code { flex:none; display:inline-flex; align-items:center; justify-content:center; width:42px; height:34px; box-sizing:border-box; border:1px solid #2c2c30; border-radius:8px; background:#1a1a1c; color:#eaeaea; }   /* (Sign-in code: the same button as Log out beside it) */
+    .pb-head .pb-code svg { width:1.4em; height:1.4em; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+    .pb-head .pb-code svg circle { fill:currentColor; stroke:none; }
     .pb-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:700; font-size:1rem; color:#fff; }
     .pb-head button, body.pb-on .admin-bar .logout-form button.secondary { flex:none; display:inline-flex; align-items:center; justify-content:center; width:42px; min-height:34px; height:34px; padding:0; border:1px solid #2c2c30; border-radius:8px; background:#1a1a1c; color:#eaeaea; font-size:1.05rem; cursor:pointer; }   /* (the gallery icon button: the same Log out as the shell) */
     .pb-head button .ico, body.pb-on .admin-bar .logout-form .ico { width:1.15em; height:1.15em; }
