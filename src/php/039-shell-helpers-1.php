@@ -149,7 +149,7 @@ function shell_whole_nav($dir, $files, $folderGroupKeys) {
     if (visits_tab_wanted()) $h .= '<a href="?admin&amp;shell=1&amp;tab=visits" data-tab="visits">Visitors' . admin_nav_badges($counts['visits']) . '</a>';
     if (changes_tab_wanted()) $h .= '<a href="?admin&amp;shell=1&amp;tab=changes" data-tab="changes">Changes' . admin_nav_badges($counts['changes']) . '</a>';
     $h .= '<a href="?admin&amp;shell=1&amp;tab=site" data-tab="site">Settings' . admin_nav_badges($counts['site']) . '</a>';
-    if (passkeys_unusable_reason() === '') $h .= '<a href="?admin&amp;shell=1&amp;tab=site" data-tab="site" data-pair="1">Pair</a>';   // (one press: the code for another device)
+    if (passkeys_unusable_reason() === '') $h .= '<a href="?admin&amp;shell=1&amp;tab=site" data-tab="site" data-pair="1">Sign-in code</a>';   // (one press: the code for another device)
     return $h;
 }
 
@@ -208,7 +208,7 @@ function owner_phone_bar($context, $files, $folder, $showEdited, $logoutHtml, $c
         $badges = $t === 'edited' ? ($editedTotal !== null ? ' <span class="count">' . number_format($editedTotal) . '</span>' : '') : ($t === 'collections' ? (collections_list() ? ' <span class="count">' . count(collections_list()) . '</span>' : '') : admin_nav_badges($counts[$t === 'site' ? 'site' : $t] ?? []));
         $h .= '<a class="pb-w" href="' . $e($tab($t)) . '" data-pb-tab="' . $t . '"><span>' . $e($label) . '</span><span class="pb-b" data-b="' . $t . '">' . $badges . '</span></a>';
     }
-    if (passkeys_unusable_reason() === '') $h .= '<a class="pb-w" href="' . $e($inAdmin ? '#pair' : $admBase . '#pair') . '" data-pair="1"><span>Pair</span><span class="pb-b"></span></a>';   // (one press: the code for another device; from the gallery page it opens the admin, which starts it)
+    if (passkeys_unusable_reason() === '') $h .= '<a class="pb-w" href="' . $e($inAdmin ? '#pair' : $admBase . '#pair') . '" data-pair="1"><span>Sign-in code</span><span class="pb-b"></span></a>';   // (one press: the code for another device; from the gallery page it opens the admin, which starts it)
     $h .= '<div class="pb-lab">Folders</div>' . $node('', 'Root', 0) . '</div></div>';
     return $h . '<script nonce="' . csp_nonce() . '">window.galleryFolderLock=window.galleryFolderLock||function(b){location.href="?admin&folder="+encodeURIComponent(b.getAttribute("data-lock-path"))+"#settings"};</script><script nonce="' . csp_nonce() . '">(function(){var bar=document.getElementById("pb"),sheet=document.getElementById("pb-sheet"),btn=document.getElementById("pb-menu");if(!bar||!sheet||!btn)return;'
         . 'var admin=bar.getAttribute("data-context")==="admin",loaded=0,busy=false,stale=false,sBusy=false;'

@@ -21573,7 +21573,7 @@ function shell_whole_nav($dir, $files, $folderGroupKeys) {
     if (visits_tab_wanted()) $h .= '<a href="?admin&amp;shell=1&amp;tab=visits" data-tab="visits">Visitors' . admin_nav_badges($counts['visits']) . '</a>';
     if (changes_tab_wanted()) $h .= '<a href="?admin&amp;shell=1&amp;tab=changes" data-tab="changes">Changes' . admin_nav_badges($counts['changes']) . '</a>';
     $h .= '<a href="?admin&amp;shell=1&amp;tab=site" data-tab="site">Settings' . admin_nav_badges($counts['site']) . '</a>';
-    if (passkeys_unusable_reason() === '') $h .= '<a href="?admin&amp;shell=1&amp;tab=site" data-tab="site" data-pair="1">Pair</a>';   // (one press: the code for another device)
+    if (passkeys_unusable_reason() === '') $h .= '<a href="?admin&amp;shell=1&amp;tab=site" data-tab="site" data-pair="1">Sign-in code</a>';   // (one press: the code for another device)
     return $h;
 }
 
@@ -21632,7 +21632,7 @@ function owner_phone_bar($context, $files, $folder, $showEdited, $logoutHtml, $c
         $badges = $t === 'edited' ? ($editedTotal !== null ? ' <span class="count">' . number_format($editedTotal) . '</span>' : '') : ($t === 'collections' ? (collections_list() ? ' <span class="count">' . count(collections_list()) . '</span>' : '') : admin_nav_badges($counts[$t === 'site' ? 'site' : $t] ?? []));
         $h .= '<a class="pb-w" href="' . $e($tab($t)) . '" data-pb-tab="' . $t . '"><span>' . $e($label) . '</span><span class="pb-b" data-b="' . $t . '">' . $badges . '</span></a>';
     }
-    if (passkeys_unusable_reason() === '') $h .= '<a class="pb-w" href="' . $e($inAdmin ? '#pair' : $admBase . '#pair') . '" data-pair="1"><span>Pair</span><span class="pb-b"></span></a>';   // (one press: the code for another device; from the gallery page it opens the admin, which starts it)
+    if (passkeys_unusable_reason() === '') $h .= '<a class="pb-w" href="' . $e($inAdmin ? '#pair' : $admBase . '#pair') . '" data-pair="1"><span>Sign-in code</span><span class="pb-b"></span></a>';   // (one press: the code for another device; from the gallery page it opens the admin, which starts it)
     $h .= '<div class="pb-lab">Folders</div>' . $node('', 'Root', 0) . '</div></div>';
     return $h . '<script nonce="' . csp_nonce() . '">window.galleryFolderLock=window.galleryFolderLock||function(b){location.href="?admin&folder="+encodeURIComponent(b.getAttribute("data-lock-path"))+"#settings"};</script><script nonce="' . csp_nonce() . '">(function(){var bar=document.getElementById("pb"),sheet=document.getElementById("pb-sheet"),btn=document.getElementById("pb-menu");if(!bar||!sheet||!btn)return;'
         . 'var admin=bar.getAttribute("data-context")==="admin",loaded=0,busy=false,stale=false,sBusy=false;'
@@ -23579,7 +23579,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     <a href="#changes" data-tab="changes" class="side-link">Changes<?= admin_nav_badges($navCounts['changes']) ?></a>
   <?php endif; ?>
   <a href="#site" data-tab="site" class="side-link">Settings<?= admin_nav_badges($navCounts['site']) ?></a>
-  <?php if (passkeys_unusable_reason() === ''): ?><a href="#pair" data-pair="1" class="side-link">Pair</a><?php endif; // (one press: Confirm it's you, then the code that signs in another device; see __pairNow) ?>
+  <?php if (passkeys_unusable_reason() === ''): ?><a href="#pair" data-pair="1" class="side-link">Sign-in code</a><?php endif; // (one press: Confirm it's you, then the code that signs in another device; see __pairNow) ?>
   </div>
   <details class="admin-folders" open>
     <summary>Folders <span class="here">&middot; <?= htmlspecialchars($folderLabel, ENT_QUOTES, 'UTF-8') ?></span></summary>
@@ -23880,9 +23880,9 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     var prev = document.activeElement, timer = null, open = true;
     var ov = document.createElement('div'); ov.className = 'pair-ov';
     var dlg = document.createElement('div'); dlg.className = 'pair-dlg'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-labelledby', 'pair-title'); dlg.tabIndex = -1;
-    // (two devices, in the thin line of the sign-in page's drawing: a phone and a screen, with the code passing between them)
-    dlg.innerHTML = '<svg class="pair-art" viewBox="0 0 96 48" aria-hidden="true"><rect x="8" y="6" width="20" height="36" rx="4"/><path d="M15 37h6"/><rect x="56" y="9" width="32" height="21" rx="2.5"/><path d="M50 36h44l-3 4H53z"/><circle cx="37" cy="24" r="1.2"/><circle cx="42" cy="24" r="1.2"/><circle cx="47" cy="24" r="1.2"/></svg>'
-      + '<h2 id="pair-title">Pair</h2><p class="pair-say" role="status" aria-live="polite"></p><output class="pair-digits" hidden></output><p class="pair-left" hidden></p>'
+    // (a phone showing a code, in the thin line of the sign-in page's drawing: six dots in two threes, as the code is written)
+    dlg.innerHTML = '<svg class="pair-art" viewBox="0 0 96 48" aria-hidden="true"><rect x="34" y="3" width="28" height="42" rx="5"/><path d="M44 40h8"/><circle cx="39.4" cy="21" r="1.05"/><circle cx="42.4" cy="21" r="1.05"/><circle cx="45.4" cy="21" r="1.05"/><circle cx="50.6" cy="21" r="1.05"/><circle cx="53.6" cy="21" r="1.05"/><circle cx="56.6" cy="21" r="1.05"/></svg>'
+      + '<h2 id="pair-title">Sign-in code</h2><p class="pair-say" role="status" aria-live="polite"></p><output class="pair-digits" hidden></output><p class="pair-left" hidden></p>'
       + '<p class="pair-help">Type it into the other device\'s sign-in box. It signs that browser in once, for 4 hours.</p>'
       + '<div class="pair-btns"><button type="button" class="pair-new secondary" hidden>New code</button><button type="button" class="pair-end secondary" hidden>End it now</button><button type="button" class="pair-setup" hidden>Set up a passkey</button><button type="button" class="pair-close secondary">Close</button></div>';
     ov.appendChild(dlg); document.body.appendChild(ov);

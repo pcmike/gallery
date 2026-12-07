@@ -6096,7 +6096,7 @@ chdir($root); require $root . '/index.php'; return true;
         b.goto(BPK + "/?admin&classic=1&r=5#features", 2.0)
         pr_ = b.js("(() => { const a = document.querySelector('.admin-side a[data-pair]'); return a ? a.textContent.trim() : null; })()")
         b.js("document.querySelector('.admin-side a[data-pair]').click()"); b.drain(3.5)
-        ok(pr_ == "Pair" and b.js(CODE_SHOWN) and b.js("document.querySelector('.tab-panel[data-tab=features]').classList.contains('active')"), "[pair] the sidebar's Pair opens its dialog over the page you are on (the drawing, Confirm it's you, then the six digits), and the page behind stays where it was", str(pr_))
+        ok(pr_ == "Sign-in code" and b.js(CODE_SHOWN) and b.js("document.querySelector('.tab-panel[data-tab=features]').classList.contains('active')"), "[pair] the sidebar's Sign-in code opens its dialog over the page you are on (the drawing, Confirm it's you, then the six digits), and the page behind stays where it was", str(pr_))
         b.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}); b.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}); b.drain(0.3)
         ok(b.js("!document.querySelector('.pair-ov')"), "[pair] ...Escape closes it")
         b.goto(BPK + "/?admin&shell=1", 3.0)

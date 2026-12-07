@@ -43,7 +43,7 @@
     <a href="#changes" data-tab="changes" class="side-link">Changes<?= admin_nav_badges($navCounts['changes']) ?></a>
   <?php endif; ?>
   <a href="#site" data-tab="site" class="side-link">Settings<?= admin_nav_badges($navCounts['site']) ?></a>
-  <?php if (passkeys_unusable_reason() === ''): ?><a href="#pair" data-pair="1" class="side-link">Pair</a><?php endif; // (one press: Confirm it's you, then the code that signs in another device; see __pairNow) ?>
+  <?php if (passkeys_unusable_reason() === ''): ?><a href="#pair" data-pair="1" class="side-link">Sign-in code</a><?php endif; // (one press: Confirm it's you, then the code that signs in another device; see __pairNow) ?>
   </div>
   <details class="admin-folders" open>
     <summary>Folders <span class="here">&middot; <?= htmlspecialchars($folderLabel, ENT_QUOTES, 'UTF-8') ?></span></summary>
