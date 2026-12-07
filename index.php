@@ -23884,7 +23884,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
   // Pair (the sidebar, the phone's Menu, the shell): one press makes the code for another device. The Settings tab is shown here (not through
   // adminGoTo, which in the shell's frame would load the page again), the passkey row is opened and its button pressed, in the same press, so
   // the device asks Confirm it's you at once. True when the row is on this page.
-  window.__pairNow = function () {
+  window.__pairNow = function (cameFrom) {   // (cameFrom: the window was opened by the icon on the gallery page, which brought you here: closing it takes you back there)
     if (!window.__pkMakeCode) return false;
     var prev = document.activeElement, timer = null, open = true;
     var ov = document.createElement('div'); ov.className = 'pair-ov';
@@ -23899,7 +23899,11 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     var bNew = dlg.querySelector('.pair-new'), bEnd = dlg.querySelector('.pair-end'), bSetup = dlg.querySelector('.pair-setup');
     var poll = null;
     function stop() { if (timer) { clearInterval(timer); timer = null; } if (poll) { clearInterval(poll); poll = null; } }
-    function close() { if (!open) return; open = false; stop(); ov.remove(); document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) try { prev.focus(); } catch (e) {} }
+    function close() {
+      if (!open) return; open = false; stop(); ov.remove(); document.removeEventListener('keydown', onKey, true);
+      if (cameFrom && history.length > 1) { history.back(); return; }   // (back to the gallery page you were on, where you were on it)
+      if (prev && prev.focus) try { prev.focus(); } catch (e) {}
+    }
     function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
     function ended(text) { stop(); dig.classList.add('ended'); dig.textContent = '— — —'; left.textContent = text; bEnd.hidden = true; bNew.hidden = false; }
     function make() {
@@ -23924,7 +23928,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     }
     bNew.addEventListener('click', make);
     bEnd.addEventListener('click', function () { window.__pkEndCode().then(function () { ended('Ended.'); }).catch(function () { ended('Ended here; it ends by itself in a few seconds.'); }); });
-    bSetup.addEventListener('click', function () { close(); adminGoTo('site', 'pk-row'); });
+    bSetup.addEventListener('click', function () { cameFrom = false; close(); adminGoTo('site', 'pk-row'); });   // (setting up a passkey is done here: this page stays)
     dlg.querySelector('.pair-close').addEventListener('click', close);
     ov.addEventListener('mousedown', function (e) { if (e.target === ov) close(); });
     document.addEventListener('keydown', onKey, true);
@@ -23932,7 +23936,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     make();
     return true;
   };
-  if (window.__pairOnLoad) window.addEventListener('load', function () { window.__pairOnLoad = 0; setTimeout(window.__pairNow, 200); });   // (Pair from another page: started once this page is ready)
+  if (window.__pairOnLoad) window.addEventListener('load', function () { window.__pairOnLoad = 0; setTimeout(function () { window.__pairNow(document.referrer.indexOf(location.origin + '/') === 0); }, 200); });   // (Pair from another page: started once this page is ready)
   document.addEventListener('click', function (ev) {
     var a = ev.target.closest ? ev.target.closest('[data-pair]') : null; if (!a || !document.getElementById('pk-code')) return;
     ev.preventDefault();
