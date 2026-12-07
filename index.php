@@ -71,6 +71,7 @@ if (PHP_VERSION_ID < 80300) {
 // Never let a browser second-guess a declared content type: a photo is an
 // image and a page is a page, whatever bytes a file happens to contain.
 header('X-Content-Type-Options: nosniff');
+header_register_callback('csp_apply');   // (every page says which scripts may run: see csp_apply)
 
 // Nothing here is for a stranger to read: no PHP version in a header, and a problem is written to the server's error log, never printed
 // into the page (a printed one names folders on the server). An error nobody caught ends as a plain 500, not PHP's own page.
@@ -4618,6 +4619,40 @@ function login_throttle_record_success($rootDir, $realm, $ip) {
     });
 }
 
+/**
+ * The script policy. Every page the gallery makes says, in a Content-Security-Policy header, that the only scripts that may run are the ones
+ * it wrote itself, each carrying this request's random mark (csp_nonce, on every <script> tag), and the map library from its one address
+ * (cdnjs, checked by its hash besides). No attribute script (onclick=...), no plugin, no other base address. So if text a visitor or a file
+ * name chose ever slipped into a page unescaped, a script in it would not run: a second wall behind the escaping. Styles are left as they are
+ * (a style can't run code). Added to whatever the page already says (frame-ancestors and the rest), for HTML only: pictures, files and JSON
+ * are not pages.
+ */
+function csp_nonce() {
+    static $n = null;
+    if ($n === null) $n = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
+    return $n;
+}
+
+function csp_script_policy() {
+    return "script-src 'nonce-" . csp_nonce() . "' https://cdnjs.cloudflare.com";
+}
+
+function csp_apply() {
+    $ct = null; $csp = null;
+    foreach (headers_list() as $h) {
+        if (stripos($h, 'Content-Type:') === 0) $ct = strtolower(trim(substr($h, 13)));
+        elseif (stripos($h, 'Content-Security-Policy:') === 0) $csp = trim(substr($h, 24));
+    }
+    if ($ct !== null && strpos($ct, 'text/html') !== 0) return;   // (not a page)
+    $have = []; foreach (explode(';', (string) $csp) as $d) { $w = strtolower(strtok(trim($d), ' ') ?: ''); if ($w !== '') $have[$w] = true; }
+    $add = [];
+    if (!isset($have['script-src'])) $add[] = csp_script_policy();
+    if (!isset($have['object-src'])) $add[] = "object-src 'none'";
+    if (!isset($have['base-uri'])) $add[] = "base-uri 'none'";
+    if (!$add) return;
+    header('Content-Security-Policy: ' . ($csp !== null && $csp !== '' ? rtrim($csp, '; ') . '; ' : '') . implode('; ', $add));
+}
+
 /** Headers for every admin and sign-in response: it can't be put in
  *  someone else's frame (clickjacking a "Hide folder" button), must never
  *  be cached (it lists everything, hidden items included), and its forms
@@ -6671,14 +6706,15 @@ function render_login_page($heading, $blurb, $error = '') {
           // THE OWNER'S DECISION (2026-11-17, audit group 15, H-22): this page is made like the owner's other one (pcmike.net/dp/a): nothing on it
           // says what it is, so there is no label, no heading, no button and no aria- names, and a screen reader is not helped here on purpose.
           // An audit will flag it; it is not to be "fixed". ?>
-    <input type="text" class="lens" id="lens" name="lens" readonly onfocus="this.removeAttribute('readonly');" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" autofocus required
+    <input type="text" class="lens" id="lens" name="lens" readonly autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" autofocus required
            data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
     <?php // The passkey: a key drawn in the box's left edge, shown by the script only where this browser and this server can use passkeys (the owner's
           // choice, 2026-11-29: a browser that offers no suggestions, such as a car's, needs something to press). Nothing else on the page changes. ?>
     <button type="button" class="pk-key" id="pk-key" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="12" r="4"/><path d="M11.5 12H21M17.5 12v3M20.5 12v2.5"/></svg></button>
   </form>
 </div>
-<script>
+<script nonce="<?= csp_nonce() ?>">
+(function () { var l = document.getElementById('lens'); if (!l) return; var u = function () { l.removeAttribute('readonly'); }; l.addEventListener('focus', u); if (document.activeElement === l) u(); })();   // (read-only until it is focused, so no password manager fills it on its own)
   (function () {
     var box = document.getElementById('lens');
     // Where the browser can't draw text as dots, showing what is typed would be worse than a manager's pop-up: use a real password box.
@@ -7684,7 +7720,7 @@ function render_link_preview_banner($l, $dir, $files) {
         . '<button type="button" class="lp-more" aria-expanded="false" aria-controls="lp-panel">What\'s included ' . ui_icon('chev-down') . '</button>'
         . '<a class="lp-exit" href="?exitpreview">Exit preview</a></div>'
         . '<div class="lp-panel" id="lp-panel" hidden><h3>What this link includes</h3><ul>' . implode('', $items) . '</ul><p class="lp-note">Pressing Exit preview ends the preview and takes you back to the Shares tab.</p></div></div>'
-        . '<script>(function(){var b=document.querySelector("#link-preview .lp-more"),p=document.getElementById("lp-panel");if(!b||!p)return;b.addEventListener("click",function(){var o=p.hidden;p.hidden=!o;b.setAttribute("aria-expanded",o?"true":"false");});})();</script>';
+        . '<script nonce="' . csp_nonce() . '">(function(){var b=document.querySelector("#link-preview .lp-more"),p=document.getElementById("lp-panel");if(!b||!p)return;b.addEventListener("click",function(){var o=p.hidden;p.hidden=!o;b.setAttribute("aria-expanded",o?"true":"false");});})();</script>';
 }
 
 /** Whether a link shows the "expires on" line at the top of the gallery: its own choice, else the site setting; never when it has no end date. */
@@ -8300,7 +8336,7 @@ function link_standalone_head($title, $picture = '') {   // ($picture: the addre
     header('Cache-Control: no-store');
     header('X-Robots-Tag: noindex, nofollow');
     header('Referrer-Policy: no-referrer');
-    header("Content-Security-Policy: default-src 'none'; " . ($picture !== '' ? "img-src 'self'; " : '') . "style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    header("Content-Security-Policy: default-src 'none'; " . ($picture !== '' ? "img-src 'self'; " : '') . "style-src 'unsafe-inline'; " . csp_script_policy() . "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");   // (its scripts carry the page's mark: csp_nonce)
     $t = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
     $og = $picture === '' ? '' : '<meta property="og:image" content="' . htmlspecialchars(current_base_url() . '/' . $picture, ENT_QUOTES, 'UTF-8') . '"><meta name="twitter:card" content="summary_large_image">';
     return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"><title>' . $t . '</title>'
@@ -8366,7 +8402,7 @@ function render_link_open_page($l, $dir) {
     if ((int) ($l['endsAt'] ?? 0) > 0) {
         $ts = (int) $l['endsAt'];
         echo '<div class="small">This link works until <span id="until" data-ts="' . $ts . '">' . htmlspecialchars(gmdate('D, M j, Y g:i a', $ts) . ' UTC', ENT_QUOTES, 'UTF-8') . '</span>.</div>'
-           . '<script>(function(){var s=document.getElementById("until");var d=new Date(+s.getAttribute("data-ts")*1000);if(isNaN(d))return;'
+           . '<script nonce="' . csp_nonce() . '">(function(){var s=document.getElementById("until");var d=new Date(+s.getAttribute("data-ts")*1000);if(isNaN(d))return;'
            . 's.textContent=d.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})+" at "+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});})();</script>';
     }
     echo '</div></body></html>';
@@ -8392,7 +8428,7 @@ function render_lockout_page($heading, $text, $seconds) {
         . '<p id="lock-line" role="timer">Try again in <strong id="lock-secs" style="color:#fff;font-variant-numeric:tabular-nums">' . $clock . '</strong></p>'
         . '<a class="big" id="lock-again" href="" style="display:none;align-items:center;justify-content:center;text-decoration:none">Try again</a>'
         . '<noscript><a class="big" href="" style="display:flex;align-items:center;justify-content:center;text-decoration:none">Try again</a></noscript>'
-        . '<script>(function(){var end=Date.now()+' . $seconds . '*1000,e=document.getElementById("lock-secs"),l=document.getElementById("lock-line"),b=document.getElementById("lock-again");'
+        . '<script nonce="' . csp_nonce() . '">(function(){var end=Date.now()+' . $seconds . '*1000,e=document.getElementById("lock-secs"),l=document.getElementById("lock-line"),b=document.getElementById("lock-again");'
         . 'function tick(){var n=Math.max(0,Math.ceil((end-Date.now())/1000));e.textContent=Math.floor(n/60)+":"+("0"+n%60).slice(-2);'
         . 'if(n>0){setTimeout(tick,250);return}l.textContent="You can try again now.";b.style.display="flex";setTimeout(function(){location.assign(location.href)},1500)}tick()})();</script>'
         . '</div></body></html>';
@@ -9248,7 +9284,7 @@ function render_leaflet_map($points, $legend, $mapId, $heightCss, $loadLibrary, 
 ?>
 <?php if ($loadLibrary && !$lazy): ?>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+<script nonce="<?= csp_nonce() ?>" src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
 <?php endif; ?>
 <div id="<?= htmlspecialchars($mapId, ENT_QUOTES, 'UTF-8') ?>" style="height:<?= htmlspecialchars($heightCss, ENT_QUOTES, 'UTF-8') ?>; border-radius:10px;"></div>
 <?php if (!empty($legend)): ?>
@@ -9258,7 +9294,7 @@ function render_leaflet_map($points, $legend, $mapId, $heightCss, $loadLibrary, 
   <?php endforeach; ?>
 </div>
 <?php endif; ?>
-<script>
+<script nonce="<?= csp_nonce() ?>">
 (function () {
   var clusters = <?= $clustersJson ?>;
   var mapEl = document.getElementById('<?= htmlspecialchars($mapId, ENT_QUOTES, 'UTF-8') ?>');
@@ -11323,7 +11359,7 @@ function render_admin_folder_nav($files, $currentFolder) {
     if (!AUTO_GROUP_BY_FOLDER) {   // folders that exist but are not shown (Show subfolders is off): listed greyed, so they are not a surprise
         [$hiddenFolders] = hidden_subfolders_summary($GLOBALS['dir'], $GLOBALS['mediaExtensions'] ?? []);
         foreach ($hiddenFolders as $hf) $hiddenHtml .= '<li class="hidden-folder" title="Not shown: Show subfolders is off"><span class="fname">' . htmlspecialchars($hf['name'], ENT_QUOTES, 'UTF-8') . '</span><span class="fcount">' . (int) $hf['count'] . '</span><span class="ftag">hidden</span></li>';
-        if ($hiddenHtml !== '') $hiddenHtml .= '<li class="hidden-note">Subfolders are off. <a href="#site" onclick="return adminGoTo(\'site\', \'setting-AUTO_GROUP_BY_FOLDER\');">Show subfolders</a></li>';
+        if ($hiddenHtml !== '') $hiddenHtml .= '<li class="hidden-note">Subfolders are off. <a href="#site" data-admin-go="site" data-admin-at="setting-AUTO_GROUP_BY_FOLDER">Show subfolders</a></li>';
     }
     return '<nav class="admin-folder-nav" aria-label="Folders"><ul class="ftree"><li>' . $link('', 'Root', '?admin') . '</li>' . $branch('') . $hiddenHtml . '</ul></nav>';
 }
@@ -13697,7 +13733,7 @@ function render_admin_hidden_panel($data, $csrfToken = '') {
       <div class="lock-outside-text" hidden><strong>Private is locked.</strong> These photos live outside the gallery's own address, so only the gallery can send them.</div>
       <div class="lock-result" data-lock-detail></div>
       <button type="button" class="secondary lock-recheck" hidden>Check again</button>
-      <p class="lock-fix-go" data-lock-rules-panel hidden><button type="button" class="secondary lock-go" onclick="return adminGoToRules();">Fix this: the web server rules &rarr;</button> <span class="muted">One block for nginx and one for Apache, in Settings &rarr; Server setup.</span></p>
+      <p class="lock-fix-go" data-lock-rules-panel hidden><button type="button" class="secondary lock-go" data-admin-rules="1">Fix this: the web server rules &rarr;</button> <span class="muted">One block for nginx and one for Apache, in Settings &rarr; Server setup.</span></p>
     </div>
 <?php endif; ?>
     <section class="panel ed-panel" id="ed-panel">
@@ -14097,12 +14133,12 @@ function render_admin_locations_section($itemsHere, $csrfToken, $adminFolderPath
     $locOn = $locFlag['on'] && ENABLE_PHOTO_LOCATION;
 ?>
     <h3 class="subhead">Media metadata</h3>
-    <?php $infoJump = !INFO_PANEL ? ' (the info panel is off for the whole gallery, in <a href="#site" onclick="return adminGoTo(\'site\', \'setting-INFO_PANEL\');">Settings</a>)' : ''; ?>
+    <?php $infoJump = !INFO_PANEL ? ' (the info panel is off for the whole gallery, in <a href="#site" data-admin-go="site" data-admin-at="setting-INFO_PANEL">Settings</a>)' : ''; ?>
     <div class="info-under<?= INFO_PANEL ? '' : ' no-info' ?>" id="info-under">
       <?php render_admin_instant_toggle($csrfToken, 'toggle_media_info', 'info', $infoFlag['on'], $isRoot ? 'Show media info to visitors at the root' : 'Show media info to visitors for this folder', '', $infoJump, '', !$isRoot && $infoFlag['own'] === null); render_admin_flag_source($csrfToken, 'toggle_media_info', 'info', $infoFlag, $isRoot, $dir, $isRoot ? null : folder_flag_inherited($dir, $adminFolderPath, 'mediaInfo')['on']); ?>
       <p class="hint">The viewer gets an info panel for each photo or video here (what the file says about itself: camera, when it was taken, its size, and whatever else is switched on in Settings, under Media metadata). A position or a time zone shows only where the photo's location does.</p>
     </div>
-    <?php $locJump = !ENABLE_PHOTO_LOCATION ? ' (locations are off for the whole gallery, in <a href="#site" onclick="return adminGoTo(\'site\', \'setting-ENABLE_PHOTO_LOCATION\');">Settings</a>)' : '';
+    <?php $locJump = !ENABLE_PHOTO_LOCATION ? ' (locations are off for the whole gallery, in <a href="#site" data-admin-go="site" data-admin-at="setting-ENABLE_PHOTO_LOCATION">Settings</a>)' : '';
           render_admin_instant_toggle($csrfToken, 'toggle_location_enabled', 'enabled', $locFlag['on'], $isRoot ? 'Show photo locations to visitors at the root' : 'Show photo locations to visitors for this folder', $locWarn, $locJump, '', !$isRoot && $locFlag['own'] === null);
           render_admin_flag_source($csrfToken, 'toggle_location_enabled', 'enabled', $locFlag, $isRoot, $dir, $isRoot ? null : folder_flag_inherited($dir, $adminFolderPath, 'locationEnabled')['on']); ?>
     <div class="loc-group">
@@ -14116,7 +14152,7 @@ function render_admin_locations_section($itemsHere, $csrfToken, $adminFolderPath
     <?php endif; ?>
     <div class="map-under<?= $locOn ? '' : ' no-loc' ?>" id="map-under"<?= ENABLE_PHOTO_LOCATION ? '' : ' data-global-off="1"' ?>>
       <?php if (!ENABLE_PHOTO_LOCATION): ?>
-      <p class="warn-note map-loc-note">Locations are off for the whole gallery, so nothing shows on a map yet. Turn on <strong>Allow photo locations</strong> in <a href="#site" onclick="return adminGoTo('site', 'setting-ENABLE_PHOTO_LOCATION');">Settings</a>; each folder and photo still has its own switch.</p>
+      <p class="warn-note map-loc-note">Locations are off for the whole gallery, so nothing shows on a map yet. Turn on <strong>Allow photo locations</strong> in <a href="#site" data-admin-go="site" data-admin-at="setting-ENABLE_PHOTO_LOCATION">Settings</a>; each folder and photo still has its own switch.</p>
       <?php else: ?>
       <p class="warn-note map-loc-note">Locations are off for this folder, so its map has nothing to show. A photo you set to show its location on its own still appears.</p>
       <?php endif; ?>
@@ -14238,7 +14274,7 @@ function ui_segmented_site($name, $options, $siteValue, $current, $label = '') {
     }
     // The line that says where the choice comes from: Settings while the folder has none of its own (the dashed button), or its own choice. The page flips it as a button is pressed.
     $own = (string) $current !== '';
-    $out .= '</div><p class="hint seg-src" data-own="' . ($own ? '1' : '0') . '"><span class="src-follow">Taken from <a href="#site" onclick="return adminGoTo(\'site\', \'setting-FOLDER_DISPLAY_MODE\');">Settings</a>.</span><span class="src-own">This folder\'s own choice. The dashed button is what Settings says: press it to follow Settings again.</span></p>';
+    $out .= '</div><p class="hint seg-src" data-own="' . ($own ? '1' : '0') . '"><span class="src-follow">Taken from <a href="#site" data-admin-go="site" data-admin-at="setting-FOLDER_DISPLAY_MODE">Settings</a>.</span><span class="src-own">This folder\'s own choice. The dashed button is what Settings says: press it to follow Settings again.</span></p>';
     return $out;
 }
 
@@ -15908,7 +15944,7 @@ function render_admin_collections_section($dir, $files, $parentPath, $csrfToken)
       <?php endforeach; ?>
     </ul>
     <?php endif; ?>
-    <form class="cm-new" method="post" onsubmit="return false;">
+    <form class="cm-new" method="post" data-no-submit="1">
       <input type="text" name="title" maxlength="<?= text_limit('name') ?>" data-count="<?= text_limit('name') ?>" placeholder="Name of the new collection" aria-label="Name of the new collection">
       <button type="submit" class="primary">New collection</button>
       <span class="rowstate" role="status" aria-live="polite"></span>
@@ -15996,7 +16032,7 @@ function render_admin_collections_overview($dir, $files, $csrfToken) {
     <h2 class="section-title">Collections</h2>
     <p class="hint" style="margin:0 0 6px">Hand-picked sets that show up as cards. Everything here is a view of folders and photos that stay where they are.</p>
     <div class="cm-section cm-tabnew" data-csrf="<?= $csrfToken ?>" data-parent="">
-      <form class="cm-new" method="post" onsubmit="return false;">
+      <form class="cm-new" method="post" data-no-submit="1">
         <input type="text" name="title" maxlength="<?= text_limit('name') ?>" data-count="<?= text_limit('name') ?>" placeholder="Name of the new collection" aria-label="Name of the new collection">
         <button type="submit" class="primary">New collection</button>
         <span class="rowstate" role="status" aria-live="polite"></span>
@@ -16966,9 +17002,10 @@ KIT_CSS;
   function result(card, j, d) {
     var urls = j.urls || {}, url = pretty && urls.short ? urls.short : (urls.long || '');
     var opensText = d.maxOpens > 0 ? (d.maxOpens === 1 ? 'just one browser' : 'up to ' + d.maxOpens + ' browsers') : 'as many browsers as they like';
-    card.innerHTML = '<h3 class="gs-title">Link made for ' + esc(d.label) + '</h3><div class="gs-body"><input type="text" class="gs-url" readonly value="' + esc(url) + '" aria-label="The link" onfocus="this.select()"><div class="gs-mount"></div>'
+    card.innerHTML = '<h3 class="gs-title">Link made for ' + esc(d.label) + '</h3><div class="gs-body"><input type="text" class="gs-url" readonly value="' + esc(url) + '" aria-label="The link"><div class="gs-mount"></div>'
       + (j.text && j.text.indexOf('is taken') > -1 ? '<p class="gs-fine">' + esc(j.text) + '</p>' : '') + '<p class="gs-fine">' + (d.endsAt > 0 ? 'Ends ' + esc(when(d.endsAt - Math.floor(Date.now() / 1000))) + ' · ' : 'No end date · ') + opensText + '. You can copy it again any time from the Shares tab.</p></div>'
       + '<div class="gs-acts"><a class="gs-btn" href="' + esc((cfg.admin || '?admin') + '#links') + '">Open Shares</a><button type="button" class="gs-btn gs-primary" data-gs="done">Done</button></div>';
+    { const u = card.querySelector('.gs-url'); if (u) u.addEventListener('focus', function () { u.select(); }); }   // (the link is selected when the box is focused: no onfocus in the markup, the page's script policy runs none)
     mount(card.querySelector('.gs-mount'), { url: function () { return card.querySelector('.gs-url').value; }, name: d.label, copy: true });
     card.querySelector('.gs-url').select();
     card.addEventListener('click', function (e) { var b = e.target.closest ? e.target.closest('[data-gs=done]') : null; if (b) closeModal(); });
@@ -16981,7 +17018,7 @@ KIT_CSS;
   }, true);
   window.GalleryShare = { qr: qrEncode, canvas: qrCanvas, mount: mount, large: showLarge, quick: quick, say: say, copyText: copyText, tidy: tidy, draftKey: draftKey };
 KIT_JS;
-    return '<style>' . $css . '</style><script>window.__shareCfg = ' . json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP) . ';(function () {' . "\n" . $js . "\n" . '})();</script>';
+    return '<style>' . $css . '</style><script nonce="' . csp_nonce() . '">window.__shareCfg = ' . json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP) . ';(function () {' . "\n" . $js . "\n" . '})();</script>';
 }
 // KIT-END
 
@@ -17098,7 +17135,7 @@ function render_admin_links_panel($csrfToken, $dir, $files) {
         <div class="sl-warn"><?= ui_icon('warn') ?><div><strong>Visitors may all look like one address.</strong> <?= $esc($proxyHint) ?> Until then, a few wrong addresses tried by one person would pause everyone, because they are all counted together. It is the proxy setting in Settings (<em>Where visitors' IP addresses come from</em>).</div></div>
       <?php endif; ?>
       <?php if (!ENABLE_SHARE_LINKS): ?>
-        <div class="sl-off">Share links are switched off, so none of these work. Turn on <a href="#site" onclick="return adminGoTo('site', 'setting-ENABLE_SHARE_LINKS');"><em>Allow share links</em> in Settings</a>.</div>
+        <div class="sl-off">Share links are switched off, so none of these work. Turn on <a href="#site" data-admin-go="site" data-admin-at="setting-ENABLE_SHARE_LINKS"><em>Allow share links</em> in Settings</a>.</div>
       <?php endif; ?>
       <?php if (($previewOpen = preview_cookie_link()) !== null): ?>
         <div class="sl-prevnote"><?= ui_icon('eye') ?><div><strong>A preview of &ldquo;<?= $esc($previewOpen['label']) ?>&rdquo; is open in this browser.</strong> The gallery's own pages here show that link's view until you end it (the admin pages stay yours). <a href="?exitpreview">End preview</a></div></div>
@@ -19310,7 +19347,7 @@ function render_admin_visits_panel($csrfToken, $dir, $files) {
         <div class="sl-warn"><?= ui_icon('warn') ?><div><strong>Visitors may all look like one address.</strong> <?= $esc($proxyHint) ?> It is the proxy setting in Settings (<em>Where visitors' IP addresses come from</em>).</div></div>
       <?php endif; ?>
       <?php if (!LOG_PUBLIC_VISITS): ?>
-        <p class="muted vt-off">Logging visitors to the public address is off<?= $pubN > 0 ? ' (what was logged stays here until you trim it)' : '' ?>. <a href="#site" onclick="return adminGoTo('site', 'setting-LOG_PUBLIC_VISITS');">Turn it on in Settings</a>.</p>
+        <p class="muted vt-off">Logging visitors to the public address is off<?= $pubN > 0 ? ' (what was logged stays here until you trim it)' : '' ?>. <a href="#site" data-admin-go="site" data-admin-at="setting-LOG_PUBLIC_VISITS">Turn it on in Settings</a>.</p>
       <?php endif; ?>
       <p class="muted vt-sum"><?= $summary ?></p>
       <div class="vt-top">
@@ -19678,7 +19715,7 @@ function health_checks($dir, $files) {
         $add('Your photos', 'warn', $hn === 1 ? '1 photo is held back' : $hn . ' photos are held back',
             $hn === 1 ? 'A private photo, ' . $hFrom . ', went missing from ' . $hFolder . ' and a new file, ' . basename($firstHeld) . ', appeared. Visitors cannot see it until you decide.'
                       : 'Private photos went missing and new files of the same size appeared (the first is ' . basename($firstHeld) . ' in ' . $hFolder . '). Visitors cannot see them until you decide.',
-            null, changes_tab_wanted() ? '<a class="health-more" href="#changes" onclick="return adminGoTo(\'changes\');">&rarr; Changes</a>' : '<a class="health-more" href="?folder=' . rawurlencode(dirname($firstHeld) === '.' ? '' : dirname($firstHeld)) . '&amp;held=1">&rarr; Open the folder</a>');
+            null, changes_tab_wanted() ? '<a class="health-more" href="#changes" data-admin-go="changes">&rarr; Changes</a>' : '<a class="health-more" href="?folder=' . rawurlencode(dirname($firstHeld) === '.' ? '' : dirname($firstHeld)) . '&amp;held=1">&rarr; Open the folder</a>');
     }
 
     // --- where the gallery's folders live
@@ -20650,7 +20687,7 @@ function health_headsups($dir, $files) {
         $n = count($inactive);
         $out[] = ['label' => $n === 1 ? 'The notes file ' . $inactive[0] . ' isn\'t active' : $n . ' notes files aren\'t active (' . implode(', ', array_slice($inactive, 0, 3)) . ($n > 3 ? ' …' : '') . ')',
             'detail' => 'A notes file needs {gallery} as its very first line to be used by the gallery.',
-            'html' => $btn('→ Notes', 'onclick="return adminGoTo(\'notes\');"')];
+            'html' => $btn('→ Notes', 'data-admin-go="notes"')];
     }
     return $out;
 }
@@ -20697,7 +20734,7 @@ function render_admin_health_panel() {
           <?php foreach ($items as [, $status, $label, $detail, $rowLink, $rowHtml, $rowHow]): $isLoud = $status === 'bad' || $status === 'warn'; ?>
             <div class="health-row health-<?= $esc($status) ?> <?= $isLoud ? 'loud' : 'quiet' ?><?= $status === 'opt' ? ' optional' : ($status === 'heads' ? ' heads' : '') ?>">
               <span class="health-mark <?= $status === 'ok' ? 'ok-text' : ($status === 'bad' ? 'warn-text' : ($status === 'warn' ? 'note-text' : ($status === 'heads' ? 'heads-mark' : 'muted'))) ?>"><?= isset($mark[$status]) ? ui_icon($mark[$status]) : ($status === 'opt' ? '&#9675;' : ($status === 'heads' ? '!' : '&bull;')) ?></span>
-              <div><div class="health-label"><?= $esc($label) ?></div><?php if ($detail !== ''): ?><div class="health-detail"><?= $esc($detail) ?><?php if ($rowLink): ?> <a href="#<?= $esc($rowLink[0]) ?>" onclick="return adminGoTo('<?= $esc($rowLink[0]) ?>', '<?= $esc($rowLink[1]) ?>');"><?= $esc($rowLink[2]) ?></a><?php endif; ?></div><?php endif; ?><?= (string) $rowHtml ?><?= $rowHow ? health_how_html($rowHow) : '' ?></div>
+              <div><div class="health-label"><?= $esc($label) ?></div><?php if ($detail !== ''): ?><div class="health-detail"><?= $esc($detail) ?><?php if ($rowLink): ?> <a href="#<?= $esc($rowLink[0]) ?>" data-admin-go="<?= $esc($rowLink[0]) ?>" data-admin-at="<?= $esc($rowLink[1]) ?>"><?= $esc($rowLink[2]) ?></a><?php endif; ?></div><?php endif; ?><?= (string) $rowHtml ?><?= $rowHow ? health_how_html($rowHow) : '' ?></div>
             </div>
           <?php endforeach; ?>
         </div>
@@ -20707,7 +20744,7 @@ function render_admin_health_panel() {
         <?php foreach (array_merge([['lock', 'Private photos can\'t be fetched by their address'], ['tidy', 'Tidy addresses'], ['accel', 'nginx internal redirect']], ENABLE_SHARE_LINKS ? [['sharetidy', 'Tidy share addresses']] : [], is_file(visitlog_path()) ? [['visitlog', 'The visitor log can\'t be fetched by its address']] : [], backup_find() !== null ? [['backupfile', 'The backup can\'t be fetched by its address']] : [], is_file(__DIR__ . '/.gallery-stats.sqlite') ? [['statsfile', 'The view counts can\'t be fetched by their address']] : []) as [$key, $label]): ?>
           <div class="health-row health-info quiet pending" data-health-row="<?= $key ?>"<?= ($key === 'lock' && !empty($GLOBALS['__lock_probe']['anyPrivate'])) ? '' : ' data-optional="1"' ?>>
             <span class="health-mark muted">&bull;</span>
-            <div><div class="health-label"><?= $esc($label) ?></div><div class="health-detail" data-health="<?= $key ?>">Checking&hellip;</div><?php if (in_array($key, ['tidy', 'sharetidy', 'accel'], true)): ?><a class="health-more" href="#site" onclick="return adminGoToRules();">&rarr; Web server rules</a><?php endif; ?><?php if ($key === 'visitlog' || $key === 'backupfile' || $key === 'statsfile') echo health_how_html(health_how_gallery_files(), $key, true); ?></div>
+            <div><div class="health-label"><?= $esc($label) ?></div><div class="health-detail" data-health="<?= $key ?>">Checking&hellip;</div><?php if (in_array($key, ['tidy', 'sharetidy', 'accel'], true)): ?><a class="health-more" href="#site" data-admin-rules="1">&rarr; Web server rules</a><?php endif; ?><?php if ($key === 'visitlog' || $key === 'backupfile' || $key === 'statsfile') echo health_how_html(health_how_gallery_files(), $key, true); ?></div>
           </div>
         <?php endforeach; ?>
       </div>
@@ -20982,7 +21019,7 @@ function render_admin_features_panel($adminEdited, $adminHidden) {
     $fx = setting_effects($dir, $files);
     $root = gallery_root_href();
     $chip = function ($kind, $text) use ($e) { return '<span class="ft-chip ft-' . $kind . '">' . $e($text) . '</span>'; };
-    $goSetting = function ($label, $id) use ($e) { return '<button type="button" class="secondary" onclick="return adminGoTo(\'site\', \'' . $e($id) . '\');">' . $e($label) . '</button>'; };
+    $goSetting = function ($label, $id) use ($e) { return '<button type="button" class="secondary" data-admin-go="site" data-admin-at="' . $e($id) . '">' . $e($label) . '</button>'; };
     $row = function ($name, $chipHtml, $text, $btnHtml, $attr = '') use ($e) { return '<div class="ft-row"' . $attr . '><div class="ft-main"><div class="ft-name">' . $e($name) . ' ' . $chipHtml . '</div><div class="ft-text">' . $e($text) . '</div></div><div class="ft-act">' . $btnHtml . '</div></div>'; };
     $onOff = function ($on) use ($chip) { return $on ? $chip('on', 'On') : $chip('off', 'Off'); };
     $private = count($adminHidden['folders'] ?? []) + count($adminHidden['items'] ?? []);
@@ -21002,17 +21039,17 @@ function render_admin_features_panel($adminEdited, $adminHidden) {
       <?= $row('Media metadata', $onOff(INFO_PANEL), INFO_PANEL ? 'Folders can offer an info panel in the viewer: what a photo\'s file says about it (camera, when it was taken, its size, position and more), as far as the Metadata switches allow.' : 'An info panel in the viewer with what a photo\'s own file says about it: camera, when it was taken, its size and more. Switch it on in Settings, then in each folder that should have it.', $goSetting(INFO_PANEL ? 'Settings →' : 'Turn on →', 'setting-INFO_PANEL')) ?>
       <?= $row('Share links', $onOff(ENABLE_SHARE_LINKS), ENABLE_SHARE_LINKS ? ($links > 0 ? $links . ' link' . ($links === 1 ? '' : 's') . ' made.' : 'None made yet: press Share on a private folder, or press Select, tick photos and press Share….') : 'Temporary links that let someone see private photos, with a log of what they looked at.', $goSetting(ENABLE_SHARE_LINKS ? 'Settings →' : 'Turn on →', 'setting-ENABLE_SHARE_LINKS')) ?>
       <?php if (gallery_is_closed()): ?>
-      <?= $row('Visitor downloads', $chip('opt', 'Per link'), 'The gallery is closed, so strangers see nothing to download. Each share link has its own choice of whether its visitors may download.', '<button type="button" class="secondary" onclick="return adminGoTo(\'links\');">→ Shares</button>') ?>
+      <?= $row('Visitor downloads', $chip('opt', 'Per link'), 'The gallery is closed, so strangers see nothing to download. Each share link has its own choice of whether its visitors may download.', '<button type="button" class="secondary" data-admin-go="links">→ Shares</button>') ?>
       <?php else: ?>
-      <?= $row('Visitor downloads', !ENABLE_PUBLIC_DOWNLOAD ? $chip('off', 'Off') : $chip('on', 'On'), !ENABLE_PUBLIC_DOWNLOAD ? 'Visitors cannot download original photos. Switch it on in a folder\'s settings.' : 'Visitors can download the photos in the folders you switched on (never a ZIP).', '<button type="button" class="secondary" onclick="return adminGoTo(\'settings\');">Folder settings →</button>') ?>
+      <?= $row('Visitor downloads', !ENABLE_PUBLIC_DOWNLOAD ? $chip('off', 'Off') : $chip('on', 'On'), !ENABLE_PUBLIC_DOWNLOAD ? 'Visitors cannot download original photos. Switch it on in a folder\'s settings.' : 'Visitors can download the photos in the folders you switched on (never a ZIP).', '<button type="button" class="secondary" data-admin-go="settings">Folder settings →</button>') ?>
       <?php endif; ?>
       <?= $row('View counts and a visitor log', (TRACK_VIEWS || LOG_PUBLIC_VISITS) ? $chip('on', 'On') : $chip('off', 'Off'), (TRACK_VIEWS || LOG_PUBLIC_VISITS) ? 'Counting views' . (LOG_PUBLIC_VISITS ? ' and logging visitors to the public address.' : '.') : 'See how often photos are looked at, and by whom.', $goSetting((TRACK_VIEWS || LOG_PUBLIC_VISITS) ? 'Settings →' : 'Turn on →', 'setting-TRACK_VIEWS')) ?>
       <?= $row('Country lookup', $onOff(COUNTRY_LOOKUP), COUNTRY_LOOKUP ? (is_file(geo_db_path()) ? 'Saying which country each signed-in browser\'s addresses are in, from a file kept on this server.' : 'Switched on, but the country file is not here yet.') : 'Says which country a signed-in browser is used from, so a new country can be flagged. Downloads one small file.', $goSetting(COUNTRY_LOOKUP ? 'Settings →' : 'Turn on →', 'geo-row')) ?>
       <?php $pkWhy = passkeys_unusable_reason(); $pkN = passkeys_count(); ?>
       <?= $row('Passkeys', $pkWhy !== '' ? $chip('off', 'Not available') : $onOff($pkN > 0), $pkWhy !== '' ? 'Not available here: ' . $pkWhy . ' The password works as before.' : ($pkN > 0 ? $pkN . ' passkey' . ($pkN === 1 ? '' : 's') . '; Sign in with passkeys only is ' . (PASSKEYS_ONLY === true ? 'on.' : 'off' . ($pkN >= 2 ? ': with two, on two devices, it can safely be switched on.' : '.')) : 'Sign in with your fingerprint, face or the device\'s PIN instead of typing the password.'), $pkWhy !== '' ? '' : $goSetting($pkN > 0 ? 'Settings →' : 'Set up →', 'pk-row')) ?>
-      <?= $row('Notes', $inactive ? $chip('need', 'Needs setup') : ($mdActive ? $chip('on', 'On') : $chip('off', 'Not used')), $inactive ? (count($inactive) === 1 ? $inactive[0] . ' is not active: it is missing {gallery}.' : count($inactive) . ' notes files are not active: they are missing {gallery}.') : ($mdActive ? 'A notes page is in use.' : 'A notes.md with {gallery} on its first line puts words around your photos.'), '<button type="button" class="secondary" onclick="return adminGoTo(\'notes\');">' . ($inactive ? 'Fix it →' : 'Notes →') . '</button>') ?>
+      <?= $row('Notes', $inactive ? $chip('need', 'Needs setup') : ($mdActive ? $chip('on', 'On') : $chip('off', 'Not used')), $inactive ? (count($inactive) === 1 ? $inactive[0] . ' is not active: it is missing {gallery}.' : count($inactive) . ' notes files are not active: they are missing {gallery}.') : ($mdActive ? 'A notes page is in use.' : 'A notes.md with {gallery} on its first line puts words around your photos.'), '<button type="button" class="secondary" data-admin-go="notes">' . ($inactive ? 'Fix it →' : 'Notes →') . '</button>') ?>
       <?= $row('Thumbnails', $onOff(ENABLE_THUMBNAIL_CACHE), ENABLE_THUMBNAIL_CACHE ? 'Small copies make pages load fast; made as people look.' : 'Photos are sent at full size and iPhone (HEIC) photos cannot show.', $goSetting('Settings →', 'setting-ENABLE_THUMBNAIL_CACHE')) ?>
-      <?= $row('Short share addresses', $chip('opt', 'Optional'), 'Links look like …/?k7Q… until the server has one rule; then …/trip/k7Q… or a name of your own.', '<button type="button" class="secondary" onclick="return adminGoToRules();">Open the rules →</button>', ' data-ft-sharetidy data-ft-was="Links look like …/?k7Q… until the server has one rule; then …/trip/k7Q… or a name of your own."') ?>
+      <?= $row('Short share addresses', $chip('opt', 'Optional'), 'Links look like …/?k7Q… until the server has one rule; then …/trip/k7Q… or a name of your own.', '<button type="button" class="secondary" data-admin-rules="1">Open the rules →</button>', ' data-ft-sharetidy data-ft-was="Links look like …/?k7Q… until the server has one rule; then …/trip/k7Q… or a name of your own."') ?>
       <h3 class="subhead">Things you do on the gallery itself</h3>
       <p class="muted ft-sub">These are not settings; they are buttons on the photos. "Show me" opens the gallery with that button pointed out.</p>
       <?php
@@ -21026,7 +21063,7 @@ function render_admin_features_panel($adminEdited, $adminHidden) {
         echo $row('Add a caption, a place or a link', '', 'Press the pencil on a photo.', $show('pencil'));
         echo $row('Choose a folder\'s cover picture', '', 'Press the star on a photo.', $show('star'));
         echo $row('Act on many photos at once', '', 'Press Select (the tick in a circle in the icon strip), then tick photos: make them private or public' . (ENABLE_SHARE_LINKS ? ', share them' : '') . ', or place them side by side.', $show('select'));
-        echo $row('Write a page around your photos', '', 'Add a notes.md with {gallery} on its first line. A photo named in a paragraph appears under it.', '<button type="button" class="secondary" onclick="return adminGoTo(\'notes\');">How it works</button>');
+        echo $row('Write a page around your photos', '', 'Add a notes.md with {gallery} on its first line. A photo named in a paragraph appears under it.', '<button type="button" class="secondary" data-admin-go="notes">How it works</button>');
         echo $row('Take a backup', '', 'A ZIP of everything the gallery has made, with a README that says how to put it back.', $goSetting('Download ZIP →', 'files-made'));
       ?>
     </section>
@@ -21102,7 +21139,7 @@ function render_admin_site_settings($csrfToken) {
       <?php endif; ?>
       <?php if (!empty($GLOBALS['__site_settings_manual'])): ?>
         <p class="muted">Create a file named <code>.gallery-config.php</code> next to <code>index.php</code> containing exactly this:</p>
-        <textarea readonly rows="12" style="width:100%; font-family:ui-monospace,monospace;" onfocus="this.select()"><?= $esc($GLOBALS['__site_settings_manual']) ?></textarea>
+        <textarea readonly rows="12" style="width:100%; font-family:ui-monospace,monospace;" data-select-all="1"><?= $esc($GLOBALS['__site_settings_manual']) ?></textarea>
       <?php endif; ?>
       <p class="muted sitesync" hidden>Saved. Other tabs refresh when you leave this one.</p>
       <div class="site-find" data-site-find-wrap hidden><input type="search" data-site-find placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false" enterkeyhint="search"><p class="muted site-find-count" data-site-find-count role="status" aria-live="polite" hidden></p></div>
@@ -21232,7 +21269,7 @@ function render_admin_site_settings($csrfToken) {
         <p class="muted nojs-only" style="margin-top:14px;">Only settings that differ from the defaults are stored.</p>
       </form>
     </section>
-    <script>
+    <script nonce="<?= csp_nonce() ?>">
     // Files this gallery has made: the list, the ZIP and the gated delete. Every check that matters is made again on the server.
     (function () {
       var root = document.getElementById('files-made'); if (!root) return;
@@ -21398,7 +21435,7 @@ function shell_frame_headers() {
 /** The little script a page inside the shell carries: it tells the shell where it is (the folder, and which tab of the admin),
  *  and keeps &inframe=1 on the page's own links so the next page is framed the same way. Talks to this site's own window only. */
 function shell_frame_script($kind) {
-    return '<script>(function(){if(window.parent===window)return;var origin=location.origin,kind=' . json_encode($kind) . ';'
+    return '<script nonce="' . csp_nonce() . '">(function(){if(window.parent===window)return;var origin=location.origin,kind=' . json_encode($kind) . ';'
         . 'function norm(p){return p.replace(/index\.php$/,"")}'
         . 'function where(){var q=new URLSearchParams(location.search);try{parent.postMessage({galleryShell:1,kind:kind,folder:q.get("folder")||"",tab:(location.hash||"").slice(1)},origin)}catch(e){}}'
         . 'where();window.addEventListener("hashchange",where);window.addEventListener("pageshow",function(e){if(e.persisted)where()});'
@@ -21590,7 +21627,7 @@ function owner_phone_bar($context, $files, $folder, $showEdited, $logoutHtml, $c
         $h .= '<a class="pb-w" href="' . $e($tab($t)) . '" data-pb-tab="' . $t . '"><span>' . $e($label) . '</span><span class="pb-b" data-b="' . $t . '">' . $badges . '</span></a>';
     }
     $h .= '<div class="pb-lab">Folders</div>' . $node('', 'Root', 0) . '</div></div>';
-    return $h . '<script>window.galleryFolderLock=window.galleryFolderLock||function(b){location.href="?admin&folder="+encodeURIComponent(b.getAttribute("data-lock-path"))+"#settings"};</script><script>(function(){var bar=document.getElementById("pb"),sheet=document.getElementById("pb-sheet"),btn=document.getElementById("pb-menu");if(!bar||!sheet||!btn)return;'
+    return $h . '<script nonce="' . csp_nonce() . '">window.galleryFolderLock=window.galleryFolderLock||function(b){location.href="?admin&folder="+encodeURIComponent(b.getAttribute("data-lock-path"))+"#settings"};</script><script nonce="' . csp_nonce() . '">(function(){var bar=document.getElementById("pb"),sheet=document.getElementById("pb-sheet"),btn=document.getElementById("pb-menu");if(!bar||!sheet||!btn)return;'
         . 'var admin=bar.getAttribute("data-context")==="admin",loaded=0,busy=false,stale=false,sBusy=false;'
         . 'function top(){setTimeout(function(){scrollTo(0,0)},30);setTimeout(function(){scrollTo(0,0)},200)}'
         . 'function flag(){try{sessionStorage.setItem("pbTop","1")}catch(x){}}'
@@ -21833,8 +21870,8 @@ function render_shell_page($dir, $files, $adminFolderPath, $folderGroupKeys) {
   </aside>
   <main class="sh-main"><iframe id="sh-frame" title="<?= $e($title) ?>" src="<?= $e($src) ?>"></iframe></main>
 </div>
-<script type="application/json" id="sh-cfg"><?= json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) ?></script>
-<script>
+<script nonce="<?= csp_nonce() ?>" type="application/json" id="sh-cfg"><?= json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) ?></script>
+<script nonce="<?= csp_nonce() ?>">
 (function () {
   var C = JSON.parse(document.getElementById('sh-cfg').textContent);
   var st = { folder: C.folder, tab: C.tab }, WHOLE = C.whole;
@@ -22018,7 +22055,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
         $locStatus = 'What the gallery has read from the files here: <strong>' . $s_['found'] . '</strong> with a location, ' . $s_['none'] . ' without'
             . ($s_['unreadable'] > 0 ? ', <strong class="warn-text">' . $s_['unreadable'] . ' couldn\'t be read</strong>' : '')
             . ($s_['unread'] > 0 ? ', <strong>' . $s_['unread'] . ' not read yet</strong>' : '')
-            . '.' . (($s_['unread'] > 0 || $s_['unreadable'] > 0) ? ' <a href="#site" onclick="return adminGoTo(\'site\', \'media-panel\');">Prepare media</a> reads the rest.' : '');
+            . '.' . (($s_['unread'] > 0 || $s_['unreadable'] > 0) ? ' <a href="#site" data-admin-go="site" data-admin-at="media-panel">Prepare media</a> reads the rest.' : '');
     }
     $mdScan = scan_gallery_md_files($adminFolderReal);
     $activeMd = array_fill_keys($mdScan['files'], true);
@@ -22032,7 +22069,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
 <?php if (!$inframe): ?>
-<script>(function () {   // on a computer the admin is the shell (this page is what the shell frames, and what a phone gets); ?classic=1 stays on this page
+<script nonce="<?= csp_nonce() ?>">(function () {   // on a computer the admin is the shell (this page is what the shell frames, and what a phone gets); ?classic=1 stays on this page
   try { if (/[?&]classic=1/.test(location.search)) document.cookie = 'galleryClassic=1; path=' + <?= json_encode(gallery_cookie_path(), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP) ?> + '; SameSite=Lax'; if (document.cookie.indexOf('galleryClassic=1') >= 0) return; } catch (e) {}
   if (window.matchMedia && window.matchMedia('(min-width: 801px)').matches) {
     var h = (location.hash || '').slice(1);
@@ -23515,7 +23552,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
   </details>
 </aside>
 <main class="admin-main" id="admin-main" tabindex="-1"<?= !empty($GLOBALS['__admin_fresh']) ? ' data-land="features"' : '' ?>>
-<script>(function () {   // Before the sections are drawn: hide them all, and let the one the address or the last visit names show as soon as it is drawn, so no other section flashes up while the page loads (the tab script below takes over, and without JavaScript every section stays visible).
+<script nonce="<?= csp_nonce() ?>">(function () {   // Before the sections are drawn: hide them all, and let the one the address or the last visit names show as soon as it is drawn, so no other section flashes up while the page loads (the tab script below takes over, and without JavaScript every section stays visible).
   var m = document.currentScript.parentNode, n = ['features', 'edited', 'links', 'visits', 'changes', 'settings', 'notes', 'collections', 'site'], h = '', s = '';
   try { h = decodeURIComponent((location.hash || '').slice(1)); } catch (e) {}
   try { s = sessionStorage.getItem('galleryAdminTab') || ''; } catch (e) {}
@@ -23647,7 +23684,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
             </form>
           <?php endif; ?>
         </div>
-        <form method="post" onsubmit="return admConfirmSaveAs(this);">
+        <form method="post" data-saveas="1">
           <input type="hidden" name="csrf_token" value="<?= $csrfToken ?>">
           <input type="hidden" name="action" value="save_notes">
           <input type="hidden" name="md_file" value="<?= htmlspecialchars($mdFile, ENT_QUOTES, 'UTF-8') ?>">
@@ -23661,7 +23698,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
             <button type="submit">Save</button>
           </div>
         </form>
-        <form method="post" onsubmit="return confirm(<?= htmlspecialchars(json_encode('Delete ' . $mdFile . '? This can\'t be undone.', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>);" style="margin-top:6px;">
+        <form method="post" data-confirm="<?= htmlspecialchars('Delete ' . $mdFile . '? This can\'t be undone.', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" style="margin-top:6px;">
           <input type="hidden" name="csrf_token" value="<?= $csrfToken ?>">
           <input type="hidden" name="action" value="delete_notes">
           <input type="hidden" name="md_file" value="<?= htmlspecialchars($mdFile, ENT_QUOTES, 'UTF-8') ?>">
@@ -23671,7 +23708,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     <?php endforeach; ?>
     <details class="subtle md-file" <?= empty($mdCandidates) ? 'open' : '' ?>>
       <summary><strong>+ New notes file</strong></summary>
-      <form method="post" onsubmit="return admConfirmSaveAs(this);">
+      <form method="post" data-saveas="1">
         <input type="hidden" name="csrf_token" value="<?= $csrfToken ?>">
         <input type="hidden" name="action" value="save_notes">
         <input type="hidden" name="md_file" value="">
@@ -23702,7 +23739,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
   </div>
 </main>
 </div>
-<script>
+<script nonce="<?= csp_nonce() ?>">
   // Backspace closes an open dialog the way Escape does, for a keyboard that has no Escape key. Never while typing in a field (there it deletes a letter), and never in a dialog the
   // person has already done something in (typed, ticked or chosen: it may hold what they have been working on; Escape and the dialog's own buttons still close it). It asks the
   // dialog's own Escape to run, so each one closes as it always does (a question is cancelled, nothing is changed).
@@ -23792,6 +23829,13 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     setTimeout(function () { var l = document.querySelector('.wr-fold[data-likely="1"]'); if (l) l.open = true; }, 150);
     return r;
   }
+  // The links and buttons that open a tab (data-admin-go, with data-admin-at for the place in it) or the web server rules (data-admin-rules): one
+  // listener for all of them, wherever they are drawn (the page's script policy runs no onclick written into the markup)
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest ? ev.target.closest('[data-admin-go], [data-admin-rules]') : null; if (!a) return;
+    var r = a.hasAttribute('data-admin-rules') ? adminGoToRules() : adminGoTo(a.getAttribute('data-admin-go'), a.getAttribute('data-admin-at') || '');
+    if (r === false) ev.preventDefault();
+  });
   // Are the web server rules in place (the ones in Settings → Server setup → Web server rules)? This browser asks, without any
   // sign-in: for a photo and a cached thumbnail by their plain addresses (a refusal means locked, a picture coming back
   // means not; HEAD, so nothing is downloaded), and for a folder by its tidy address (the gallery's own page for that folder
@@ -27464,6 +27508,15 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     }
     return true;
   }
+  // What the markup used to say in onsubmit and onfocus (the page's script policy runs none): a form that is only the script's (data-no-submit),
+  // a note saved under a new name (data-saveas), a form that asks first (data-confirm, its question), and a box whose text is selected when focused
+  document.addEventListener('submit', function (e) {
+    var f = e.target; if (!f || !f.hasAttribute) return;
+    if (f.hasAttribute('data-no-submit')) { e.preventDefault(); return; }
+    if (f.hasAttribute('data-saveas') && !admConfirmSaveAs(f)) { e.preventDefault(); return; }
+    if (f.hasAttribute('data-confirm') && !confirm(f.getAttribute('data-confirm'))) e.preventDefault();
+  }, true);
+  document.addEventListener('focusin', function (e) { if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-select-all') && e.target.select) e.target.select(); });
 
 // A new note's file name has no dot in it but the one before "md" (a web server set up the old way can take a name with ".php" in it for a script, and the server turns such
 // dots into _ as well): a dot typed in the name box becomes _ at once, so the change is seen as it happens. A trailing "." or ".m" is left while you may still be typing ".md",
@@ -27616,7 +27669,7 @@ function render_setup_page($error = '', $manual = '', $needCode = true) {
   </div>
   <?php endif; ?>
   <?php if ($error !== ''): ?><div class="err" role="alert"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>
-  <?php if ($manual !== ''): ?><textarea readonly rows="8" onfocus="this.select()"><?= htmlspecialchars($manual, ENT_QUOTES, 'UTF-8') ?></textarea><?php endif; ?>
+  <?php if ($manual !== ''): ?><textarea readonly rows="8" id="setup-manual"><?= htmlspecialchars($manual, ENT_QUOTES, 'UTF-8') ?></textarea><script nonce="<?= csp_nonce() ?>">(function () { var t = document.getElementById('setup-manual'); if (t) t.addEventListener('focus', function () { t.select(); }); })();</script><?php endif; ?>
   <form method="post" action="">
     <?php if ($needCode): ?>
     <label for="setup_code">Code from the file (like K7QP-X2MV)</label>
@@ -28643,7 +28696,7 @@ function thumb_open_label($file, $vt) {
 function thumb_open_html($file, $idx, $vt) {
     $alt = htmlspecialchars(photo_alt_text($file, ($GLOBALS['itemsData'] ?? [])[$file] ?? [], false), ENT_QUOTES, 'UTF-8');
     $src = htmlspecialchars(img_url($file, 'thumb'), ENT_QUOTES, 'UTF-8');
-    if ($vt['inner'] === '') return '<img src="' . $src . '" loading="lazy" role="button" tabindex="0" data-open="1" onclick="openLightbox(' . (int) $idx . ')" alt="' . $alt . '">';
+    if ($vt['inner'] === '') return '<img src="' . $src . '" loading="lazy" role="button" tabindex="0" data-open="1" data-lb="' . (int) $idx . '" alt="' . $alt . '">';
     return '<img src="' . $src . '" loading="lazy" alt="">';
 }
 
@@ -28676,7 +28729,7 @@ function render_group_thumbs($key, $groupFiles, $allFiles, $photoViews, $status,
         if ($idx === false) continue;
         $vt = video_tile_parts($gf, $GLOBALS['videoDurations'][$gf] ?? null);
         $img = thumb_open_html($gf, $idx, $vt);
-        $html .= $vt['inner'] === '' ? $img : '<span class="vthumb vtile"' . $vt['attrs'] . ' role="button" tabindex="0" data-open="1" aria-label="' . htmlspecialchars(thumb_open_label($gf, $vt), ENT_QUOTES, 'UTF-8') . '" onclick="openLightbox(' . (int)$idx . ')">' . $img . $vt['inner'] . '</span>';
+        $html .= $vt['inner'] === '' ? $img : '<span class="vthumb vtile"' . $vt['attrs'] . ' role="button" tabindex="0" data-open="1" aria-label="' . htmlspecialchars(thumb_open_label($gf, $vt), ENT_QUOTES, 'UTF-8') . '" data-lb="' . (int)$idx . '">' . $img . $vt['inner'] . '</span>';
     }
     $html .= '</div>';
     $html .= '<div class="linked-photos-meta">';
@@ -28706,7 +28759,7 @@ function render_photo_thumbs_plain($clusterFiles, $allFiles, $permalinkHtml = ''
         if ($idx === false) continue;
         $vt = video_tile_parts($gf, $GLOBALS['videoDurations'][$gf] ?? null);
         $img = thumb_open_html($gf, $idx, $vt);
-        $html .= $vt['inner'] === '' ? $img : '<span class="vthumb vtile"' . $vt['attrs'] . ' role="button" tabindex="0" data-open="1" aria-label="' . htmlspecialchars(thumb_open_label($gf, $vt), ENT_QUOTES, 'UTF-8') . '" onclick="openLightbox(' . (int)$idx . ')">' . $img . $vt['inner'] . '</span>';
+        $html .= $vt['inner'] === '' ? $img : '<span class="vthumb vtile"' . $vt['attrs'] . ' role="button" tabindex="0" data-open="1" aria-label="' . htmlspecialchars(thumb_open_label($gf, $vt), ENT_QUOTES, 'UTF-8') . '" data-lb="' . (int)$idx . '">' . $img . $vt['inner'] . '</span>';
     }
     $html .= '</div>';
     if ($permalinkHtml !== '') {
@@ -29643,19 +29696,19 @@ function render_card($file, $index, $photoViews, $status = '', $color = null, $a
         // A hover tooltip on desktop (title); a tap target that opens a
         // small popover on a touch screen, where hover doesn't exist.
         $itemBadges .= '<span class="item-badge caption-badge" title="' . htmlspecialchars($itemEntry['caption'], ENT_QUOTES, 'UTF-8')
-                     . '" aria-label="Caption: ' . htmlspecialchars($itemEntry['caption'], ENT_QUOTES, 'UTF-8') . '" role="button" tabindex="0" onclick="toggleCaptionPopover(this, event)" onkeydown="if (event.key === \'Enter\' || event.key === \' \') toggleCaptionPopover(this, event)">' . ui_icon('caption') . '</span>';
+                     . '" aria-label="Caption: ' . htmlspecialchars($itemEntry['caption'], ENT_QUOTES, 'UTF-8') . '" role="button" tabindex="0" data-cap-pop="1">' . ui_icon('caption') . '</span>';
     }
     if (photo_location_visible($itemEntry ?? [])) {
         $loc = $itemEntry['location'];
         $locTitle = trim(($loc['label'] ?? '') !== '' ? $loc['label'] : ($loc['lat'] . ', ' . $loc['lng']));
         $itemBadges .= '<a class="item-badge location-badge" href="' . htmlspecialchars(osm_location_url($loc['lat'], $loc['lng']), ENT_QUOTES, 'UTF-8')
                      . '" target="_blank" rel="noopener noreferrer" title="' . htmlspecialchars($locTitle, ENT_QUOTES, 'UTF-8')
-                     . '" aria-label="Where this was taken: ' . htmlspecialchars($locTitle, ENT_QUOTES, 'UTF-8') . '" onclick="event.stopPropagation()">' . ui_icon('pin') . '</a>';
+                     . '" aria-label="Where this was taken: ' . htmlspecialchars($locTitle, ENT_QUOTES, 'UTF-8') . '" data-stop="1">' . ui_icon('pin') . '</a>';
     }
     if (($itemWeb = item_web_link($itemEntry)) !== '') {
         $itemBadges .= '<a class="item-badge web-badge" href="' . htmlspecialchars($itemWeb, ENT_QUOTES, 'UTF-8')
                      . '" target="_blank" rel="noopener noreferrer" title="Information link: ' . htmlspecialchars($itemWeb, ENT_QUOTES, 'UTF-8')
-                     . '" aria-label="Information link: ' . htmlspecialchars($itemWeb, ENT_QUOTES, 'UTF-8') . '" onclick="event.stopPropagation()">' . ui_icon('globe') . '</a>';
+                     . '" aria-label="Information link: ' . htmlspecialchars($itemWeb, ENT_QUOTES, 'UTF-8') . '" data-stop="1">' . ui_icon('globe') . '</a>';
     }
     // The ring is drawn by .ringed::after, above the picture: an inset shadow on the card itself sat underneath it, unseen.
     $colorStyle = $color ? ' style="--ring: ' . htmlspecialchars($color, ENT_QUOTES, 'UTF-8') . ';"' : '';
@@ -29708,7 +29761,7 @@ function render_card($file, $index, $photoViews, $status = '', $color = null, $a
     // buttons, never their parent: Tab stops on it first, Enter or Space presses it, and the press reaches the tile's own click handler, which opens the
     // viewer (or, while the owner is choosing photos, picks the tile). A mouse or a finger never touches it (it takes no pointer), so they act as before.
     $openBtn = '<button type="button" class="tile-open" aria-label="' . htmlspecialchars('Open ' . ($vt['inner'] !== '' ? 'video' : 'photo') . ': ' . $altText, ENT_QUOTES, 'UTF-8') . '"></button>';
-    return '<div class="card' . ($ownerLock !== '' ? ' owner-card' : '') . ($hasAddr ? ' has-addr' : '') . ($hasLink ? ' has-link' : '') . ($vt['inner'] !== '' ? ' vtile' : '') . ($status ? ' ' . $status : '') . ($color ? ' ringed' : '') . '"' . $ownerAttrs . $vt['attrs'] . $idAttr . $colorStyle . ' onclick="openLightbox(' . $index . ')"><img src="'
+    return '<div class="card' . ($ownerLock !== '' ? ' owner-card' : '') . ($hasAddr ? ' has-addr' : '') . ($hasLink ? ' has-link' : '') . ($vt['inner'] !== '' ? ' vtile' : '') . ($status ? ' ' . $status : '') . ($color ? ' ringed' : '') . '"' . $ownerAttrs . $vt['attrs'] . $idAttr . $colorStyle . ' data-lb="' . $index . '"><img src="'
          . htmlspecialchars(img_url($file, 'thumb'), ENT_QUOTES, 'UTF-8')
          . '"' . tile_srcset_attrs($file) . ' loading="lazy" alt="' . htmlspecialchars($altText, ENT_QUOTES, 'UTF-8') . '">' . $openBtn . $vt['inner'] . $ownerLock . $durationBadge . $statusBadge
          . '<div class="card-badges">' . $itemBadges . $badge . '</div>'
@@ -32437,8 +32490,8 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
 </div>
 <?php endif; ?>
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo viewer" tabindex="-1">
-  <button class="close" type="button" onclick="closeLightbox()" aria-label="Close"><?= ui_icon('close') ?></button>
-  <button class="nav prev" type="button" onclick="navigate(-1)" aria-label="Previous"><?= ui_icon('chev-left') ?></button>
+  <button class="close" type="button" data-lb-close="1" aria-label="Close"><?= ui_icon('close') ?></button>
+  <button class="nav prev" type="button" data-lb-nav="-1" aria-label="Previous"><?= ui_icon('chev-left') ?></button>
   <img id="lightbox-img" src="" alt="">
   <video id="lightbox-video" controls playsinline style="display:none;"></video>
 <?php if (ENABLE_PHOTO_LOCATION): ?>
@@ -32486,9 +32539,9 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
     <span class="tools-more tools-more-l" aria-hidden="true"><?= ui_icon('chev-left') ?></span>
     <span class="tools-more tools-more-r" aria-hidden="true"><?= ui_icon('chev-right') ?></span>
     </div>
-    <button class="lightbox-copy lightbox-close-row" type="button" onclick="closeLightbox()" title="Close" aria-label="Close"><?= ui_icon('close') ?></button>
+    <button class="lightbox-copy lightbox-close-row" type="button" data-lb-close="1" title="Close" aria-label="Close"><?= ui_icon('close') ?></button>
   </div>
-  <button class="nav next" type="button" onclick="navigate(1)" aria-label="Next"><?= ui_icon('chev-right') ?></button>
+  <button class="nav next" type="button" data-lb-nav="1" aria-label="Next"><?= ui_icon('chev-right') ?></button>
 <?php if (is_admin_browser()): ?>
   <div class="lb-editor" id="lb-editor" role="dialog" aria-label="Edit this photo" hidden>
     <div class="lbe-grip" id="lbe-grip" aria-hidden="true"><div class="lbe-handle"></div></div>
@@ -32530,7 +32583,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
 </div>
 <?php if (is_admin_browser()) echo render_share_kit(); ?>
 
-<script>
+<script nonce="<?= csp_nonce() ?>">
   const files = <?= js_json(array_map('photo_ref', $files)) ?>;
   // A short tag per file that changes when the file is replaced — appended to
   // the full-size image / video address so a browser that cached the old
@@ -32737,6 +32790,23 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
   }
   document.addEventListener('click', function () {
     document.querySelectorAll('.caption-popover').forEach(function (p) { p.remove(); });
+  });
+  // What the markup used to say in onclick (the page's script policy runs none): a caption badge (data-cap-pop) and a pin or link on a tile
+  // (data-stop) keep the click to themselves, first of all (capture: before the tile opens the viewer, and before the popover is cleared);
+  // a tile or a small picture (data-lb) opens the viewer at its place; the viewer's close (data-lb-close) and arrows (data-lb-nav).
+  document.addEventListener('click', function (e) {
+    const t = e.target.closest ? e.target.closest('[data-cap-pop], [data-stop]') : null; if (!t) return;
+    if (t.hasAttribute('data-cap-pop')) toggleCaptionPopover(t, e); else e.stopPropagation();
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const t = e.target.closest ? e.target.closest('[data-cap-pop]') : null; if (t && t === e.target) toggleCaptionPopover(t, e);
+  }, true);
+  document.addEventListener('click', function (e) {
+    const t = e.target.closest ? e.target.closest('[data-lb], [data-lb-close], [data-lb-nav]') : null; if (!t) return;
+    if (t.hasAttribute('data-lb-close')) closeLightbox();
+    else if (t.hasAttribute('data-lb-nav')) navigate(+t.getAttribute('data-lb-nav'));
+    else openLightbox(+t.getAttribute('data-lb'));
   });
 
   let lbReturnTo = null;

@@ -26,5 +26,5 @@
   </aside>
   <main class="sh-main"><iframe id="sh-frame" title="<?= $e($title) ?>" src="<?= $e($src) ?>"></iframe></main>
 </div>
-<script type="application/json" id="sh-cfg"><?= json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) ?></script>
-<script>
+<script nonce="<?= csp_nonce() ?>" type="application/json" id="sh-cfg"><?= json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) ?></script>
+<script nonce="<?= csp_nonce() ?>">

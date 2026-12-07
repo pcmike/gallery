@@ -26,7 +26,7 @@ function health_headsups($dir, $files) {
         $n = count($inactive);
         $out[] = ['label' => $n === 1 ? 'The notes file ' . $inactive[0] . ' isn\'t active' : $n . ' notes files aren\'t active (' . implode(', ', array_slice($inactive, 0, 3)) . ($n > 3 ? ' …' : '') . ')',
             'detail' => 'A notes file needs {gallery} as its very first line to be used by the gallery.',
-            'html' => $btn('→ Notes', 'onclick="return adminGoTo(\'notes\');"')];
+            'html' => $btn('→ Notes', 'data-admin-go="notes"')];
     }
     return $out;
 }
@@ -73,7 +73,7 @@ function render_admin_health_panel() {
           <?php foreach ($items as [, $status, $label, $detail, $rowLink, $rowHtml, $rowHow]): $isLoud = $status === 'bad' || $status === 'warn'; ?>
             <div class="health-row health-<?= $esc($status) ?> <?= $isLoud ? 'loud' : 'quiet' ?><?= $status === 'opt' ? ' optional' : ($status === 'heads' ? ' heads' : '') ?>">
               <span class="health-mark <?= $status === 'ok' ? 'ok-text' : ($status === 'bad' ? 'warn-text' : ($status === 'warn' ? 'note-text' : ($status === 'heads' ? 'heads-mark' : 'muted'))) ?>"><?= isset($mark[$status]) ? ui_icon($mark[$status]) : ($status === 'opt' ? '&#9675;' : ($status === 'heads' ? '!' : '&bull;')) ?></span>
-              <div><div class="health-label"><?= $esc($label) ?></div><?php if ($detail !== ''): ?><div class="health-detail"><?= $esc($detail) ?><?php if ($rowLink): ?> <a href="#<?= $esc($rowLink[0]) ?>" onclick="return adminGoTo('<?= $esc($rowLink[0]) ?>', '<?= $esc($rowLink[1]) ?>');"><?= $esc($rowLink[2]) ?></a><?php endif; ?></div><?php endif; ?><?= (string) $rowHtml ?><?= $rowHow ? health_how_html($rowHow) : '' ?></div>
+              <div><div class="health-label"><?= $esc($label) ?></div><?php if ($detail !== ''): ?><div class="health-detail"><?= $esc($detail) ?><?php if ($rowLink): ?> <a href="#<?= $esc($rowLink[0]) ?>" data-admin-go="<?= $esc($rowLink[0]) ?>" data-admin-at="<?= $esc($rowLink[1]) ?>"><?= $esc($rowLink[2]) ?></a><?php endif; ?></div><?php endif; ?><?= (string) $rowHtml ?><?= $rowHow ? health_how_html($rowHow) : '' ?></div>
             </div>
           <?php endforeach; ?>
         </div>
@@ -83,7 +83,7 @@ function render_admin_health_panel() {
         <?php foreach (array_merge([['lock', 'Private photos can\'t be fetched by their address'], ['tidy', 'Tidy addresses'], ['accel', 'nginx internal redirect']], ENABLE_SHARE_LINKS ? [['sharetidy', 'Tidy share addresses']] : [], is_file(visitlog_path()) ? [['visitlog', 'The visitor log can\'t be fetched by its address']] : [], backup_find() !== null ? [['backupfile', 'The backup can\'t be fetched by its address']] : [], is_file(__DIR__ . '/.gallery-stats.sqlite') ? [['statsfile', 'The view counts can\'t be fetched by their address']] : []) as [$key, $label]): ?>
           <div class="health-row health-info quiet pending" data-health-row="<?= $key ?>"<?= ($key === 'lock' && !empty($GLOBALS['__lock_probe']['anyPrivate'])) ? '' : ' data-optional="1"' ?>>
             <span class="health-mark muted">&bull;</span>
-            <div><div class="health-label"><?= $esc($label) ?></div><div class="health-detail" data-health="<?= $key ?>">Checking&hellip;</div><?php if (in_array($key, ['tidy', 'sharetidy', 'accel'], true)): ?><a class="health-more" href="#site" onclick="return adminGoToRules();">&rarr; Web server rules</a><?php endif; ?><?php if ($key === 'visitlog' || $key === 'backupfile' || $key === 'statsfile') echo health_how_html(health_how_gallery_files(), $key, true); ?></div>
+            <div><div class="health-label"><?= $esc($label) ?></div><div class="health-detail" data-health="<?= $key ?>">Checking&hellip;</div><?php if (in_array($key, ['tidy', 'sharetidy', 'accel'], true)): ?><a class="health-more" href="#site" data-admin-rules="1">&rarr; Web server rules</a><?php endif; ?><?php if ($key === 'visitlog' || $key === 'backupfile' || $key === 'statsfile') echo health_how_html(health_how_gallery_files(), $key, true); ?></div>
           </div>
         <?php endforeach; ?>
       </div>
@@ -358,7 +358,7 @@ function render_admin_features_panel($adminEdited, $adminHidden) {
     $fx = setting_effects($dir, $files);
     $root = gallery_root_href();
     $chip = function ($kind, $text) use ($e) { return '<span class="ft-chip ft-' . $kind . '">' . $e($text) . '</span>'; };
-    $goSetting = function ($label, $id) use ($e) { return '<button type="button" class="secondary" onclick="return adminGoTo(\'site\', \'' . $e($id) . '\');">' . $e($label) . '</button>'; };
+    $goSetting = function ($label, $id) use ($e) { return '<button type="button" class="secondary" data-admin-go="site" data-admin-at="' . $e($id) . '">' . $e($label) . '</button>'; };
     $row = function ($name, $chipHtml, $text, $btnHtml, $attr = '') use ($e) { return '<div class="ft-row"' . $attr . '><div class="ft-main"><div class="ft-name">' . $e($name) . ' ' . $chipHtml . '</div><div class="ft-text">' . $e($text) . '</div></div><div class="ft-act">' . $btnHtml . '</div></div>'; };
     $onOff = function ($on) use ($chip) { return $on ? $chip('on', 'On') : $chip('off', 'Off'); };
     $private = count($adminHidden['folders'] ?? []) + count($adminHidden['items'] ?? []);
@@ -378,17 +378,17 @@ function render_admin_features_panel($adminEdited, $adminHidden) {
       <?= $row('Media metadata', $onOff(INFO_PANEL), INFO_PANEL ? 'Folders can offer an info panel in the viewer: what a photo\'s file says about it (camera, when it was taken, its size, position and more), as far as the Metadata switches allow.' : 'An info panel in the viewer with what a photo\'s own file says about it: camera, when it was taken, its size and more. Switch it on in Settings, then in each folder that should have it.', $goSetting(INFO_PANEL ? 'Settings →' : 'Turn on →', 'setting-INFO_PANEL')) ?>
       <?= $row('Share links', $onOff(ENABLE_SHARE_LINKS), ENABLE_SHARE_LINKS ? ($links > 0 ? $links . ' link' . ($links === 1 ? '' : 's') . ' made.' : 'None made yet: press Share on a private folder, or press Select, tick photos and press Share….') : 'Temporary links that let someone see private photos, with a log of what they looked at.', $goSetting(ENABLE_SHARE_LINKS ? 'Settings →' : 'Turn on →', 'setting-ENABLE_SHARE_LINKS')) ?>
       <?php if (gallery_is_closed()): ?>
-      <?= $row('Visitor downloads', $chip('opt', 'Per link'), 'The gallery is closed, so strangers see nothing to download. Each share link has its own choice of whether its visitors may download.', '<button type="button" class="secondary" onclick="return adminGoTo(\'links\');">→ Shares</button>') ?>
+      <?= $row('Visitor downloads', $chip('opt', 'Per link'), 'The gallery is closed, so strangers see nothing to download. Each share link has its own choice of whether its visitors may download.', '<button type="button" class="secondary" data-admin-go="links">→ Shares</button>') ?>
       <?php else: ?>
-      <?= $row('Visitor downloads', !ENABLE_PUBLIC_DOWNLOAD ? $chip('off', 'Off') : $chip('on', 'On'), !ENABLE_PUBLIC_DOWNLOAD ? 'Visitors cannot download original photos. Switch it on in a folder\'s settings.' : 'Visitors can download the photos in the folders you switched on (never a ZIP).', '<button type="button" class="secondary" onclick="return adminGoTo(\'settings\');">Folder settings →</button>') ?>
+      <?= $row('Visitor downloads', !ENABLE_PUBLIC_DOWNLOAD ? $chip('off', 'Off') : $chip('on', 'On'), !ENABLE_PUBLIC_DOWNLOAD ? 'Visitors cannot download original photos. Switch it on in a folder\'s settings.' : 'Visitors can download the photos in the folders you switched on (never a ZIP).', '<button type="button" class="secondary" data-admin-go="settings">Folder settings →</button>') ?>
       <?php endif; ?>
       <?= $row('View counts and a visitor log', (TRACK_VIEWS || LOG_PUBLIC_VISITS) ? $chip('on', 'On') : $chip('off', 'Off'), (TRACK_VIEWS || LOG_PUBLIC_VISITS) ? 'Counting views' . (LOG_PUBLIC_VISITS ? ' and logging visitors to the public address.' : '.') : 'See how often photos are looked at, and by whom.', $goSetting((TRACK_VIEWS || LOG_PUBLIC_VISITS) ? 'Settings →' : 'Turn on →', 'setting-TRACK_VIEWS')) ?>
       <?= $row('Country lookup', $onOff(COUNTRY_LOOKUP), COUNTRY_LOOKUP ? (is_file(geo_db_path()) ? 'Saying which country each signed-in browser\'s addresses are in, from a file kept on this server.' : 'Switched on, but the country file is not here yet.') : 'Says which country a signed-in browser is used from, so a new country can be flagged. Downloads one small file.', $goSetting(COUNTRY_LOOKUP ? 'Settings →' : 'Turn on →', 'geo-row')) ?>
       <?php $pkWhy = passkeys_unusable_reason(); $pkN = passkeys_count(); ?>
       <?= $row('Passkeys', $pkWhy !== '' ? $chip('off', 'Not available') : $onOff($pkN > 0), $pkWhy !== '' ? 'Not available here: ' . $pkWhy . ' The password works as before.' : ($pkN > 0 ? $pkN . ' passkey' . ($pkN === 1 ? '' : 's') . '; Sign in with passkeys only is ' . (PASSKEYS_ONLY === true ? 'on.' : 'off' . ($pkN >= 2 ? ': with two, on two devices, it can safely be switched on.' : '.')) : 'Sign in with your fingerprint, face or the device\'s PIN instead of typing the password.'), $pkWhy !== '' ? '' : $goSetting($pkN > 0 ? 'Settings →' : 'Set up →', 'pk-row')) ?>
-      <?= $row('Notes', $inactive ? $chip('need', 'Needs setup') : ($mdActive ? $chip('on', 'On') : $chip('off', 'Not used')), $inactive ? (count($inactive) === 1 ? $inactive[0] . ' is not active: it is missing {gallery}.' : count($inactive) . ' notes files are not active: they are missing {gallery}.') : ($mdActive ? 'A notes page is in use.' : 'A notes.md with {gallery} on its first line puts words around your photos.'), '<button type="button" class="secondary" onclick="return adminGoTo(\'notes\');">' . ($inactive ? 'Fix it →' : 'Notes →') . '</button>') ?>
+      <?= $row('Notes', $inactive ? $chip('need', 'Needs setup') : ($mdActive ? $chip('on', 'On') : $chip('off', 'Not used')), $inactive ? (count($inactive) === 1 ? $inactive[0] . ' is not active: it is missing {gallery}.' : count($inactive) . ' notes files are not active: they are missing {gallery}.') : ($mdActive ? 'A notes page is in use.' : 'A notes.md with {gallery} on its first line puts words around your photos.'), '<button type="button" class="secondary" data-admin-go="notes">' . ($inactive ? 'Fix it →' : 'Notes →') . '</button>') ?>
       <?= $row('Thumbnails', $onOff(ENABLE_THUMBNAIL_CACHE), ENABLE_THUMBNAIL_CACHE ? 'Small copies make pages load fast; made as people look.' : 'Photos are sent at full size and iPhone (HEIC) photos cannot show.', $goSetting('Settings →', 'setting-ENABLE_THUMBNAIL_CACHE')) ?>
-      <?= $row('Short share addresses', $chip('opt', 'Optional'), 'Links look like …/?k7Q… until the server has one rule; then …/trip/k7Q… or a name of your own.', '<button type="button" class="secondary" onclick="return adminGoToRules();">Open the rules →</button>', ' data-ft-sharetidy data-ft-was="Links look like …/?k7Q… until the server has one rule; then …/trip/k7Q… or a name of your own."') ?>
+      <?= $row('Short share addresses', $chip('opt', 'Optional'), 'Links look like …/?k7Q… until the server has one rule; then …/trip/k7Q… or a name of your own.', '<button type="button" class="secondary" data-admin-rules="1">Open the rules →</button>', ' data-ft-sharetidy data-ft-was="Links look like …/?k7Q… until the server has one rule; then …/trip/k7Q… or a name of your own."') ?>
       <h3 class="subhead">Things you do on the gallery itself</h3>
       <p class="muted ft-sub">These are not settings; they are buttons on the photos. "Show me" opens the gallery with that button pointed out.</p>
       <?php
@@ -402,7 +402,7 @@ function render_admin_features_panel($adminEdited, $adminHidden) {
         echo $row('Add a caption, a place or a link', '', 'Press the pencil on a photo.', $show('pencil'));
         echo $row('Choose a folder\'s cover picture', '', 'Press the star on a photo.', $show('star'));
         echo $row('Act on many photos at once', '', 'Press Select (the tick in a circle in the icon strip), then tick photos: make them private or public' . (ENABLE_SHARE_LINKS ? ', share them' : '') . ', or place them side by side.', $show('select'));
-        echo $row('Write a page around your photos', '', 'Add a notes.md with {gallery} on its first line. A photo named in a paragraph appears under it.', '<button type="button" class="secondary" onclick="return adminGoTo(\'notes\');">How it works</button>');
+        echo $row('Write a page around your photos', '', 'Add a notes.md with {gallery} on its first line. A photo named in a paragraph appears under it.', '<button type="button" class="secondary" data-admin-go="notes">How it works</button>');
         echo $row('Take a backup', '', 'A ZIP of everything the gallery has made, with a README that says how to put it back.', $goSetting('Download ZIP →', 'files-made'));
       ?>
     </section>
@@ -478,7 +478,7 @@ function render_admin_site_settings($csrfToken) {
       <?php endif; ?>
       <?php if (!empty($GLOBALS['__site_settings_manual'])): ?>
         <p class="muted">Create a file named <code>.gallery-config.php</code> next to <code>index.php</code> containing exactly this:</p>
-        <textarea readonly rows="12" style="width:100%; font-family:ui-monospace,monospace;" onfocus="this.select()"><?= $esc($GLOBALS['__site_settings_manual']) ?></textarea>
+        <textarea readonly rows="12" style="width:100%; font-family:ui-monospace,monospace;" data-select-all="1"><?= $esc($GLOBALS['__site_settings_manual']) ?></textarea>
       <?php endif; ?>
       <p class="muted sitesync" hidden>Saved. Other tabs refresh when you leave this one.</p>
       <div class="site-find" data-site-find-wrap hidden><input type="search" data-site-find placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false" enterkeyhint="search"><p class="muted site-find-count" data-site-find-count role="status" aria-live="polite" hidden></p></div>
@@ -608,7 +608,7 @@ function render_admin_site_settings($csrfToken) {
         <p class="muted nojs-only" style="margin-top:14px;">Only settings that differ from the defaults are stored.</p>
       </form>
     </section>
-    <script>
+    <script nonce="<?= csp_nonce() ?>">
     // Files this gallery has made: the list, the ZIP and the gated delete. Every check that matters is made again on the server.
     (function () {
       var root = document.getElementById('files-made'); if (!root) return;

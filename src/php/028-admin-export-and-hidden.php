@@ -477,7 +477,7 @@ function render_admin_hidden_panel($data, $csrfToken = '') {
       <div class="lock-outside-text" hidden><strong>Private is locked.</strong> These photos live outside the gallery's own address, so only the gallery can send them.</div>
       <div class="lock-result" data-lock-detail></div>
       <button type="button" class="secondary lock-recheck" hidden>Check again</button>
-      <p class="lock-fix-go" data-lock-rules-panel hidden><button type="button" class="secondary lock-go" onclick="return adminGoToRules();">Fix this: the web server rules &rarr;</button> <span class="muted">One block for nginx and one for Apache, in Settings &rarr; Server setup.</span></p>
+      <p class="lock-fix-go" data-lock-rules-panel hidden><button type="button" class="secondary lock-go" data-admin-rules="1">Fix this: the web server rules &rarr;</button> <span class="muted">One block for nginx and one for Apache, in Settings &rarr; Server setup.</span></p>
     </div>
 <?php endif; ?>
     <section class="panel ed-panel" id="ed-panel">
@@ -877,12 +877,12 @@ function render_admin_locations_section($itemsHere, $csrfToken, $adminFolderPath
     $locOn = $locFlag['on'] && ENABLE_PHOTO_LOCATION;
 ?>
     <h3 class="subhead">Media metadata</h3>
-    <?php $infoJump = !INFO_PANEL ? ' (the info panel is off for the whole gallery, in <a href="#site" onclick="return adminGoTo(\'site\', \'setting-INFO_PANEL\');">Settings</a>)' : ''; ?>
+    <?php $infoJump = !INFO_PANEL ? ' (the info panel is off for the whole gallery, in <a href="#site" data-admin-go="site" data-admin-at="setting-INFO_PANEL">Settings</a>)' : ''; ?>
     <div class="info-under<?= INFO_PANEL ? '' : ' no-info' ?>" id="info-under">
       <?php render_admin_instant_toggle($csrfToken, 'toggle_media_info', 'info', $infoFlag['on'], $isRoot ? 'Show media info to visitors at the root' : 'Show media info to visitors for this folder', '', $infoJump, '', !$isRoot && $infoFlag['own'] === null); render_admin_flag_source($csrfToken, 'toggle_media_info', 'info', $infoFlag, $isRoot, $dir, $isRoot ? null : folder_flag_inherited($dir, $adminFolderPath, 'mediaInfo')['on']); ?>
       <p class="hint">The viewer gets an info panel for each photo or video here (what the file says about itself: camera, when it was taken, its size, and whatever else is switched on in Settings, under Media metadata). A position or a time zone shows only where the photo's location does.</p>
     </div>
-    <?php $locJump = !ENABLE_PHOTO_LOCATION ? ' (locations are off for the whole gallery, in <a href="#site" onclick="return adminGoTo(\'site\', \'setting-ENABLE_PHOTO_LOCATION\');">Settings</a>)' : '';
+    <?php $locJump = !ENABLE_PHOTO_LOCATION ? ' (locations are off for the whole gallery, in <a href="#site" data-admin-go="site" data-admin-at="setting-ENABLE_PHOTO_LOCATION">Settings</a>)' : '';
           render_admin_instant_toggle($csrfToken, 'toggle_location_enabled', 'enabled', $locFlag['on'], $isRoot ? 'Show photo locations to visitors at the root' : 'Show photo locations to visitors for this folder', $locWarn, $locJump, '', !$isRoot && $locFlag['own'] === null);
           render_admin_flag_source($csrfToken, 'toggle_location_enabled', 'enabled', $locFlag, $isRoot, $dir, $isRoot ? null : folder_flag_inherited($dir, $adminFolderPath, 'locationEnabled')['on']); ?>
     <div class="loc-group">
@@ -896,7 +896,7 @@ function render_admin_locations_section($itemsHere, $csrfToken, $adminFolderPath
     <?php endif; ?>
     <div class="map-under<?= $locOn ? '' : ' no-loc' ?>" id="map-under"<?= ENABLE_PHOTO_LOCATION ? '' : ' data-global-off="1"' ?>>
       <?php if (!ENABLE_PHOTO_LOCATION): ?>
-      <p class="warn-note map-loc-note">Locations are off for the whole gallery, so nothing shows on a map yet. Turn on <strong>Allow photo locations</strong> in <a href="#site" onclick="return adminGoTo('site', 'setting-ENABLE_PHOTO_LOCATION');">Settings</a>; each folder and photo still has its own switch.</p>
+      <p class="warn-note map-loc-note">Locations are off for the whole gallery, so nothing shows on a map yet. Turn on <strong>Allow photo locations</strong> in <a href="#site" data-admin-go="site" data-admin-at="setting-ENABLE_PHOTO_LOCATION">Settings</a>; each folder and photo still has its own switch.</p>
       <?php else: ?>
       <p class="warn-note map-loc-note">Locations are off for this folder, so its map has nothing to show. A photo you set to show its location on its own still appears.</p>
       <?php endif; ?>

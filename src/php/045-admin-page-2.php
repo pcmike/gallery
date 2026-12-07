@@ -50,7 +50,7 @@
   </details>
 </aside>
 <main class="admin-main" id="admin-main" tabindex="-1"<?= !empty($GLOBALS['__admin_fresh']) ? ' data-land="features"' : '' ?>>
-<script>(function () {   // Before the sections are drawn: hide them all, and let the one the address or the last visit names show as soon as it is drawn, so no other section flashes up while the page loads (the tab script below takes over, and without JavaScript every section stays visible).
+<script nonce="<?= csp_nonce() ?>">(function () {   // Before the sections are drawn: hide them all, and let the one the address or the last visit names show as soon as it is drawn, so no other section flashes up while the page loads (the tab script below takes over, and without JavaScript every section stays visible).
   var m = document.currentScript.parentNode, n = ['features', 'edited', 'links', 'visits', 'changes', 'settings', 'notes', 'collections', 'site'], h = '', s = '';
   try { h = decodeURIComponent((location.hash || '').slice(1)); } catch (e) {}
   try { s = sessionStorage.getItem('galleryAdminTab') || ''; } catch (e) {}
@@ -182,7 +182,7 @@
             </form>
           <?php endif; ?>
         </div>
-        <form method="post" onsubmit="return admConfirmSaveAs(this);">
+        <form method="post" data-saveas="1">
           <input type="hidden" name="csrf_token" value="<?= $csrfToken ?>">
           <input type="hidden" name="action" value="save_notes">
           <input type="hidden" name="md_file" value="<?= htmlspecialchars($mdFile, ENT_QUOTES, 'UTF-8') ?>">
@@ -196,7 +196,7 @@
             <button type="submit">Save</button>
           </div>
         </form>
-        <form method="post" onsubmit="return confirm(<?= htmlspecialchars(json_encode('Delete ' . $mdFile . '? This can\'t be undone.', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>);" style="margin-top:6px;">
+        <form method="post" data-confirm="<?= htmlspecialchars('Delete ' . $mdFile . '? This can\'t be undone.', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" style="margin-top:6px;">
           <input type="hidden" name="csrf_token" value="<?= $csrfToken ?>">
           <input type="hidden" name="action" value="delete_notes">
           <input type="hidden" name="md_file" value="<?= htmlspecialchars($mdFile, ENT_QUOTES, 'UTF-8') ?>">
@@ -206,7 +206,7 @@
     <?php endforeach; ?>
     <details class="subtle md-file" <?= empty($mdCandidates) ? 'open' : '' ?>>
       <summary><strong>+ New notes file</strong></summary>
-      <form method="post" onsubmit="return admConfirmSaveAs(this);">
+      <form method="post" data-saveas="1">
         <input type="hidden" name="csrf_token" value="<?= $csrfToken ?>">
         <input type="hidden" name="action" value="save_notes">
         <input type="hidden" name="md_file" value="">
@@ -237,4 +237,4 @@
   </div>
 </main>
 </div>
-<script>
+<script nonce="<?= csp_nonce() ?>">

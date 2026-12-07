@@ -247,7 +247,7 @@ function render_leaflet_map($points, $legend, $mapId, $heightCss, $loadLibrary, 
 ?>
 <?php if ($loadLibrary && !$lazy): ?>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+<script nonce="<?= csp_nonce() ?>" src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
 <?php endif; ?>
 <div id="<?= htmlspecialchars($mapId, ENT_QUOTES, 'UTF-8') ?>" style="height:<?= htmlspecialchars($heightCss, ENT_QUOTES, 'UTF-8') ?>; border-radius:10px;"></div>
 <?php if (!empty($legend)): ?>
@@ -257,7 +257,7 @@ function render_leaflet_map($points, $legend, $mapId, $heightCss, $loadLibrary, 
   <?php endforeach; ?>
 </div>
 <?php endif; ?>
-<script>
+<script nonce="<?= csp_nonce() ?>">
 (function () {
   var clusters = <?= $clustersJson ?>;
   var mapEl = document.getElementById('<?= htmlspecialchars($mapId, ENT_QUOTES, 'UTF-8') ?>');

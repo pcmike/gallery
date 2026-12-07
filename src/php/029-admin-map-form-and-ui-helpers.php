@@ -110,7 +110,7 @@ function ui_segmented_site($name, $options, $siteValue, $current, $label = '') {
     }
     // The line that says where the choice comes from: Settings while the folder has none of its own (the dashed button), or its own choice. The page flips it as a button is pressed.
     $own = (string) $current !== '';
-    $out .= '</div><p class="hint seg-src" data-own="' . ($own ? '1' : '0') . '"><span class="src-follow">Taken from <a href="#site" onclick="return adminGoTo(\'site\', \'setting-FOLDER_DISPLAY_MODE\');">Settings</a>.</span><span class="src-own">This folder\'s own choice. The dashed button is what Settings says: press it to follow Settings again.</span></p>';
+    $out .= '</div><p class="hint seg-src" data-own="' . ($own ? '1' : '0') . '"><span class="src-follow">Taken from <a href="#site" data-admin-go="site" data-admin-at="setting-FOLDER_DISPLAY_MODE">Settings</a>.</span><span class="src-own">This folder\'s own choice. The dashed button is what Settings says: press it to follow Settings again.</span></p>';
     return $out;
 }
 

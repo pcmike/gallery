@@ -58,7 +58,7 @@ function thumb_open_label($file, $vt) {
 function thumb_open_html($file, $idx, $vt) {
     $alt = htmlspecialchars(photo_alt_text($file, ($GLOBALS['itemsData'] ?? [])[$file] ?? [], false), ENT_QUOTES, 'UTF-8');
     $src = htmlspecialchars(img_url($file, 'thumb'), ENT_QUOTES, 'UTF-8');
-    if ($vt['inner'] === '') return '<img src="' . $src . '" loading="lazy" role="button" tabindex="0" data-open="1" onclick="openLightbox(' . (int) $idx . ')" alt="' . $alt . '">';
+    if ($vt['inner'] === '') return '<img src="' . $src . '" loading="lazy" role="button" tabindex="0" data-open="1" data-lb="' . (int) $idx . '" alt="' . $alt . '">';
     return '<img src="' . $src . '" loading="lazy" alt="">';
 }
 
@@ -91,7 +91,7 @@ function render_group_thumbs($key, $groupFiles, $allFiles, $photoViews, $status,
         if ($idx === false) continue;
         $vt = video_tile_parts($gf, $GLOBALS['videoDurations'][$gf] ?? null);
         $img = thumb_open_html($gf, $idx, $vt);
-        $html .= $vt['inner'] === '' ? $img : '<span class="vthumb vtile"' . $vt['attrs'] . ' role="button" tabindex="0" data-open="1" aria-label="' . htmlspecialchars(thumb_open_label($gf, $vt), ENT_QUOTES, 'UTF-8') . '" onclick="openLightbox(' . (int)$idx . ')">' . $img . $vt['inner'] . '</span>';
+        $html .= $vt['inner'] === '' ? $img : '<span class="vthumb vtile"' . $vt['attrs'] . ' role="button" tabindex="0" data-open="1" aria-label="' . htmlspecialchars(thumb_open_label($gf, $vt), ENT_QUOTES, 'UTF-8') . '" data-lb="' . (int)$idx . '">' . $img . $vt['inner'] . '</span>';
     }
     $html .= '</div>';
     $html .= '<div class="linked-photos-meta">';
@@ -121,7 +121,7 @@ function render_photo_thumbs_plain($clusterFiles, $allFiles, $permalinkHtml = ''
         if ($idx === false) continue;
         $vt = video_tile_parts($gf, $GLOBALS['videoDurations'][$gf] ?? null);
         $img = thumb_open_html($gf, $idx, $vt);
-        $html .= $vt['inner'] === '' ? $img : '<span class="vthumb vtile"' . $vt['attrs'] . ' role="button" tabindex="0" data-open="1" aria-label="' . htmlspecialchars(thumb_open_label($gf, $vt), ENT_QUOTES, 'UTF-8') . '" onclick="openLightbox(' . (int)$idx . ')">' . $img . $vt['inner'] . '</span>';
+        $html .= $vt['inner'] === '' ? $img : '<span class="vthumb vtile"' . $vt['attrs'] . ' role="button" tabindex="0" data-open="1" aria-label="' . htmlspecialchars(thumb_open_label($gf, $vt), ENT_QUOTES, 'UTF-8') . '" data-lb="' . (int)$idx . '">' . $img . $vt['inner'] . '</span>';
     }
     $html .= '</div>';
     if ($permalinkHtml !== '') {

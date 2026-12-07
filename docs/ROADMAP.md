@@ -43,14 +43,6 @@ Make Update now check who made a release, not only that it arrived whole.
 - **Sketch:** sign each release with a key kept off GitHub (an Ed25519 signature, checked with PHP's libsodium); the public key is written into `index.php`, and Update now refuses a release whose `index.php.sig` does not verify. Where libsodium is missing it would send the owner to the release page instead. A release step for the owner, and a key that must never be lost; galleries older than the first signed release can't check that one, only the ones after it.
 - **Note:** the owner chose to document the gap now and keep signing as a possibility (audit group 15, C9).
 
-## A real script policy for the pages (Content-Security-Policy)
-
-Give the pages a policy that tells the browser which scripts may run, as a second wall behind escaping.
-
-- **Today:** no page restricts scripts. Output escaping is the only defence, and it holds up (the fuzzing and cross-site-script crawls find nothing). The owner's and the private-view visitor's gallery pages are already unframeable.
-- **Sketch:** a nonce on every inline script and a `script-src` that names it (plus the one CDN the map loads from). The many inline `onclick=`, `onfocus=` and `onsubmit=` attributes would first have to become listeners in the scripts, because a strict policy blocks them.
-- **Note:** a large rewrite of the markup with a lot to re-test, for a gallery with one owner and a clean crawl, so it was left (audit group 15, E2-2). It would be designed together with the embedding idea above, which needs its own framing rules.
-
 ## Colour contrast and underlined links
 
 The accessibility review's list of colour findings, kept for a later look.

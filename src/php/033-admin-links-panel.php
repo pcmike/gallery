@@ -111,7 +111,7 @@ function render_admin_links_panel($csrfToken, $dir, $files) {
         <div class="sl-warn"><?= ui_icon('warn') ?><div><strong>Visitors may all look like one address.</strong> <?= $esc($proxyHint) ?> Until then, a few wrong addresses tried by one person would pause everyone, because they are all counted together. It is the proxy setting in Settings (<em>Where visitors' IP addresses come from</em>).</div></div>
       <?php endif; ?>
       <?php if (!ENABLE_SHARE_LINKS): ?>
-        <div class="sl-off">Share links are switched off, so none of these work. Turn on <a href="#site" onclick="return adminGoTo('site', 'setting-ENABLE_SHARE_LINKS');"><em>Allow share links</em> in Settings</a>.</div>
+        <div class="sl-off">Share links are switched off, so none of these work. Turn on <a href="#site" data-admin-go="site" data-admin-at="setting-ENABLE_SHARE_LINKS"><em>Allow share links</em> in Settings</a>.</div>
       <?php endif; ?>
       <?php if (($previewOpen = preview_cookie_link()) !== null): ?>
         <div class="sl-prevnote"><?= ui_icon('eye') ?><div><strong>A preview of &ldquo;<?= $esc($previewOpen['label']) ?>&rdquo; is open in this browser.</strong> The gallery's own pages here show that link's view until you end it (the admin pages stay yours). <a href="?exitpreview">End preview</a></div></div>

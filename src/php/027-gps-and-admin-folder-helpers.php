@@ -540,7 +540,7 @@ function render_admin_folder_nav($files, $currentFolder) {
     if (!AUTO_GROUP_BY_FOLDER) {   // folders that exist but are not shown (Show subfolders is off): listed greyed, so they are not a surprise
         [$hiddenFolders] = hidden_subfolders_summary($GLOBALS['dir'], $GLOBALS['mediaExtensions'] ?? []);
         foreach ($hiddenFolders as $hf) $hiddenHtml .= '<li class="hidden-folder" title="Not shown: Show subfolders is off"><span class="fname">' . htmlspecialchars($hf['name'], ENT_QUOTES, 'UTF-8') . '</span><span class="fcount">' . (int) $hf['count'] . '</span><span class="ftag">hidden</span></li>';
-        if ($hiddenHtml !== '') $hiddenHtml .= '<li class="hidden-note">Subfolders are off. <a href="#site" onclick="return adminGoTo(\'site\', \'setting-AUTO_GROUP_BY_FOLDER\');">Show subfolders</a></li>';
+        if ($hiddenHtml !== '') $hiddenHtml .= '<li class="hidden-note">Subfolders are off. <a href="#site" data-admin-go="site" data-admin-at="setting-AUTO_GROUP_BY_FOLDER">Show subfolders</a></li>';
     }
     return '<nav class="admin-folder-nav" aria-label="Folders"><ul class="ftree"><li>' . $link('', 'Root', '?admin') . '</li>' . $branch('') . $hiddenHtml . '</ul></nav>';
 }

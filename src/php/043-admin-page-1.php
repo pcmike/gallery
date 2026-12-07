@@ -41,7 +41,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
         $locStatus = 'What the gallery has read from the files here: <strong>' . $s_['found'] . '</strong> with a location, ' . $s_['none'] . ' without'
             . ($s_['unreadable'] > 0 ? ', <strong class="warn-text">' . $s_['unreadable'] . ' couldn\'t be read</strong>' : '')
             . ($s_['unread'] > 0 ? ', <strong>' . $s_['unread'] . ' not read yet</strong>' : '')
-            . '.' . (($s_['unread'] > 0 || $s_['unreadable'] > 0) ? ' <a href="#site" onclick="return adminGoTo(\'site\', \'media-panel\');">Prepare media</a> reads the rest.' : '');
+            . '.' . (($s_['unread'] > 0 || $s_['unreadable'] > 0) ? ' <a href="#site" data-admin-go="site" data-admin-at="media-panel">Prepare media</a> reads the rest.' : '');
     }
     $mdScan = scan_gallery_md_files($adminFolderReal);
     $activeMd = array_fill_keys($mdScan['files'], true);
@@ -55,7 +55,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
 <?php if (!$inframe): ?>
-<script>(function () {   // on a computer the admin is the shell (this page is what the shell frames, and what a phone gets); ?classic=1 stays on this page
+<script nonce="<?= csp_nonce() ?>">(function () {   // on a computer the admin is the shell (this page is what the shell frames, and what a phone gets); ?classic=1 stays on this page
   try { if (/[?&]classic=1/.test(location.search)) document.cookie = 'galleryClassic=1; path=' + <?= json_encode(gallery_cookie_path(), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP) ?> + '; SameSite=Lax'; if (document.cookie.indexOf('galleryClassic=1') >= 0) return; } catch (e) {}
   if (window.matchMedia && window.matchMedia('(min-width: 801px)').matches) {
     var h = (location.hash || '').slice(1);

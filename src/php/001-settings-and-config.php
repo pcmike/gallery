@@ -71,6 +71,7 @@ if (PHP_VERSION_ID < 80300) {
 // Never let a browser second-guess a declared content type: a photo is an
 // image and a page is a page, whatever bytes a file happens to contain.
 header('X-Content-Type-Options: nosniff');
+header_register_callback('csp_apply');   // (every page says which scripts may run: see csp_apply)
 
 // Nothing here is for a stranger to read: no PHP version in a header, and a problem is written to the server's error log, never printed
 // into the page (a printed one names folders on the server). An error nobody caught ends as a plain 500, not PHP's own page.

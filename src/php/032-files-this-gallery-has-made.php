@@ -771,9 +771,10 @@ KIT_CSS;
   function result(card, j, d) {
     var urls = j.urls || {}, url = pretty && urls.short ? urls.short : (urls.long || '');
     var opensText = d.maxOpens > 0 ? (d.maxOpens === 1 ? 'just one browser' : 'up to ' + d.maxOpens + ' browsers') : 'as many browsers as they like';
-    card.innerHTML = '<h3 class="gs-title">Link made for ' + esc(d.label) + '</h3><div class="gs-body"><input type="text" class="gs-url" readonly value="' + esc(url) + '" aria-label="The link" onfocus="this.select()"><div class="gs-mount"></div>'
+    card.innerHTML = '<h3 class="gs-title">Link made for ' + esc(d.label) + '</h3><div class="gs-body"><input type="text" class="gs-url" readonly value="' + esc(url) + '" aria-label="The link"><div class="gs-mount"></div>'
       + (j.text && j.text.indexOf('is taken') > -1 ? '<p class="gs-fine">' + esc(j.text) + '</p>' : '') + '<p class="gs-fine">' + (d.endsAt > 0 ? 'Ends ' + esc(when(d.endsAt - Math.floor(Date.now() / 1000))) + ' · ' : 'No end date · ') + opensText + '. You can copy it again any time from the Shares tab.</p></div>'
       + '<div class="gs-acts"><a class="gs-btn" href="' + esc((cfg.admin || '?admin') + '#links') + '">Open Shares</a><button type="button" class="gs-btn gs-primary" data-gs="done">Done</button></div>';
+    { const u = card.querySelector('.gs-url'); if (u) u.addEventListener('focus', function () { u.select(); }); }   // (the link is selected when the box is focused: no onfocus in the markup, the page's script policy runs none)
     mount(card.querySelector('.gs-mount'), { url: function () { return card.querySelector('.gs-url').value; }, name: d.label, copy: true });
     card.querySelector('.gs-url').select();
     card.addEventListener('click', function (e) { var b = e.target.closest ? e.target.closest('[data-gs=done]') : null; if (b) closeModal(); });
@@ -786,7 +787,7 @@ KIT_CSS;
   }, true);
   window.GalleryShare = { qr: qrEncode, canvas: qrCanvas, mount: mount, large: showLarge, quick: quick, say: say, copyText: copyText, tidy: tidy, draftKey: draftKey };
 KIT_JS;
-    return '<style>' . $css . '</style><script>window.__shareCfg = ' . json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP) . ';(function () {' . "\n" . $js . "\n" . '})();</script>';
+    return '<style>' . $css . '</style><script nonce="' . csp_nonce() . '">window.__shareCfg = ' . json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP) . ';(function () {' . "\n" . $js . "\n" . '})();</script>';
 }
 // KIT-END
 

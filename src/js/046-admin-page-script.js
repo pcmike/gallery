@@ -87,6 +87,13 @@
     setTimeout(function () { var l = document.querySelector('.wr-fold[data-likely="1"]'); if (l) l.open = true; }, 150);
     return r;
   }
+  // The links and buttons that open a tab (data-admin-go, with data-admin-at for the place in it) or the web server rules (data-admin-rules): one
+  // listener for all of them, wherever they are drawn (the page's script policy runs no onclick written into the markup)
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest ? ev.target.closest('[data-admin-go], [data-admin-rules]') : null; if (!a) return;
+    var r = a.hasAttribute('data-admin-rules') ? adminGoToRules() : adminGoTo(a.getAttribute('data-admin-go'), a.getAttribute('data-admin-at') || '');
+    if (r === false) ev.preventDefault();
+  });
   // Are the web server rules in place (the ones in Settings → Server setup → Web server rules)? This browser asks, without any
   // sign-in: for a photo and a cached thumbnail by their plain addresses (a refusal means locked, a picture coming back
   // means not; HEAD, so nothing is downloaded), and for a folder by its tidy address (the gallery's own page for that folder
@@ -3759,6 +3766,15 @@
     }
     return true;
   }
+  // What the markup used to say in onsubmit and onfocus (the page's script policy runs none): a form that is only the script's (data-no-submit),
+  // a note saved under a new name (data-saveas), a form that asks first (data-confirm, its question), and a box whose text is selected when focused
+  document.addEventListener('submit', function (e) {
+    var f = e.target; if (!f || !f.hasAttribute) return;
+    if (f.hasAttribute('data-no-submit')) { e.preventDefault(); return; }
+    if (f.hasAttribute('data-saveas') && !admConfirmSaveAs(f)) { e.preventDefault(); return; }
+    if (f.hasAttribute('data-confirm') && !confirm(f.getAttribute('data-confirm'))) e.preventDefault();
+  }, true);
+  document.addEventListener('focusin', function (e) { if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-select-all') && e.target.select) e.target.select(); });
 
 // A new note's file name has no dot in it but the one before "md" (a web server set up the old way can take a name with ".php" in it for a script, and the server turns such
 // dots into _ as well): a dot typed in the name box becomes _ at once, so the change is seen as it happens. A trailing "." or ".m" is left while you may still be typing ".md",

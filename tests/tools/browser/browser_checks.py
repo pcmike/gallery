@@ -6107,5 +6107,7 @@ except Exception as e:
 finally:
     if b: b.close()
     srv.terminate(); srv.wait(); shutil.rmtree(WORK, ignore_errors=True)
+import cdp as _cdp_mod
+ok(not _cdp_mod.CSP_HITS, "[script policy] in the whole run, on every page and every action, the browser refused nothing under the page's script policy (no script left without the page's mark, no onclick in the markup)", "; ".join(_cdp_mod.CSP_HITS[:5])[:900])
 print(f"\n{'ALL BROWSER CHECKS PASSED' if not fails else str(fails) + ' BROWSER CHECK(S) FAILED'}" + (f" ({skips} skipped)" if skips else "") + (f"\nscreenshots: {SHOTS}" if SHOTS else ""))
 sys.exit(1 if fails else 0)

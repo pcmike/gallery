@@ -85,19 +85,19 @@ function render_card($file, $index, $photoViews, $status = '', $color = null, $a
         // A hover tooltip on desktop (title); a tap target that opens a
         // small popover on a touch screen, where hover doesn't exist.
         $itemBadges .= '<span class="item-badge caption-badge" title="' . htmlspecialchars($itemEntry['caption'], ENT_QUOTES, 'UTF-8')
-                     . '" aria-label="Caption: ' . htmlspecialchars($itemEntry['caption'], ENT_QUOTES, 'UTF-8') . '" role="button" tabindex="0" onclick="toggleCaptionPopover(this, event)" onkeydown="if (event.key === \'Enter\' || event.key === \' \') toggleCaptionPopover(this, event)">' . ui_icon('caption') . '</span>';
+                     . '" aria-label="Caption: ' . htmlspecialchars($itemEntry['caption'], ENT_QUOTES, 'UTF-8') . '" role="button" tabindex="0" data-cap-pop="1">' . ui_icon('caption') . '</span>';
     }
     if (photo_location_visible($itemEntry ?? [])) {
         $loc = $itemEntry['location'];
         $locTitle = trim(($loc['label'] ?? '') !== '' ? $loc['label'] : ($loc['lat'] . ', ' . $loc['lng']));
         $itemBadges .= '<a class="item-badge location-badge" href="' . htmlspecialchars(osm_location_url($loc['lat'], $loc['lng']), ENT_QUOTES, 'UTF-8')
                      . '" target="_blank" rel="noopener noreferrer" title="' . htmlspecialchars($locTitle, ENT_QUOTES, 'UTF-8')
-                     . '" aria-label="Where this was taken: ' . htmlspecialchars($locTitle, ENT_QUOTES, 'UTF-8') . '" onclick="event.stopPropagation()">' . ui_icon('pin') . '</a>';
+                     . '" aria-label="Where this was taken: ' . htmlspecialchars($locTitle, ENT_QUOTES, 'UTF-8') . '" data-stop="1">' . ui_icon('pin') . '</a>';
     }
     if (($itemWeb = item_web_link($itemEntry)) !== '') {
         $itemBadges .= '<a class="item-badge web-badge" href="' . htmlspecialchars($itemWeb, ENT_QUOTES, 'UTF-8')
                      . '" target="_blank" rel="noopener noreferrer" title="Information link: ' . htmlspecialchars($itemWeb, ENT_QUOTES, 'UTF-8')
-                     . '" aria-label="Information link: ' . htmlspecialchars($itemWeb, ENT_QUOTES, 'UTF-8') . '" onclick="event.stopPropagation()">' . ui_icon('globe') . '</a>';
+                     . '" aria-label="Information link: ' . htmlspecialchars($itemWeb, ENT_QUOTES, 'UTF-8') . '" data-stop="1">' . ui_icon('globe') . '</a>';
     }
     // The ring is drawn by .ringed::after, above the picture: an inset shadow on the card itself sat underneath it, unseen.
     $colorStyle = $color ? ' style="--ring: ' . htmlspecialchars($color, ENT_QUOTES, 'UTF-8') . ';"' : '';
@@ -150,7 +150,7 @@ function render_card($file, $index, $photoViews, $status = '', $color = null, $a
     // buttons, never their parent: Tab stops on it first, Enter or Space presses it, and the press reaches the tile's own click handler, which opens the
     // viewer (or, while the owner is choosing photos, picks the tile). A mouse or a finger never touches it (it takes no pointer), so they act as before.
     $openBtn = '<button type="button" class="tile-open" aria-label="' . htmlspecialchars('Open ' . ($vt['inner'] !== '' ? 'video' : 'photo') . ': ' . $altText, ENT_QUOTES, 'UTF-8') . '"></button>';
-    return '<div class="card' . ($ownerLock !== '' ? ' owner-card' : '') . ($hasAddr ? ' has-addr' : '') . ($hasLink ? ' has-link' : '') . ($vt['inner'] !== '' ? ' vtile' : '') . ($status ? ' ' . $status : '') . ($color ? ' ringed' : '') . '"' . $ownerAttrs . $vt['attrs'] . $idAttr . $colorStyle . ' onclick="openLightbox(' . $index . ')"><img src="'
+    return '<div class="card' . ($ownerLock !== '' ? ' owner-card' : '') . ($hasAddr ? ' has-addr' : '') . ($hasLink ? ' has-link' : '') . ($vt['inner'] !== '' ? ' vtile' : '') . ($status ? ' ' . $status : '') . ($color ? ' ringed' : '') . '"' . $ownerAttrs . $vt['attrs'] . $idAttr . $colorStyle . ' data-lb="' . $index . '"><img src="'
          . htmlspecialchars(img_url($file, 'thumb'), ENT_QUOTES, 'UTF-8')
          . '"' . tile_srcset_attrs($file) . ' loading="lazy" alt="' . htmlspecialchars($altText, ENT_QUOTES, 'UTF-8') . '">' . $openBtn . $vt['inner'] . $ownerLock . $durationBadge . $statusBadge
          . '<div class="card-badges">' . $itemBadges . $badge . '</div>'

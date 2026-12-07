@@ -593,7 +593,7 @@ function link_standalone_head($title, $picture = '') {   // ($picture: the addre
     header('Cache-Control: no-store');
     header('X-Robots-Tag: noindex, nofollow');
     header('Referrer-Policy: no-referrer');
-    header("Content-Security-Policy: default-src 'none'; " . ($picture !== '' ? "img-src 'self'; " : '') . "style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    header("Content-Security-Policy: default-src 'none'; " . ($picture !== '' ? "img-src 'self'; " : '') . "style-src 'unsafe-inline'; " . csp_script_policy() . "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");   // (its scripts carry the page's mark: csp_nonce)
     $t = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
     $og = $picture === '' ? '' : '<meta property="og:image" content="' . htmlspecialchars(current_base_url() . '/' . $picture, ENT_QUOTES, 'UTF-8') . '"><meta name="twitter:card" content="summary_large_image">';
     return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"><title>' . $t . '</title>'
@@ -659,7 +659,7 @@ function render_link_open_page($l, $dir) {
     if ((int) ($l['endsAt'] ?? 0) > 0) {
         $ts = (int) $l['endsAt'];
         echo '<div class="small">This link works until <span id="until" data-ts="' . $ts . '">' . htmlspecialchars(gmdate('D, M j, Y g:i a', $ts) . ' UTC', ENT_QUOTES, 'UTF-8') . '</span>.</div>'
-           . '<script>(function(){var s=document.getElementById("until");var d=new Date(+s.getAttribute("data-ts")*1000);if(isNaN(d))return;'
+           . '<script nonce="' . csp_nonce() . '">(function(){var s=document.getElementById("until");var d=new Date(+s.getAttribute("data-ts")*1000);if(isNaN(d))return;'
            . 's.textContent=d.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})+" at "+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});})();</script>';
     }
     echo '</div></body></html>';
@@ -685,7 +685,7 @@ function render_lockout_page($heading, $text, $seconds) {
         . '<p id="lock-line" role="timer">Try again in <strong id="lock-secs" style="color:#fff;font-variant-numeric:tabular-nums">' . $clock . '</strong></p>'
         . '<a class="big" id="lock-again" href="" style="display:none;align-items:center;justify-content:center;text-decoration:none">Try again</a>'
         . '<noscript><a class="big" href="" style="display:flex;align-items:center;justify-content:center;text-decoration:none">Try again</a></noscript>'
-        . '<script>(function(){var end=Date.now()+' . $seconds . '*1000,e=document.getElementById("lock-secs"),l=document.getElementById("lock-line"),b=document.getElementById("lock-again");'
+        . '<script nonce="' . csp_nonce() . '">(function(){var end=Date.now()+' . $seconds . '*1000,e=document.getElementById("lock-secs"),l=document.getElementById("lock-line"),b=document.getElementById("lock-again");'
         . 'function tick(){var n=Math.max(0,Math.ceil((end-Date.now())/1000));e.textContent=Math.floor(n/60)+":"+("0"+n%60).slice(-2);'
         . 'if(n>0){setTimeout(tick,250);return}l.textContent="You can try again now.";b.style.display="flex";setTimeout(function(){location.assign(location.href)},1500)}tick()})();</script>'
         . '</div></body></html>';

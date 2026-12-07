@@ -59,6 +59,8 @@ SETTLE_JS = """(() => {
 
 STATS = {} if os.environ.get("GALLERY_BROWSER_STATS") == "1" else None   # 1: print where the waiting went when the run ends
 
+CSP_HITS = []   # every refusal of the page's script policy reported in the whole run (see Browser._note)
+
 def _print_stats():
     if not STATS: return
     asked = sum(r[1] for r in STATS.values()); spent = sum(r[2] for r in STATS.values())
@@ -134,8 +136,15 @@ class Browser:
             if "method" in m: self.events.append(m); self._note(m)
         raise TimeoutError(method)
     def _note(self, m):
-        """Keep a count of requests still in flight (pictures, scripts, fetches), for drain()."""
+        """Keep a count of requests still in flight (pictures, scripts, fetches), for drain(). Also keeps, for the whole run, every report of
+        the page's script policy refusing something (CSP_HITS): a check at the end fails on any."""
         meth = m.get("method"); p = m.get("params") or {}
+        if meth == "Log.entryAdded":
+            t = (p.get("entry") or {}).get("text", "")
+            if "Content Security Policy" in t or "Content-Security-Policy" in t: CSP_HITS.append(t[:300] + " " + (p.get("entry") or {}).get("url", "")[:120])
+        elif meth == "Runtime.consoleAPICalled" and p.get("type") == "error":
+            t = " ".join(str(a.get("value", a.get("description", ""))) for a in p.get("args", []))
+            if "Content Security Policy" in t: CSP_HITS.append(t[:300])
         if meth == "Network.requestWillBeSent" and p.get("type") in WATCHED_TYPES: self.pending[p["requestId"]] = time.time()
         elif meth in ("Network.loadingFinished", "Network.loadingFailed"): self.pending.pop(p.get("requestId"), None)
     def drain(self, seconds=0.0):

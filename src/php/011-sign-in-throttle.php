@@ -108,6 +108,40 @@ function login_throttle_record_success($rootDir, $realm, $ip) {
     });
 }
 
+/**
+ * The script policy. Every page the gallery makes says, in a Content-Security-Policy header, that the only scripts that may run are the ones
+ * it wrote itself, each carrying this request's random mark (csp_nonce, on every <script> tag), and the map library from its one address
+ * (cdnjs, checked by its hash besides). No attribute script (onclick=...), no plugin, no other base address. So if text a visitor or a file
+ * name chose ever slipped into a page unescaped, a script in it would not run: a second wall behind the escaping. Styles are left as they are
+ * (a style can't run code). Added to whatever the page already says (frame-ancestors and the rest), for HTML only: pictures, files and JSON
+ * are not pages.
+ */
+function csp_nonce() {
+    static $n = null;
+    if ($n === null) $n = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
+    return $n;
+}
+
+function csp_script_policy() {
+    return "script-src 'nonce-" . csp_nonce() . "' https://cdnjs.cloudflare.com";
+}
+
+function csp_apply() {
+    $ct = null; $csp = null;
+    foreach (headers_list() as $h) {
+        if (stripos($h, 'Content-Type:') === 0) $ct = strtolower(trim(substr($h, 13)));
+        elseif (stripos($h, 'Content-Security-Policy:') === 0) $csp = trim(substr($h, 24));
+    }
+    if ($ct !== null && strpos($ct, 'text/html') !== 0) return;   // (not a page)
+    $have = []; foreach (explode(';', (string) $csp) as $d) { $w = strtolower(strtok(trim($d), ' ') ?: ''); if ($w !== '') $have[$w] = true; }
+    $add = [];
+    if (!isset($have['script-src'])) $add[] = csp_script_policy();
+    if (!isset($have['object-src'])) $add[] = "object-src 'none'";
+    if (!isset($have['base-uri'])) $add[] = "base-uri 'none'";
+    if (!$add) return;
+    header('Content-Security-Policy: ' . ($csp !== null && $csp !== '' ? rtrim($csp, '; ') . '; ' : '') . implode('; ', $add));
+}
+
 /** Headers for every admin and sign-in response: it can't be put in
  *  someone else's frame (clickjacking a "Hide folder" button), must never
  *  be cached (it lists everything, hidden items included), and its forms

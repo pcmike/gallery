@@ -82,6 +82,23 @@
   document.addEventListener('click', function () {
     document.querySelectorAll('.caption-popover').forEach(function (p) { p.remove(); });
   });
+  // What the markup used to say in onclick (the page's script policy runs none): a caption badge (data-cap-pop) and a pin or link on a tile
+  // (data-stop) keep the click to themselves, first of all (capture: before the tile opens the viewer, and before the popover is cleared);
+  // a tile or a small picture (data-lb) opens the viewer at its place; the viewer's close (data-lb-close) and arrows (data-lb-nav).
+  document.addEventListener('click', function (e) {
+    const t = e.target.closest ? e.target.closest('[data-cap-pop], [data-stop]') : null; if (!t) return;
+    if (t.hasAttribute('data-cap-pop')) toggleCaptionPopover(t, e); else e.stopPropagation();
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const t = e.target.closest ? e.target.closest('[data-cap-pop]') : null; if (t && t === e.target) toggleCaptionPopover(t, e);
+  }, true);
+  document.addEventListener('click', function (e) {
+    const t = e.target.closest ? e.target.closest('[data-lb], [data-lb-close], [data-lb-nav]') : null; if (!t) return;
+    if (t.hasAttribute('data-lb-close')) closeLightbox();
+    else if (t.hasAttribute('data-lb-nav')) navigate(+t.getAttribute('data-lb-nav'));
+    else openLightbox(+t.getAttribute('data-lb'));
+  });
 
   let lbReturnTo = null;
   function openLightbox(index) {

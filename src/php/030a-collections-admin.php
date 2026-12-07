@@ -353,7 +353,7 @@ function render_admin_collections_section($dir, $files, $parentPath, $csrfToken)
       <?php endforeach; ?>
     </ul>
     <?php endif; ?>
-    <form class="cm-new" method="post" onsubmit="return false;">
+    <form class="cm-new" method="post" data-no-submit="1">
       <input type="text" name="title" maxlength="<?= text_limit('name') ?>" data-count="<?= text_limit('name') ?>" placeholder="Name of the new collection" aria-label="Name of the new collection">
       <button type="submit" class="primary">New collection</button>
       <span class="rowstate" role="status" aria-live="polite"></span>
@@ -441,7 +441,7 @@ function render_admin_collections_overview($dir, $files, $csrfToken) {
     <h2 class="section-title">Collections</h2>
     <p class="hint" style="margin:0 0 6px">Hand-picked sets that show up as cards. Everything here is a view of folders and photos that stay where they are.</p>
     <div class="cm-section cm-tabnew" data-csrf="<?= $csrfToken ?>" data-parent="">
-      <form class="cm-new" method="post" onsubmit="return false;">
+      <form class="cm-new" method="post" data-no-submit="1">
         <input type="text" name="title" maxlength="<?= text_limit('name') ?>" data-count="<?= text_limit('name') ?>" placeholder="Name of the new collection" aria-label="Name of the new collection">
         <button type="submit" class="primary">New collection</button>
         <span class="rowstate" role="status" aria-live="polite"></span>

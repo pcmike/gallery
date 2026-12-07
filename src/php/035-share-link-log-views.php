@@ -513,7 +513,7 @@ function render_admin_visits_panel($csrfToken, $dir, $files) {
         <div class="sl-warn"><?= ui_icon('warn') ?><div><strong>Visitors may all look like one address.</strong> <?= $esc($proxyHint) ?> It is the proxy setting in Settings (<em>Where visitors' IP addresses come from</em>).</div></div>
       <?php endif; ?>
       <?php if (!LOG_PUBLIC_VISITS): ?>
-        <p class="muted vt-off">Logging visitors to the public address is off<?= $pubN > 0 ? ' (what was logged stays here until you trim it)' : '' ?>. <a href="#site" onclick="return adminGoTo('site', 'setting-LOG_PUBLIC_VISITS');">Turn it on in Settings</a>.</p>
+        <p class="muted vt-off">Logging visitors to the public address is off<?= $pubN > 0 ? ' (what was logged stays here until you trim it)' : '' ?>. <a href="#site" data-admin-go="site" data-admin-at="setting-LOG_PUBLIC_VISITS">Turn it on in Settings</a>.</p>
       <?php endif; ?>
       <p class="muted vt-sum"><?= $summary ?></p>
       <div class="vt-top">
@@ -881,7 +881,7 @@ function health_checks($dir, $files) {
         $add('Your photos', 'warn', $hn === 1 ? '1 photo is held back' : $hn . ' photos are held back',
             $hn === 1 ? 'A private photo, ' . $hFrom . ', went missing from ' . $hFolder . ' and a new file, ' . basename($firstHeld) . ', appeared. Visitors cannot see it until you decide.'
                       : 'Private photos went missing and new files of the same size appeared (the first is ' . basename($firstHeld) . ' in ' . $hFolder . '). Visitors cannot see them until you decide.',
-            null, changes_tab_wanted() ? '<a class="health-more" href="#changes" onclick="return adminGoTo(\'changes\');">&rarr; Changes</a>' : '<a class="health-more" href="?folder=' . rawurlencode(dirname($firstHeld) === '.' ? '' : dirname($firstHeld)) . '&amp;held=1">&rarr; Open the folder</a>');
+            null, changes_tab_wanted() ? '<a class="health-more" href="#changes" data-admin-go="changes">&rarr; Changes</a>' : '<a class="health-more" href="?folder=' . rawurlencode(dirname($firstHeld) === '.' ? '' : dirname($firstHeld)) . '&amp;held=1">&rarr; Open the folder</a>');
     }
 
     // --- where the gallery's folders live

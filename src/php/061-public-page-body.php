@@ -548,8 +548,8 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
 </div>
 <?php endif; ?>
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo viewer" tabindex="-1">
-  <button class="close" type="button" onclick="closeLightbox()" aria-label="Close"><?= ui_icon('close') ?></button>
-  <button class="nav prev" type="button" onclick="navigate(-1)" aria-label="Previous"><?= ui_icon('chev-left') ?></button>
+  <button class="close" type="button" data-lb-close="1" aria-label="Close"><?= ui_icon('close') ?></button>
+  <button class="nav prev" type="button" data-lb-nav="-1" aria-label="Previous"><?= ui_icon('chev-left') ?></button>
   <img id="lightbox-img" src="" alt="">
   <video id="lightbox-video" controls playsinline style="display:none;"></video>
 <?php if (ENABLE_PHOTO_LOCATION): ?>
@@ -597,9 +597,9 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
     <span class="tools-more tools-more-l" aria-hidden="true"><?= ui_icon('chev-left') ?></span>
     <span class="tools-more tools-more-r" aria-hidden="true"><?= ui_icon('chev-right') ?></span>
     </div>
-    <button class="lightbox-copy lightbox-close-row" type="button" onclick="closeLightbox()" title="Close" aria-label="Close"><?= ui_icon('close') ?></button>
+    <button class="lightbox-copy lightbox-close-row" type="button" data-lb-close="1" title="Close" aria-label="Close"><?= ui_icon('close') ?></button>
   </div>
-  <button class="nav next" type="button" onclick="navigate(1)" aria-label="Next"><?= ui_icon('chev-right') ?></button>
+  <button class="nav next" type="button" data-lb-nav="1" aria-label="Next"><?= ui_icon('chev-right') ?></button>
 <?php if (is_admin_browser()): ?>
   <div class="lb-editor" id="lb-editor" role="dialog" aria-label="Edit this photo" hidden>
     <div class="lbe-grip" id="lbe-grip" aria-hidden="true"><div class="lbe-handle"></div></div>
@@ -641,7 +641,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
 </div>
 <?php if (is_admin_browser()) echo render_share_kit(); ?>
 
-<script>
+<script nonce="<?= csp_nonce() ?>">
   const files = <?= js_json(array_map('photo_ref', $files)) ?>;
   // A short tag per file that changes when the file is replaced — appended to
   // the full-size image / video address so a browser that cached the old
