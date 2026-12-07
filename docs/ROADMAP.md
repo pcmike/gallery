@@ -105,3 +105,10 @@ Let the owner see how many galleries run which version.
 - **Today:** the rename check reads a folder's settings first and its cache file after. A request that read the settings just before another request saved a recognised rename, and the cache just after, works from the old settings with no fingerprint for the lost entry: it answers once with the new name unprotected, and the next look sets it right.
 - **Sketch:** read the cache file before the settings (so a newer cache implies newer settings are being written), or re-read the settings when an entry's file is missing and the cache has no fingerprint for it.
 - **Note:** held back because it needs two requests landing within the same few milliseconds as a rename, and has no deterministic test.
+
+## Ask before dropping a public mark when a photo's file changes
+*A friendlier answer to a safety rule of 2.6.8; check back later.*
+
+- **Today:** when the file under a name changes (an edit, or a different picture landing on that name), an explicit **public** mark inside a private folder and **show the location** are dropped (the photo follows its private folder again); the caption and the rest stay. The gallery can't tell an edited photo from a different one by its fingerprint, so it fails closed. Editing such a photo means marking it public again by hand.
+- **Sketch:** hold it back instead, like a suspected copy, with the question "This photo changed: is it the same photo, edited?" and *Yes, keep it public* / *No, keep it private*.
+- **Note:** held back by the owner (2026-12-06): leave it as it is for now, and look again later.
