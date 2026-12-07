@@ -6091,6 +6091,20 @@ chdir($root); require $root . '/index.php'; return true;
         b.goto(BPK + "/?admin&classic=1#settings", 2.0)
         ok(pk_owner() and b.js("document.body.textContent.indexOf('signed in with a code') >= 0"), "[code] ...typed into another browser's sign-in box (passkeys only is on), the code signs it in, and Browsers signed in says so", b.js("location.href"))
         pk_signout(); b.goto(BPK + "/?admin", 1.5); pk_enter(); b.drain(3.0)
+        # Pair: one press in the sidebar (from another tab), in the shell, and from the phone's Menu on the gallery page, makes the code at once
+        CODE_SHOWN = "(() => { const s = document.querySelector('.pk-code-show'), d = document.querySelector('.pk-code-digits'); return !!s && !s.hidden && /^[0-9]{3} [0-9]{3}$/.test(d.textContent); })()"
+        b.goto(BPK + "/?admin&classic=1&r=5#features", 2.0)
+        pr_ = b.js("(() => { const a = document.querySelector('.admin-side a[data-pair]'); return a ? a.textContent.trim() : null; })()")
+        b.js("document.querySelector('.admin-side a[data-pair]').click()"); b.drain(3.5)
+        ok(pr_ == "Pair" and b.js(CODE_SHOWN) and b.js("document.querySelector('.tab-panel[data-tab=site]').classList.contains('active')"), "[pair] the sidebar's Pair (pressed on another tab) opens Settings and makes the code at once: Confirm it's you, then the six digits", str(pr_))
+        b.goto(BPK + "/?admin&shell=1", 3.0)
+        b.js("document.querySelector('#sh-whole a[data-pair]').click()"); b.drain(4.0)
+        ok(b.js("(() => { const f = document.querySelector('iframe'); try { const d = f.contentDocument; const s = d.querySelector('.pk-code-show'), g = d.querySelector('.pk-code-digits'); return !!s && !s.hidden && /^[0-9]{3} [0-9]{3}$/.test(g.textContent); } catch (e) { return false; } })()"), "[pair] ...in the admin shell, Pair makes the code in its frame")
+        b.viewport(390, 844, True); b.goto(BPK + "/", 2.0)
+        ph_href = b.js("(() => { const a = document.querySelector('#pb-sheet a[data-pair]'); return a ? a.getAttribute('href') : null; })()")
+        b.goto(BPK + "/" + (ph_href or "?admin#pair"), 3.0); b.drain(3.0)
+        ok(ph_href is not None and ph_href.endswith("#pair") and b.js(CODE_SHOWN), "[pair] ...and from the phone's Menu on the gallery page, Pair opens the admin, which makes the code as it loads", str(ph_href))
+        b.viewport(1280, 900)
         # the phone: the list's buttons go under the text, nothing squeezed
         b.viewport(390, 844, True); b.goto(BPK + "/?admin&classic=1&r=3#settings", 2.0)
         ph_ = b.js("(() => { const m = document.querySelector('.pk-item .pk-main').getBoundingClientRect(), bt = document.querySelector('.pk-item .pk-btns').getBoundingClientRect(), it = document.querySelector('.pk-item').getBoundingClientRect(); return {main: Math.round(m.width), item: Math.round(it.width), below: bt.top >= m.bottom - 1, wide: document.documentElement.scrollWidth > innerWidth}; })()")

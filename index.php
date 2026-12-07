@@ -21573,6 +21573,7 @@ function shell_whole_nav($dir, $files, $folderGroupKeys) {
     if (visits_tab_wanted()) $h .= '<a href="?admin&amp;shell=1&amp;tab=visits" data-tab="visits">Visitors' . admin_nav_badges($counts['visits']) . '</a>';
     if (changes_tab_wanted()) $h .= '<a href="?admin&amp;shell=1&amp;tab=changes" data-tab="changes">Changes' . admin_nav_badges($counts['changes']) . '</a>';
     $h .= '<a href="?admin&amp;shell=1&amp;tab=site" data-tab="site">Settings' . admin_nav_badges($counts['site']) . '</a>';
+    if (passkeys_unusable_reason() === '') $h .= '<a href="?admin&amp;shell=1&amp;tab=site" data-tab="site" data-pair="1">Pair</a>';   // (one press: the code for another device)
     return $h;
 }
 
@@ -21631,6 +21632,7 @@ function owner_phone_bar($context, $files, $folder, $showEdited, $logoutHtml, $c
         $badges = $t === 'edited' ? ($editedTotal !== null ? ' <span class="count">' . number_format($editedTotal) . '</span>' : '') : ($t === 'collections' ? (collections_list() ? ' <span class="count">' . count(collections_list()) . '</span>' : '') : admin_nav_badges($counts[$t === 'site' ? 'site' : $t] ?? []));
         $h .= '<a class="pb-w" href="' . $e($tab($t)) . '" data-pb-tab="' . $t . '"><span>' . $e($label) . '</span><span class="pb-b" data-b="' . $t . '">' . $badges . '</span></a>';
     }
+    if (passkeys_unusable_reason() === '') $h .= '<a class="pb-w" href="' . $e($inAdmin ? '#pair' : $admBase . '#pair') . '" data-pair="1"><span>Pair</span><span class="pb-b"></span></a>';   // (one press: the code for another device; from the gallery page it opens the admin, which starts it)
     $h .= '<div class="pb-lab">Folders</div>' . $node('', 'Root', 0) . '</div></div>';
     return $h . '<script nonce="' . csp_nonce() . '">window.galleryFolderLock=window.galleryFolderLock||function(b){location.href="?admin&folder="+encodeURIComponent(b.getAttribute("data-lock-path"))+"#settings"};</script><script nonce="' . csp_nonce() . '">(function(){var bar=document.getElementById("pb"),sheet=document.getElementById("pb-sheet"),btn=document.getElementById("pb-menu");if(!bar||!sheet||!btn)return;'
         . 'var admin=bar.getAttribute("data-context")==="admin",loaded=0,busy=false,stale=false,sBusy=false;'
@@ -21954,6 +21956,14 @@ function render_shell_page($dir, $files, $adminFolderPath, $folderGroupKeys) {
     var u = new URL(srcFor(folder, tab), location.href).href;
     try { frame.contentWindow.location.assign(u); } catch (e) { frame.src = u; }   // (a step in the history, so the browser's Back button walks back through what you opened)
   }
+  // Pair: the frame's admin page makes the code at once (Confirm it's you, then the six digits); a frame that shows the gallery is sent to the
+  // admin's Settings with #pair, which starts it as it loads.
+  function pair() {
+    st.tab = 'site'; chrome();
+    try { var w = frame.contentWindow; if (w.__pairNow && w.__pairNow()) return; } catch (e) {}
+    var u = new URL(srcFor(st.folder, 'site').replace(/#site$/, '#pair'), location.href).href;
+    try { frame.contentWindow.location.assign(u); } catch (e) { frame.src = u; }
+  }
   // The lock beside a folder (shown while the gallery is Flat) shows who can see it; pressing it opens the folder's settings, where that is changed. It changes nothing itself.
   function folderLock(b) { go(b.getAttribute('data-lock-path'), 'settings'); }
   document.addEventListener('click', function (e) {
@@ -21965,6 +21975,7 @@ function render_shell_page($dir, $files, $adminFolderPath, $folderGroupKeys) {
     e.preventDefault();
     if (t.hasAttribute('data-go')) return go(t.getAttribute('data-go'), '');
     if (t.classList.contains('sh-tool')) { var tool = t.getAttribute('data-tool'); return go(st.folder, st.tab === tool ? '' : tool); }
+    if (t.hasAttribute('data-pair')) return pair();
     if (t.closest('#sh-whole')) return go(st.folder, t.getAttribute('data-tab'));
     if (t.closest('.sh-tree')) {
       var path = t.getAttribute('data-path');
@@ -23550,6 +23561,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     <a href="#changes" data-tab="changes" class="side-link">Changes<?= admin_nav_badges($navCounts['changes']) ?></a>
   <?php endif; ?>
   <a href="#site" data-tab="site" class="side-link">Settings<?= admin_nav_badges($navCounts['site']) ?></a>
+  <?php if (passkeys_unusable_reason() === ''): ?><a href="#pair" data-pair="1" class="side-link">Pair</a><?php endif; // (one press: Confirm it's you, then the code that signs in another device; see __pairNow) ?>
   </div>
   <details class="admin-folders" open>
     <summary>Folders <span class="here">&middot; <?= htmlspecialchars($folderLabel, ENT_QUOTES, 'UTF-8') ?></span></summary>
@@ -23558,6 +23570,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
 </aside>
 <main class="admin-main" id="admin-main" tabindex="-1"<?= !empty($GLOBALS['__admin_fresh']) ? ' data-land="features"' : '' ?>>
 <script nonce="<?= csp_nonce() ?>">(function () {   // Before the sections are drawn: hide them all, and let the one the address or the last visit names show as soon as it is drawn, so no other section flashes up while the page loads (the tab script below takes over, and without JavaScript every section stays visible).
+  if (location.hash === '#pair') { window.__pairOnLoad = 1; try { history.replaceState(null, '', location.pathname + location.search + '#site'); } catch (e) {} }   // (Pair, from a page that is not this one: the Settings tab, and the code at once)
   var m = document.currentScript.parentNode, n = ['features', 'edited', 'links', 'visits', 'changes', 'settings', 'notes', 'collections', 'site'], h = '', s = '';
   try { h = decodeURIComponent((location.hash || '').slice(1)); } catch (e) {}
   try { s = sessionStorage.getItem('galleryAdminTab') || ''; } catch (e) {}
@@ -23840,6 +23853,26 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     var a = ev.target.closest ? ev.target.closest('[data-admin-go], [data-admin-rules]') : null; if (!a) return;
     var r = a.hasAttribute('data-admin-rules') ? adminGoToRules() : adminGoTo(a.getAttribute('data-admin-go'), a.getAttribute('data-admin-at') || '');
     if (r === false) ev.preventDefault();
+  });
+  // Pair (the sidebar, the phone's Menu, the shell): one press makes the code for another device. The Settings tab is shown here (not through
+  // adminGoTo, which in the shell's frame would load the page again), the passkey row is opened and its button pressed, in the same press, so
+  // the device asks Confirm it's you at once. True when the row is on this page.
+  window.__pairNow = function () {
+    var box = document.getElementById('pk-code'); if (!box) return false;
+    var panel = document.querySelector('.tab-panel[data-tab="site"]');
+    if (panel && !panel.classList.contains('active')) { var t = document.querySelector('.side-link[data-tab="site"], .admin-tabs a[data-tab="site"]'); if (t) t.click(); else { panel.classList.add('active'); } }
+    for (var d = box.parentNode; d && d !== document; d = d.parentNode) if (d.tagName === 'DETAILS') d.open = true;
+    try { box.scrollIntoView({ block: 'center' }); } catch (e) { box.scrollIntoView(); }
+    box.classList.add('flash-target'); setTimeout(function () { box.classList.remove('flash-target'); }, 2500);
+    var b = box.querySelector('[data-pk=code]'); if (b && !b.disabled) b.click(); else { var need = box.querySelector('.pk-code-need'); if (need) need.classList.add('flash-target'); }
+    return true;
+  };
+  if (window.__pairOnLoad) window.addEventListener('load', function () { window.__pairOnLoad = 0; setTimeout(window.__pairNow, 200); });   // (Pair from another page: started once this page is ready)
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest ? ev.target.closest('[data-pair]') : null; if (!a || !document.getElementById('pk-code')) return;
+    ev.preventDefault();
+    var sheet = document.getElementById('pb-sheet'); if (sheet && !sheet.hidden) { sheet.hidden = true; var mb = document.getElementById('pb-menu'); if (mb) mb.setAttribute('aria-expanded', 'false'); }
+    window.__pairNow();
   });
   // What the markup used to say in onsubmit and onfocus (the page's script policy runs none), here near the top so no error further down can
   // leave a form without its question: a form that is only the script's (data-no-submit),

@@ -75,6 +75,14 @@
     var u = new URL(srcFor(folder, tab), location.href).href;
     try { frame.contentWindow.location.assign(u); } catch (e) { frame.src = u; }   // (a step in the history, so the browser's Back button walks back through what you opened)
   }
+  // Pair: the frame's admin page makes the code at once (Confirm it's you, then the six digits); a frame that shows the gallery is sent to the
+  // admin's Settings with #pair, which starts it as it loads.
+  function pair() {
+    st.tab = 'site'; chrome();
+    try { var w = frame.contentWindow; if (w.__pairNow && w.__pairNow()) return; } catch (e) {}
+    var u = new URL(srcFor(st.folder, 'site').replace(/#site$/, '#pair'), location.href).href;
+    try { frame.contentWindow.location.assign(u); } catch (e) { frame.src = u; }
+  }
   // The lock beside a folder (shown while the gallery is Flat) shows who can see it; pressing it opens the folder's settings, where that is changed. It changes nothing itself.
   function folderLock(b) { go(b.getAttribute('data-lock-path'), 'settings'); }
   document.addEventListener('click', function (e) {
@@ -86,6 +94,7 @@
     e.preventDefault();
     if (t.hasAttribute('data-go')) return go(t.getAttribute('data-go'), '');
     if (t.classList.contains('sh-tool')) { var tool = t.getAttribute('data-tool'); return go(st.folder, st.tab === tool ? '' : tool); }
+    if (t.hasAttribute('data-pair')) return pair();
     if (t.closest('#sh-whole')) return go(st.folder, t.getAttribute('data-tab'));
     if (t.closest('.sh-tree')) {
       var path = t.getAttribute('data-path');

@@ -94,6 +94,26 @@
     var r = a.hasAttribute('data-admin-rules') ? adminGoToRules() : adminGoTo(a.getAttribute('data-admin-go'), a.getAttribute('data-admin-at') || '');
     if (r === false) ev.preventDefault();
   });
+  // Pair (the sidebar, the phone's Menu, the shell): one press makes the code for another device. The Settings tab is shown here (not through
+  // adminGoTo, which in the shell's frame would load the page again), the passkey row is opened and its button pressed, in the same press, so
+  // the device asks Confirm it's you at once. True when the row is on this page.
+  window.__pairNow = function () {
+    var box = document.getElementById('pk-code'); if (!box) return false;
+    var panel = document.querySelector('.tab-panel[data-tab="site"]');
+    if (panel && !panel.classList.contains('active')) { var t = document.querySelector('.side-link[data-tab="site"], .admin-tabs a[data-tab="site"]'); if (t) t.click(); else { panel.classList.add('active'); } }
+    for (var d = box.parentNode; d && d !== document; d = d.parentNode) if (d.tagName === 'DETAILS') d.open = true;
+    try { box.scrollIntoView({ block: 'center' }); } catch (e) { box.scrollIntoView(); }
+    box.classList.add('flash-target'); setTimeout(function () { box.classList.remove('flash-target'); }, 2500);
+    var b = box.querySelector('[data-pk=code]'); if (b && !b.disabled) b.click(); else { var need = box.querySelector('.pk-code-need'); if (need) need.classList.add('flash-target'); }
+    return true;
+  };
+  if (window.__pairOnLoad) window.addEventListener('load', function () { window.__pairOnLoad = 0; setTimeout(window.__pairNow, 200); });   // (Pair from another page: started once this page is ready)
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest ? ev.target.closest('[data-pair]') : null; if (!a || !document.getElementById('pk-code')) return;
+    ev.preventDefault();
+    var sheet = document.getElementById('pb-sheet'); if (sheet && !sheet.hidden) { sheet.hidden = true; var mb = document.getElementById('pb-menu'); if (mb) mb.setAttribute('aria-expanded', 'false'); }
+    window.__pairNow();
+  });
   // What the markup used to say in onsubmit and onfocus (the page's script policy runs none), here near the top so no error further down can
   // leave a form without its question: a form that is only the script's (data-no-submit),
   // a note saved under a new name (data-saveas), a form that asks first (data-confirm, its question), and a box whose text is selected when focused

@@ -43,6 +43,7 @@
     <a href="#changes" data-tab="changes" class="side-link">Changes<?= admin_nav_badges($navCounts['changes']) ?></a>
   <?php endif; ?>
   <a href="#site" data-tab="site" class="side-link">Settings<?= admin_nav_badges($navCounts['site']) ?></a>
+  <?php if (passkeys_unusable_reason() === ''): ?><a href="#pair" data-pair="1" class="side-link">Pair</a><?php endif; // (one press: Confirm it's you, then the code that signs in another device; see __pairNow) ?>
   </div>
   <details class="admin-folders" open>
     <summary>Folders <span class="here">&middot; <?= htmlspecialchars($folderLabel, ENT_QUOTES, 'UTF-8') ?></span></summary>
@@ -51,6 +52,7 @@
 </aside>
 <main class="admin-main" id="admin-main" tabindex="-1"<?= !empty($GLOBALS['__admin_fresh']) ? ' data-land="features"' : '' ?>>
 <script nonce="<?= csp_nonce() ?>">(function () {   // Before the sections are drawn: hide them all, and let the one the address or the last visit names show as soon as it is drawn, so no other section flashes up while the page loads (the tab script below takes over, and without JavaScript every section stays visible).
+  if (location.hash === '#pair') { window.__pairOnLoad = 1; try { history.replaceState(null, '', location.pathname + location.search + '#site'); } catch (e) {} }   // (Pair, from a page that is not this one: the Settings tab, and the code at once)
   var m = document.currentScript.parentNode, n = ['features', 'edited', 'links', 'visits', 'changes', 'settings', 'notes', 'collections', 'site'], h = '', s = '';
   try { h = decodeURIComponent((location.hash || '').slice(1)); } catch (e) {}
   try { s = sessionStorage.getItem('galleryAdminTab') || ''; } catch (e) {}
