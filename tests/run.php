@@ -8175,11 +8175,12 @@ foreach ($cPages as [$who, $u, $h]) {
     if (!preg_match("~script-src 'nonce-([A-Za-z0-9_-]{16,})'~", $csp, $m)) { $cBad[] = "$who $u: no script-src with a nonce ($csp)"; continue; }
     $n = $m[1]; $cNonces[] = $n;
     if (str_contains($csp, 'unsafe-inline') && preg_match('~script-src[^;]*unsafe-inline~', $csp)) $cBad[] = "$who $u: script-src allows unsafe-inline";
+    if (preg_match('~script-src([^;]*)~', $csp, $sm) && trim(preg_replace("~'nonce-[A-Za-z0-9_-]+'~", '', $sm[1])) !== '') $cBad[] = "$who $u: script-src allows more than the page's mark: " . trim($sm[1]);   // (a host, even cdnjs, lets in every library it serves)
     preg_match_all('~<script\b[^>]*>~i', $body, $tags);
     foreach ($tags[0] as $t) if (!str_contains($t, 'nonce="' . $n . '"')) $cBad[] = "$who $u: a script without the page's mark: " . substr($t, 0, 80);
     if (preg_match_all('~<[a-z][^>]*\son[a-z]+\s*=~i', $body, $on)) $cBad[] = "$who $u: an on* attribute in the markup: " . substr($on[0][0], 0, 100);
 }
-check('[script policy] every page (' . count($cPages) . ' kinds: a stranger\'s, a share link\'s opening page and view, an Only me photo\'s own page, the map, the sign-in and the admin) says only its own marked scripts may run, every script on it carries that mark, and no on* attribute is left in the markup', $cSeen >= count($cPages) - 1 && !$cBad, $cSeen . ' pages; ' . implode(' | ', array_slice($cBad, 0, 6)));
+check('[script policy] every page (' . count($cPages) . ' kinds: a stranger\'s, a share link\'s opening page and view, an Only me photo\'s own page, the map, the sign-in and the admin) says only its own marked scripts may run (no host, not even the map library\'s), every script on it carries that mark, and no on* attribute is left in the markup', $cSeen >= count($cPages) - 1 && !$cBad, $cSeen . ' pages; ' . implode(' | ', array_slice($cBad, 0, 6)));
 check('[script policy] ...each page gets a mark of its own (never the same twice)', count($cNonces) === count(array_unique($cNonces)) && count($cNonces) > 10);
 [, $cImgB, $cImgH] = http_get("$baseC/?img=" . rawurlencode('Pub/a.jpg') . '&size=thumb');
 check('[script policy] a picture is not a page: no policy is added to it', !array_filter($cImgH, fn ($x) => stripos($x, 'Content-Security-Policy:') === 0 && str_contains($x, 'script-src')), json_encode($cImgH));

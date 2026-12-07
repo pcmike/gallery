@@ -15,6 +15,7 @@
     js.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js';
     js.integrity = 'sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH';
     js.crossOrigin = 'anonymous';
+    js.nonce = (document.querySelector('script[nonce]') || {}).nonce || '';   // (the page's own mark: its script policy runs no script without it, from cdnjs or anywhere)
     js.onload = function () { const queued = leafletQueue; leafletQueue = null; queued.forEach(function (f) { f(); }); };
     js.onerror = function () { leafletQueue = null; };
     document.head.appendChild(js);

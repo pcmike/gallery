@@ -4621,8 +4621,9 @@ function login_throttle_record_success($rootDir, $realm, $ip) {
 
 /**
  * The script policy. Every page the gallery makes says, in a Content-Security-Policy header, that the only scripts that may run are the ones
- * it wrote itself, each carrying this request's random mark (csp_nonce, on every <script> tag), and the map library from its one address
- * (cdnjs, checked by its hash besides). No attribute script (onclick=...), no plugin, no other base address. So if text a visitor or a file
+ * it wrote itself, each carrying this request's random mark (csp_nonce, on every <script> tag; the map library's tag too, and the one the
+ * page's script adds when a map is first opened, which takes the page's mark from it). No host is allowed, not even cdnjs (every library on
+ * it would be). No attribute script (onclick=...), no plugin, no other base address. So if text a visitor or a file
  * name chose ever slipped into a page unescaped, a script in it would not run: a second wall behind the escaping. Styles are left as they are
  * (a style can't run code). Added to whatever the page already says (frame-ancestors and the rest), for HTML only: pictures, files and JSON
  * are not pages.
@@ -4634,7 +4635,7 @@ function csp_nonce() {
 }
 
 function csp_script_policy() {
-    return "script-src 'nonce-" . csp_nonce() . "' https://cdnjs.cloudflare.com";
+    return "script-src 'nonce-" . csp_nonce() . "'";   // (no host: a host lets in every file it serves, any library there included; the map library's own tag carries the mark, and the script that adds it later gives it the mark)
 }
 
 function csp_apply() {
@@ -23836,6 +23837,16 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     var r = a.hasAttribute('data-admin-rules') ? adminGoToRules() : adminGoTo(a.getAttribute('data-admin-go'), a.getAttribute('data-admin-at') || '');
     if (r === false) ev.preventDefault();
   });
+  // What the markup used to say in onsubmit and onfocus (the page's script policy runs none), here near the top so no error further down can
+  // leave a form without its question: a form that is only the script's (data-no-submit),
+  // a note saved under a new name (data-saveas), a form that asks first (data-confirm, its question), and a box whose text is selected when focused
+  document.addEventListener('submit', function (e) {
+    var f = e.target; if (!f || !f.hasAttribute) return;
+    if (f.hasAttribute('data-no-submit')) { e.preventDefault(); return; }
+    if (f.hasAttribute('data-saveas') && !admConfirmSaveAs(f)) { e.preventDefault(); return; }
+    if (f.hasAttribute('data-confirm') && !confirm(f.getAttribute('data-confirm'))) e.preventDefault();
+  }, true);
+  document.addEventListener('focusin', function (e) { if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-select-all') && e.target.select) e.target.select(); });
   // Are the web server rules in place (the ones in Settings → Server setup → Web server rules)? This browser asks, without any
   // sign-in: for a photo and a cached thumbnail by their plain addresses (a refusal means locked, a picture coming back
   // means not; HEAD, so nothing is downloaded), and for a folder by its tidy address (the gallery's own page for that folder
@@ -27508,15 +27519,6 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     }
     return true;
   }
-  // What the markup used to say in onsubmit and onfocus (the page's script policy runs none): a form that is only the script's (data-no-submit),
-  // a note saved under a new name (data-saveas), a form that asks first (data-confirm, its question), and a box whose text is selected when focused
-  document.addEventListener('submit', function (e) {
-    var f = e.target; if (!f || !f.hasAttribute) return;
-    if (f.hasAttribute('data-no-submit')) { e.preventDefault(); return; }
-    if (f.hasAttribute('data-saveas') && !admConfirmSaveAs(f)) { e.preventDefault(); return; }
-    if (f.hasAttribute('data-confirm') && !confirm(f.getAttribute('data-confirm'))) e.preventDefault();
-  }, true);
-  document.addEventListener('focusin', function (e) { if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-select-all') && e.target.select) e.target.select(); });
 
 // A new note's file name has no dot in it but the one before "md" (a web server set up the old way can take a name with ".php" in it for a script, and the server turns such
 // dots into _ as well): a dot typed in the name box becomes _ at once, so the change is seen as it happens. A trailing "." or ".m" is left while you may still be typing ".md",
@@ -34157,6 +34159,7 @@ if (ENABLE_PHOTO_LOCATION && $mapPoints) {
     js.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js';
     js.integrity = 'sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH';
     js.crossOrigin = 'anonymous';
+    js.nonce = (document.querySelector('script[nonce]') || {}).nonce || '';   // (the page's own mark: its script policy runs no script without it, from cdnjs or anywhere)
     js.onload = function () { const queued = leafletQueue; leafletQueue = null; queued.forEach(function (f) { f(); }); };
     js.onerror = function () { leafletQueue = null; };
     document.head.appendChild(js);

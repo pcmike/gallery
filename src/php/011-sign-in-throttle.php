@@ -110,8 +110,9 @@ function login_throttle_record_success($rootDir, $realm, $ip) {
 
 /**
  * The script policy. Every page the gallery makes says, in a Content-Security-Policy header, that the only scripts that may run are the ones
- * it wrote itself, each carrying this request's random mark (csp_nonce, on every <script> tag), and the map library from its one address
- * (cdnjs, checked by its hash besides). No attribute script (onclick=...), no plugin, no other base address. So if text a visitor or a file
+ * it wrote itself, each carrying this request's random mark (csp_nonce, on every <script> tag; the map library's tag too, and the one the
+ * page's script adds when a map is first opened, which takes the page's mark from it). No host is allowed, not even cdnjs (every library on
+ * it would be). No attribute script (onclick=...), no plugin, no other base address. So if text a visitor or a file
  * name chose ever slipped into a page unescaped, a script in it would not run: a second wall behind the escaping. Styles are left as they are
  * (a style can't run code). Added to whatever the page already says (frame-ancestors and the rest), for HTML only: pictures, files and JSON
  * are not pages.
@@ -123,7 +124,7 @@ function csp_nonce() {
 }
 
 function csp_script_policy() {
-    return "script-src 'nonce-" . csp_nonce() . "' https://cdnjs.cloudflare.com";
+    return "script-src 'nonce-" . csp_nonce() . "'";   // (no host: a host lets in every file it serves, any library there included; the map library's own tag carries the mark, and the script that adds it later gives it the mark)
 }
 
 function csp_apply() {
