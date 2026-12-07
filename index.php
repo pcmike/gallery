@@ -4639,12 +4639,16 @@ function csp_script_policy() {
 }
 
 function csp_apply() {
-    $ct = null; $csp = null;
+    $ct = null; $csp = null; $cc = false;
     foreach (headers_list() as $h) {
         if (stripos($h, 'Content-Type:') === 0) $ct = strtolower(trim(substr($h, 13)));
         elseif (stripos($h, 'Content-Security-Policy:') === 0) $csp = trim(substr($h, 24));
+        elseif (stripos($h, 'Cache-Control:') === 0) $cc = true;
     }
     if ($ct !== null && strpos($ct, 'text/html') !== 0) return;   // (not a page)
+    // A page that says nothing about caching (a stranger's page) says no-cache: a cache in front may keep it but must ask each time, so no two
+    // visitors are handed one page, with one script mark (the owner's choice, 2026-12-07). Pictures are not pages: they stay cacheable.
+    if (!$cc) header('Cache-Control: no-cache');
     $have = []; foreach (explode(';', (string) $csp) as $d) { $w = strtolower(strtok(trim($d), ' ') ?: ''); if ($w !== '') $have[$w] = true; }
     $add = [];
     if (!isset($have['script-src'])) $add[] = csp_script_policy();

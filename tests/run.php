@@ -8184,6 +8184,8 @@ check('[script policy] every page (' . count($cPages) . ' kinds: a stranger\'s, 
 check('[script policy] ...each page gets a mark of its own (never the same twice)', count($cNonces) === count(array_unique($cNonces)) && count($cNonces) > 10);
 [, $cImgB, $cImgH] = http_get("$baseC/?img=" . rawurlencode('Pub/a.jpg') . '&size=thumb');
 check('[script policy] a picture is not a page: no policy is added to it', !array_filter($cImgH, fn ($x) => stripos($x, 'Content-Security-Policy:') === 0 && str_contains($x, 'script-src')), json_encode($cImgH));
+[, , $cStrH] = http_get("$baseC/");
+check('[script policy] a stranger\'s page says no-cache (a cache in front must ask each time: no two visitors get one page and its mark), and a picture stays cacheable', in_array('Cache-Control: no-cache', $cStrH, true) && (bool) array_filter($cImgH ?? [], fn ($x) => stripos($x, 'Cache-Control: public') === 0 || stripos($x, 'Cache-Control: no-store') === 0), json_encode([array_values(array_filter($cStrH, fn ($x) => stripos($x, 'Cache-Control') === 0))]));
 // a gallery with no password yet: the set-up page too
 $fxC2 = new_fixture_dir('csp-setup'); make_jpeg("$fxC2/x.jpg", 50, 40, 1, 2, 3); copy($indexSrc, "$fxC2/index.php");
 $portC2 = find_free_port(); start_server($fxC2, $portC2);
