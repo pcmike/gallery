@@ -7610,6 +7610,10 @@ check('[code] ...a confirm made for something else does not count for a code', (
 $pkCodeFor = function () use (&$pkCk, $pkCsrf, $pkConfirm, $pkAct, $pkR3) { $c = $pkConfirm($pkR3, $pkCk, $pkCsrf, ['purpose' => 'code']); $pkCk = (string) ($c['cookie'] ?? $pkCk); return $pkAct(['action' => 'passkey_code_make'], $pkCk, $pkCsrf); };
 $pkCode = $pkCodeFor();
 check('[code] after Confirm it\'s you made for it: six digits, lasting 30 seconds', ($pkCode['ok'] ?? null) === true && preg_match('/^[0-9]{6}$/D', (string) ($pkCode['code'] ?? '')) === 1 && ($pkCode['left'] ?? 0) >= 25 && ($pkCode['left'] ?? 99) <= 30, json_encode($pkCode));
+$pkStatus = function ($id) use (&$pkCk, $pkCsrf, $pkAct) { return (string) ($pkAct(['action' => 'passkey_code_status', 'id' => (string) $id], $pkCk, $pkCsrf)['state'] ?? ''); };   // (by reference: a confirm gives the session a new cookie)
+check('[code done] the code\'s window can ask what became of it (by the id it was given): waiting, while it waits', preg_match('/^[0-9a-f]{16}$/D', (string) ($pkCode['id'] ?? '')) === 1 && $pkStatus($pkCode['id'] ?? '') === 'waiting', json_encode($pkCode));
+[$pkStSt, $pkStB] = http_post("$basePk/?admin", ['action' => 'passkey_code_status', 'id' => (string) ($pkCode['id'] ?? '')], [$pkHost, 'X-Requested-With: gallery-fetch']);
+check('[code done] ...and nobody but the owner may ask', !str_contains((string) $pkStB, '"state"'), substr((string) $pkStB, 0, 120));
 $pkCodeAgain = $pkAct(['action' => 'passkey_code_make']);
 check('[code] ...one confirm makes one code: asking again asks for Confirm it\'s you again', ($pkCodeAgain['ok'] ?? null) === false && ($pkCodeAgain['confirm'] ?? null) === true, json_encode($pkCodeAgain));
 $pkCodeFile = (string) @file_get_contents("$fxPk/.gallery-signin-code.php");
@@ -7621,6 +7625,7 @@ check('[code] a wrong code typed into the gallery\'s sign-in box is answered lik
 $pkCrRec = null; foreach (read_data_file("$fxPk/.gallery-browsers.php") as $pkBr) if (is_array($pkBr) && !empty($pkBr['code'])) $pkCrRec = $pkBr;
 check('[code] the right code in the gallery\'s sign-in box signs that browser in as the owner, and the token ends four hours from now', $pkCrSt === 303 && $pkIsOwner($pkCrCk) && is_array($pkCrRec) && abs((int) $pkCrRec['exp'] - (time() + 14400)) < 30, json_encode($pkCrRec));
 check('[code] ...it is used up: the same code again signs nobody in, and nothing of it is left waiting', !$pkIsOwner($pkPw((string) ($pkCode['code'] ?? ''), 'reveal')[1]) && !preg_match('/"h"/', (string) @file_get_contents("$fxPk/.gallery-signin-code.php")));
+check('[code done] once another browser has signed in with it, its window is told: used (and a wrong try after that does not wipe that)', $pkStatus($pkCode['id'] ?? '') === 'used' && !$pkIsOwner($pkPw('000000', 'reveal')[1]) && $pkStatus($pkCode['id'] ?? '') === 'used');
 // not renewed by use: a visit an hour later does not push the end out
 $pkBrAll = read_data_file("$fxPk/.gallery-browsers.php"); $pkCodeH = null; foreach ($pkBrAll as $pkH => $pkBr) if (is_array($pkBr) && !empty($pkBr['code'])) { $pkCodeH = $pkH; $pkBrAll[$pkH]['seen'] = time() - 7200; $pkCodeExp = (int) $pkBr['exp']; }
 write_data_file("$fxPk/.gallery-browsers.php", $pkBrAll);
@@ -7635,6 +7640,7 @@ $pkBrAll = read_data_file("$fxPk/.gallery-browsers.php"); $pkBrAll[$pkCodeH]['ma
 check('[code, review] a code\'s sign-in more than four hours old signs nobody in, even with its end moved later', !$pkIsOwner($pkCrCk));
 // the admin's own sign-in box takes a code too
 $pkCode2 = $pkCodeFor();
+check('[code done] a newer code ends the older one for its window (ended, not used), and the new one waits', $pkStatus($pkCode['id'] ?? '') === 'ended' && $pkStatus($pkCode2['id'] ?? '') === 'waiting' && $pkStatus('0123456789abcdef') === 'ended' && $pkStatus('../x') === 'ended');
 [$pkCaSt, $pkCaCk, ] = $pkPw((string) ($pkCode2['code'] ?? ''), 'admin');
 check('[code] the admin\'s own sign-in box takes a code the same way', ($pkCode2['ok'] ?? null) === true && $pkCaSt === 303 && $pkIsOwner($pkCaCk), json_encode($pkCode2));
 // typed as it is shown ("123 456"), and typed with a Basic header beside it: both sign in, and both are listed as signed in with a code

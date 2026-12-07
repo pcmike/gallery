@@ -110,7 +110,8 @@
     ov.appendChild(dlg); document.body.appendChild(ov);
     var say = dlg.querySelector('.pair-say'), dig = dlg.querySelector('.pair-digits'), left = dlg.querySelector('.pair-left'), help = dlg.querySelector('.pair-help');
     var bNew = dlg.querySelector('.pair-new'), bEnd = dlg.querySelector('.pair-end'), bSetup = dlg.querySelector('.pair-setup');
-    function stop() { if (timer) { clearInterval(timer); timer = null; } }
+    var poll = null;
+    function stop() { if (timer) { clearInterval(timer); timer = null; } if (poll) { clearInterval(poll); poll = null; } }
     function close() { if (!open) return; open = false; stop(); ov.remove(); document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) try { prev.focus(); } catch (e) {} }
     function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
     function ended(text) { stop(); dig.classList.add('ended'); dig.textContent = '— — —'; left.textContent = text; bEnd.hidden = true; bNew.hidden = false; }
@@ -125,6 +126,13 @@
         var ends = Date.now() + Math.max(1, Number(j.left) || 30) * 1000;
         var tick = function () { var sec = Math.ceil((ends - Date.now()) / 1000); if (sec <= 0) { ended('Ended. Make a new one if you need it.'); return; } left.textContent = 'Within ' + sec + ' second' + (sec === 1 ? '' : 's') + '.'; };
         tick(); timer = setInterval(tick, 500);
+        // the other browser signed in with it: said, then the window closes by itself (asked every two seconds while the code lives)
+        if (j.id && window.__pkCodeStatus) poll = setInterval(function () {
+          window.__pkCodeStatus(j.id).then(function (r) {
+            if (!open || !r || !r.ok || r.state !== 'used') return;
+            stop(); dig.hidden = true; left.hidden = true; help.hidden = true; bEnd.hidden = true; bNew.hidden = true; say.textContent = 'Signed in \u2713'; dlg.classList.add('pair-done'); setTimeout(close, 1600);
+          }).catch(function () {});
+        }, 2000);
       }).catch(function () { if (open) { say.textContent = 'No code was made: check your connection.'; bNew.hidden = false; } });
     }
     bNew.addEventListener('click', make);
@@ -3159,6 +3167,7 @@
       });
     };
     window.__pkEndCode = function () { return post({ action: 'passkey_code_cancel' }); };
+    window.__pkCodeStatus = function (id) { return post({ action: 'passkey_code_status', id: id }); };
     var codeBox = document.getElementById('pk-code'), codeTimer = null;
     function endCode(text) {
       if (codeTimer) { clearInterval(codeTimer); codeTimer = null; }

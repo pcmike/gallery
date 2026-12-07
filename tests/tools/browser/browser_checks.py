@@ -6098,8 +6098,18 @@ chdir($root); require $root . '/index.php'; return true;
         ic_ = b.js("(() => { const a = document.querySelector('#pb-sheet .pb-head a.pb-code'), h = document.querySelector('#pb-sheet .pb-head'); if (!a) return null; const r = a.getBoundingClientRect(), hr = h.getBoundingClientRect(); const nx = a.nextElementSibling; return {label: a.getAttribute('aria-label'), corner: nx ? nx.getBoundingClientRect().left >= r.right : Math.abs(hr.right - r.right) <= 2, top: Math.abs((hr.top + hr.bottom) / 2 - (r.top + r.bottom) / 2) <= 4}; })()")
         b.js("document.querySelector('#pb-sheet a.pb-code').click()"); b.drain(3.5)
         ok(ic_ and ic_["label"] == "Sign-in code" and ic_["corner"] and ic_["top"] and b.js(CODE_SHOWN) and b.js("document.getElementById('pb-sheet').hidden"), "[pair] on a phone, the Sign-in code icon at the right of the Menu's title line (before Log out where the Menu has it) closes the Menu and opens the window with the code (the drawing, Confirm it's you, the six digits)", str(ic_))
+        # another browser signs in with the code: the window says so and closes by itself
+        dg_ = (b.js("document.querySelector('.pair-dlg .pair-digits').textContent") or "").replace(" ", "")
+        import urllib.request as _ur, urllib.parse as _up
+        class _NR(_ur.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k): return None
+        try: _ur.build_opener(_NR).open(_ur.Request(BPK + "/?reveal", data=_up.urlencode({"lens": dg_}).encode(), headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Tesla/2026"}), timeout=10)
+        except Exception: pass   # (the sign-in answers 303: a redirect, not followed)
+        b.drain(2.6); said_ = b.js("(() => { const s = document.querySelector('.pair-dlg .pair-say'); return s ? s.textContent : null; })()"); time.sleep(2.2); b.drain(0.3)
+        ok(re.match(r"^[0-9]{6}$", dg_) and (said_ is None or "Signed in" in said_) and b.js("!document.querySelector('.pair-ov')"), "[pair] once another browser signs in with the code, the window says Signed in and closes by itself", str([dg_, said_]))
+        b.js("document.getElementById('pb-menu').click()"); b.drain(0.5); b.js("document.querySelector('#pb-sheet a.pb-code').click()"); b.drain(3.5)
         b.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}); b.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}); b.drain(0.3)
-        ok(b.js("!document.querySelector('.pair-ov')"), "[pair] ...Escape closes it")
+        ok(b.js("!document.querySelector('.pair-ov')"), "[pair] ...and Escape closes it")
         b.viewport(1280, 900); b.goto(BPK + "/?admin&classic=1&r=6#features", 2.0)
         ok(b.js("!document.querySelector('.admin-side [data-pair]') && !document.querySelector('.admin-side a[href=\"#pair\"]')"), "[pair] ...and a computer's sidebar has no Sign-in code (the Settings row still has Sign in another device)")
         b.viewport(390, 844, True); b.goto(BPK + "/", 2.0)

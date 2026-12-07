@@ -1417,6 +1417,7 @@
   .pair-dlg h2 { margin:0 0 8px; font-size:1.15rem; }
   .pair-say { margin:0 0 8px; color:#c9c9d1; }
   .pair-say:empty { display:none; }
+  .pair-done .pair-say { color:#3ba55c; font-size:1.25rem; font-weight:600; margin:10px 0 14px; }   /* (the other browser signed in: said, then the window closes) */
   .pair-digits { display:block; font-size:2.6rem; font-weight:600; letter-spacing:0.08em; font-variant-numeric:tabular-nums; color:#fff; margin:4px 0 2px; }
   .pair-digits.ended { color:#6f6f77; }
   .pair-left { margin:0 0 10px; color:#9a9aa3; }

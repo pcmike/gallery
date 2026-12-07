@@ -6182,8 +6182,9 @@ function passkey_admin_action($action) {
         unset($_SESSION['code_ok']);   // (one confirm, one code)
         $made = signin_code_make();
         if ($made === null) admin_json_exit(['ok' => false, 'text' => data_write_failure_text('the gallery\'s folder')]);
-        admin_json_exit(['ok' => true, 'code' => $made[0], 'left' => $made[1] - time()]);
+        admin_json_exit(['ok' => true, 'code' => $made[0], 'left' => $made[1] - time(), 'id' => $made[2]]);
     }
+    if ($action === 'passkey_code_status') admin_json_exit(['ok' => true, 'state' => signin_code_status((string) ($_POST['id'] ?? ''))]);   // (the code's window asks, every couple of seconds while it shows one: used, so it can close)
     if ($action === 'passkey_code_cancel') {
         signin_code_cancel();
         admin_json_exit(['ok' => true, 'text' => 'Code ended.']);
@@ -6287,11 +6288,12 @@ function signin_code_make() {
     if (install_secret(true) === '') return null;
     $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
     $exp = time() + signin_code_seconds();
-    $rec = ['h' => signin_code_hash($code), 'exp' => $exp, 'tries' => 0];
+    $id = bin2hex(random_bytes(8));   // (its id, for the window that shows it to ask whether it was used: see signin_code_status)
+    $rec = ['h' => signin_code_hash($code), 'exp' => $exp, 'tries' => 0, 'id' => $id];
     $before = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = false;
     json_file_update(signin_code_path(), [], function (&$d) use ($rec) { $d = $rec; });
     $failed = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $before || $failed;
-    return $failed ? null : [$code, $exp];
+    return $failed ? null : [$code, $exp, $id];
 }
 
 /** Ends the code that is waiting, if there is one. */
@@ -6307,13 +6309,24 @@ function signin_code_take($typed) {
     $ok = false;
     $before = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = false;
     json_file_update(signin_code_path(), [], function (&$d) use ($typed, &$ok) {
-        if (!is_string($d['h'] ?? null) || (int) ($d['exp'] ?? 0) <= time() || (int) ($d['tries'] ?? 0) >= signin_code_tries()) { $d = []; return; }
-        if (hash_equals($d['h'], signin_code_hash($typed))) { $ok = true; $d = []; return; }
+        if (!is_string($d['h'] ?? null)) { if (!isset($d['used'])) $d = []; return; }   // (none waiting; a used one's note stays for its maker to see, see signin_code_status)
+        if ((int) ($d['exp'] ?? 0) <= time() || (int) ($d['tries'] ?? 0) >= signin_code_tries()) { $d = []; return; }
+        if (hash_equals($d['h'], signin_code_hash($typed))) { $ok = true; $d = ['used' => time(), 'id' => (string) ($d['id'] ?? '')]; return; }   // (used up; only a note that it was used is left)
         $d['tries'] = (int) ($d['tries'] ?? 0) + 1;
         if ($d['tries'] >= signin_code_tries()) $d = [];
     });
     $failed = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $before || $failed;
     return $ok && !$failed;   // (a code whose use could not be written down is not used: it would still be there to use again)
+}
+
+/** What became of the code with this id, for the window that shows it (the owner's page only): 'waiting', 'used' (another browser signed in
+ *  with it) or 'ended' (it ran out, was ended, failed five times, or a newer code replaced it). */
+function signin_code_status($id) {
+    if (!is_string($id) || !preg_match('/^[0-9a-f]{16}$/D', $id) || !is_file(signin_code_path()) || is_link(signin_code_path())) return 'ended';
+    $d = json_file_read(signin_code_path(), []);
+    if (!hash_equals((string) ($d['id'] ?? ''), $id)) return 'ended';
+    if (isset($d['used']) && !isset($d['h'])) return 'used';
+    return is_string($d['h'] ?? null) && (int) ($d['exp'] ?? 0) > time() && (int) ($d['tries'] ?? 0) < signin_code_tries() ? 'waiting' : 'ended';
 }
 /* -----------------------------------------------------------------------
  * Passwords at rest. The settings file keeps each password as a bcrypt hash
@@ -23521,6 +23534,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
   .pair-dlg h2 { margin:0 0 8px; font-size:1.15rem; }
   .pair-say { margin:0 0 8px; color:#c9c9d1; }
   .pair-say:empty { display:none; }
+  .pair-done .pair-say { color:#3ba55c; font-size:1.25rem; font-weight:600; margin:10px 0 14px; }   /* (the other browser signed in: said, then the window closes) */
   .pair-digits { display:block; font-size:2.6rem; font-weight:600; letter-spacing:0.08em; font-variant-numeric:tabular-nums; color:#fff; margin:4px 0 2px; }
   .pair-digits.ended { color:#6f6f77; }
   .pair-left { margin:0 0 10px; color:#9a9aa3; }
@@ -23883,7 +23897,8 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
     ov.appendChild(dlg); document.body.appendChild(ov);
     var say = dlg.querySelector('.pair-say'), dig = dlg.querySelector('.pair-digits'), left = dlg.querySelector('.pair-left'), help = dlg.querySelector('.pair-help');
     var bNew = dlg.querySelector('.pair-new'), bEnd = dlg.querySelector('.pair-end'), bSetup = dlg.querySelector('.pair-setup');
-    function stop() { if (timer) { clearInterval(timer); timer = null; } }
+    var poll = null;
+    function stop() { if (timer) { clearInterval(timer); timer = null; } if (poll) { clearInterval(poll); poll = null; } }
     function close() { if (!open) return; open = false; stop(); ov.remove(); document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) try { prev.focus(); } catch (e) {} }
     function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
     function ended(text) { stop(); dig.classList.add('ended'); dig.textContent = '— — —'; left.textContent = text; bEnd.hidden = true; bNew.hidden = false; }
@@ -23898,6 +23913,13 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
         var ends = Date.now() + Math.max(1, Number(j.left) || 30) * 1000;
         var tick = function () { var sec = Math.ceil((ends - Date.now()) / 1000); if (sec <= 0) { ended('Ended. Make a new one if you need it.'); return; } left.textContent = 'Within ' + sec + ' second' + (sec === 1 ? '' : 's') + '.'; };
         tick(); timer = setInterval(tick, 500);
+        // the other browser signed in with it: said, then the window closes by itself (asked every two seconds while the code lives)
+        if (j.id && window.__pkCodeStatus) poll = setInterval(function () {
+          window.__pkCodeStatus(j.id).then(function (r) {
+            if (!open || !r || !r.ok || r.state !== 'used') return;
+            stop(); dig.hidden = true; left.hidden = true; help.hidden = true; bEnd.hidden = true; bNew.hidden = true; say.textContent = 'Signed in \u2713'; dlg.classList.add('pair-done'); setTimeout(close, 1600);
+          }).catch(function () {});
+        }, 2000);
       }).catch(function () { if (open) { say.textContent = 'No code was made: check your connection.'; bNew.hidden = false; } });
     }
     bNew.addEventListener('click', make);
@@ -26932,6 +26954,7 @@ function render_admin_page($dir, $files, $adminFolderPath, $adminFolderReal, $ad
       });
     };
     window.__pkEndCode = function () { return post({ action: 'passkey_code_cancel' }); };
+    window.__pkCodeStatus = function (id) { return post({ action: 'passkey_code_status', id: id }); };
     var codeBox = document.getElementById('pk-code'), codeTimer = null;
     function endCode(text) {
       if (codeTimer) { clearInterval(codeTimer); codeTimer = null; }

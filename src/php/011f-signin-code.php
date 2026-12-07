@@ -36,11 +36,12 @@ function signin_code_make() {
     if (install_secret(true) === '') return null;
     $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
     $exp = time() + signin_code_seconds();
-    $rec = ['h' => signin_code_hash($code), 'exp' => $exp, 'tries' => 0];
+    $id = bin2hex(random_bytes(8));   // (its id, for the window that shows it to ask whether it was used: see signin_code_status)
+    $rec = ['h' => signin_code_hash($code), 'exp' => $exp, 'tries' => 0, 'id' => $id];
     $before = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = false;
     json_file_update(signin_code_path(), [], function (&$d) use ($rec) { $d = $rec; });
     $failed = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $before || $failed;
-    return $failed ? null : [$code, $exp];
+    return $failed ? null : [$code, $exp, $id];
 }
 
 /** Ends the code that is waiting, if there is one. */
@@ -56,11 +57,22 @@ function signin_code_take($typed) {
     $ok = false;
     $before = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = false;
     json_file_update(signin_code_path(), [], function (&$d) use ($typed, &$ok) {
-        if (!is_string($d['h'] ?? null) || (int) ($d['exp'] ?? 0) <= time() || (int) ($d['tries'] ?? 0) >= signin_code_tries()) { $d = []; return; }
-        if (hash_equals($d['h'], signin_code_hash($typed))) { $ok = true; $d = []; return; }
+        if (!is_string($d['h'] ?? null)) { if (!isset($d['used'])) $d = []; return; }   // (none waiting; a used one's note stays for its maker to see, see signin_code_status)
+        if ((int) ($d['exp'] ?? 0) <= time() || (int) ($d['tries'] ?? 0) >= signin_code_tries()) { $d = []; return; }
+        if (hash_equals($d['h'], signin_code_hash($typed))) { $ok = true; $d = ['used' => time(), 'id' => (string) ($d['id'] ?? '')]; return; }   // (used up; only a note that it was used is left)
         $d['tries'] = (int) ($d['tries'] ?? 0) + 1;
         if ($d['tries'] >= signin_code_tries()) $d = [];
     });
     $failed = !empty($GLOBALS['__data_write_failed']); $GLOBALS['__data_write_failed'] = $before || $failed;
     return $ok && !$failed;   // (a code whose use could not be written down is not used: it would still be there to use again)
+}
+
+/** What became of the code with this id, for the window that shows it (the owner's page only): 'waiting', 'used' (another browser signed in
+ *  with it) or 'ended' (it ran out, was ended, failed five times, or a newer code replaced it). */
+function signin_code_status($id) {
+    if (!is_string($id) || !preg_match('/^[0-9a-f]{16}$/D', $id) || !is_file(signin_code_path()) || is_link(signin_code_path())) return 'ended';
+    $d = json_file_read(signin_code_path(), []);
+    if (!hash_equals((string) ($d['id'] ?? ''), $id)) return 'ended';
+    if (isset($d['used']) && !isset($d['h'])) return 'used';
+    return is_string($d['h'] ?? null) && (int) ($d['exp'] ?? 0) > time() && (int) ($d['tries'] ?? 0) < signin_code_tries() ? 'waiting' : 'ended';
 }

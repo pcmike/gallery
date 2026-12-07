@@ -435,8 +435,9 @@ function passkey_admin_action($action) {
         unset($_SESSION['code_ok']);   // (one confirm, one code)
         $made = signin_code_make();
         if ($made === null) admin_json_exit(['ok' => false, 'text' => data_write_failure_text('the gallery\'s folder')]);
-        admin_json_exit(['ok' => true, 'code' => $made[0], 'left' => $made[1] - time()]);
+        admin_json_exit(['ok' => true, 'code' => $made[0], 'left' => $made[1] - time(), 'id' => $made[2]]);
     }
+    if ($action === 'passkey_code_status') admin_json_exit(['ok' => true, 'state' => signin_code_status((string) ($_POST['id'] ?? ''))]);   // (the code's window asks, every couple of seconds while it shows one: used, so it can close)
     if ($action === 'passkey_code_cancel') {
         signin_code_cancel();
         admin_json_exit(['ok' => true, 'text' => 'Code ended.']);
