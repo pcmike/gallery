@@ -4,14 +4,33 @@ const html = std.loadFile(scriptArgs[1]); const src = std.loadFile(scriptArgs[2]
 let fails = 0; const ok = (c, m) => { print((c ? '  ok    ' : '  FAIL  ') + m); if (!c) fails++; };
 // QuickJS has no URLSearchParams; a small stand-in for the one thing the page asks of it (reading a parameter).
 globalThis.URLSearchParams = class { constructor(q) { this.m = {}; String(q).replace(/^\?/, '').split('&').filter(Boolean).forEach((kv) => { const [k, v] = kv.split('='); this.m[k] = decodeURIComponent(v || ''); }); } get(k) { return k in this.m ? this.m[k] : null; } };
+// Nor URL: a small one, enough to resolve an address against the page's (absolute, protocol-relative, root-relative, relative, query-only).
+globalThis.URL = class {
+  constructor(u, base) {
+    u = String(u); const m = /^([a-z][a-z0-9+.-]*:)\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i; let a = m.exec(u);
+    if (!a) {
+      const bm = base === undefined ? null : m.exec(String(base)); if (!bm) throw new TypeError('Invalid URL: ' + u);
+      if (u.startsWith('//')) a = m.exec(bm[1] + u);
+      else {
+        const q = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(u); const rp = q[1]; let p;
+        if (rp === '') p = bm[3] || '/'; else if (rp[0] === '/') p = rp; else p = (bm[3] || '/').replace(/[^/]*$/, '') + rp;
+        const segs = []; p.split('/').forEach((s, i) => { if (s === '..') { if (segs.length > 1) segs.pop(); } else if (s !== '.' || i === 0) segs.push(s); });
+        a = [null, bm[1], bm[2], segs.join('/') || '/', q[2] !== undefined ? q[2] : (rp === '' ? (bm[4] || '') : ''), q[3] || ''];
+      }
+    }
+    this.protocol = a[1].toLowerCase(); this.host = a[2]; this.pathname = a[3] || '/'; this.search = a[4] || ''; this.hash = a[5] || '';
+    this.origin = this.protocol + '//' + this.host; this.href = this.origin + this.pathname + this.search + this.hash;
+  }
+  toString() { return this.href; }
+};
 const doc = makeDoc(html);
 const fetched = []; const timers = [];
 const win = { location: null, CSS: undefined, addEventListener() {}, matchMedia: () => ({ matches: false }) };
 const nav = { clipboard: { writeText: (t) => { nav.copied = t; return Promise.resolve(); } } };
-const loc = { origin: 'http://example.test', pathname: '/kb/', hash: '', search: '' }; win.location = loc;
+const loc = { origin: 'http://example.test', pathname: '/kb/', hash: '', search: '' }; win.location = loc; Object.defineProperty(loc, 'href', { get() { return loc.origin + loc.pathname + loc.search + loc.hash; } });
 const fetchStub = (u) => { fetched.push(u); return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, photo: decodeURIComponent(String(u).split('=')[1]), photoViews: 5, groupSlug: 'x', groupViews: 9 }) }); };
 const api = new Function('document', 'window', 'navigator', 'location', 'history', 'fetch', 'setTimeout',
-  src + '\n;return { files, captions, fileVersions, locations, webLinks, openLightbox, closeLightbox, navigate, toggleCaptionPopover, isVideoFile, applyViewUpdate: typeof applyViewUpdate==="function"?applyViewUpdate:null };')(doc, win, nav, loc, { replaceState() {} }, fetchStub, (f) => timers.push(f));
+  src + '\n;return { galleryFolder: typeof galleryFolder === "string" ? galleryFolder : "", files, captions, fileVersions, locations, webLinks, openLightbox, closeLightbox, navigate, toggleCaptionPopover, isVideoFile, applyViewUpdate: typeof applyViewUpdate==="function"?applyViewUpdate:null };')(doc, win, nav, loc, { replaceState() {} }, fetchStub, (f) => timers.push(f));
 const { files, captions, fileVersions, locations, webLinks } = api; const N = files.length;
 const dirOf = (f) => f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '';
 const sameDir = (i) => files.map((f, k) => k).filter(k => dirOf(files[k]) === dirOf(files[i]));
@@ -99,9 +118,10 @@ api.toggleCaptionPopover(cbadge, ev); ok(card.querySelector('.caption-popover') 
 api.toggleCaptionPopover(cbadge, ev); doc.fire('click', {}); ok(card.querySelector('.caption-popover') === null || card.querySelector('.caption-popover').parent === null, 'tapping anywhere else dismisses it');
 // copy-link buttons
 const link = new El('a'); link._cls.add('permalink-copy'); link.hash = '#group-x'; link.closest = (s) => s === '.permalink-copy' ? link : null;
-doc.fire('click', { target: link }); await Promise.resolve(); ok(nav.copied === 'http://example.test/kb/#group-x', 'a copy-link button copies origin + path + #anchor (not the whole current URL with a query)');
+const pageLink = 'http://example.test/kb/' + (api.galleryFolder ? '?folder=' + encodeURIComponent(api.galleryFolder) : '') + '#group-x';   // (the page's own folder, as tidy addresses or ?folder= name it)
+doc.fire('click', { target: link }); await Promise.resolve(); ok(nav.copied === pageLink, 'a copy-link button copies the page\'s own address + #anchor (not the whole current URL with a query): ' + nav.copied);
 loc.search = '?folder=Europe%2FFrance&photo=x.jpg';
-doc.fire('click', { target: link }); await Promise.resolve(); ok(nav.copied === 'http://example.test/kb/?folder=Europe%2FFrance#group-x', 'on a folder page a copied paragraph link keeps ?folder= (and drops everything else, such as ?photo=)');
+doc.fire('click', { target: link }); await Promise.resolve(); ok(nav.copied === pageLink, 'a copied paragraph link names the folder the page shows, whatever else the address bar holds (no ?photo=, no other folder): ' + nav.copied);
 loc.search = '';
 const flink = new El('a'); flink._cls.add('permalink-copy'); flink.hash = ''; flink.setAttribute('href', '?folder=Europe%2FFrance'); flink.closest = (s) => s === '.permalink-copy' ? flink : null;
 doc.fire('click', { target: flink }); await Promise.resolve(); ok(nav.copied === 'http://example.test/kb/?folder=Europe%2FFrance', 'a folder cover card\'s copy-link button copies its ?folder= URL');
