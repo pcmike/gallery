@@ -2689,7 +2689,7 @@ try:
     time.sleep(1.0)
     try:
         items18 = lambda: json.loads(open(SITE18 + "/Churches/.gallery-items.php").read().split("\n", 1)[1])
-        def own18(f): return (items18().get("items", {}).get(f) or {}).get("restriction", "")
+        def own18(f): it = items18().get("items") or {}; return ((it if isinstance(it, dict) else {}).get(f) or {}).get("restriction", "")   # (no photo with settings left: the list is empty, written as [])
         def wait18(cond, secs=6.0):
             t0 = time.time()
             while time.time() - t0 < secs:
